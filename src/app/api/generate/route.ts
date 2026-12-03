@@ -7,32 +7,44 @@ export const runtime = 'edge';
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { step, tier, payload, keyConfig } = body as {
-      step: PipelineStep;
-      tier: ModelTier;
-      payload: any;
-      keyConfig: ApiKeyConfig;
-    };
+    const body = await request.json().catch(() => null);
+    if (!body) {
+      return NextResponse.json(
+        { success: false, error: '요청 본문(JSON)이 비어 있거나 올바르지 않습니다.' },
+        { status: 400 }
+      );
+    }
+
+    const step: PipelineStep = body.step || 'NOVEL';
+    const tier: ModelTier = body.tier || 'FLASH';
+    const payload = body.payload || {};
+    const keyConfig: ApiKeyConfig = body.keyConfig || { mode: 'SERVICE', userProvidedKey: '' };
 
     const currentUserId = 'ADMIN_USER_01';
     const ledgerResult = await deductPointsOrThrow(currentUserId, step, tier, true);
     const { targetModel } = resolveApiEndpointAndKey(step, tier, keyConfig);
 
-    let resultData = {};
+    let resultData: Record<string, unknown> = {};
 
     if (step === 'NOVEL') {
+      const genre = payload.genre ?? '미지정';
+      const protagonistSetting = payload.protagonistSetting ?? '미지정';
+      const ifEvent = payload.ifEvent ?? '미지정';
+
       resultData = {
-        content: `[모델: ${targetModel}]\n[장르: ${payload.genre} | 주인공: ${payload.protagonistSetting}]\n[적용된 IF 변수: ${payload.ifEvent}]\n\n검은 도포 자락이 칼바람에 나부꼈다. 주인공은 오른쪽 눈 밑의 흉터를 쓸어내리며 눈앞의 적들을 응시했다. 이전 생과는 다른 선택, '${payload.ifEvent}'의 인과율이 지금 이 순간부터 무림의 역사를 새로 쓰고 있었다...`,
+        content: `[모델: ${targetModel}]\n[장르: ${genre} | 주인공: ${protagonistSetting}]\n[적용된 IF 변수: ${ifEvent}]\n\n검은 도포 자락이 칼바람에 나부꼈다. 주인공은 오른쪽 눈 밑의 흉터를 쓸어내리며 눈앞의 적들을 응시했다. 이전 생과는 다른 선택, '${ifEvent}'의 인과율이 지금 이 순간부터 무림의 역사를 새로 쓰고 있었다...`,
       };
     } else if (step === 'STORYBOARD') {
+      const ifEvent = payload.ifEvent ?? '미지정';
+      const protagonistSetting = payload.protagonistSetting ?? '미지정';
+
       resultData = {
         storyboards: Array.from({ length: 10 }, (_, idx) => ({
           id: `sb-${Date.now()}-${idx + 1}`,
           sceneNumber: idx + 1,
           cameraAngle: idx % 2 === 0 ? 'Low Angle, Medium Shot (9:16 Vertical)' : 'Extreme Close-up, Dynamic Tracking',
-          narrationOrDialogue: `장면 #${idx + 1}: "${payload.ifEvent}" 변수에 따른 긴박한 대사 및 내레이션`,
-          visualPrompt: `Vertical 9:16 aspect ratio, cinematic lighting, ${payload.protagonistSetting}, scene ${idx + 1} action pose, photorealistic, 8k`,
+          narrationOrDialogue: `장면 #${idx + 1}: "${ifEvent}" 변수에 따른 긴박한 대사 및 내레이션`,
+          visualPrompt: `Vertical 9:16 aspect ratio, cinematic lighting, ${protagonistSetting}, scene ${idx + 1} action pose, photorealistic, 8k`,
           referenceImageUrl: '',
           imageStatus: 'IDLE',
           usedTier: tier,
@@ -48,7 +60,7 @@ export async function POST(request: Request) {
       };
     } else if (step === 'VIDEO_SINGLE') {
       await new Promise((resolve) => setTimeout(resolve, 1200));
-      const clipIdx = payload.clipIndex;
+      const clipIdx = payload.clipIndex ?? 0;
       resultData = {
         clipIndex: clipIdx,
         status: 'COMPLETED',
@@ -64,6 +76,7 @@ export async function POST(request: Request) {
       data: resultData,
     });
   } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    const message = error?.message || '알 수 없는 서버 오류가 발생했습니다.';
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
