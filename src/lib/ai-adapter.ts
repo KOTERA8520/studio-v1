@@ -119,6 +119,33 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function extractResponseText(json: any): string {
+  const candidates = json?.candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    return '';
+  }
+
+  const parts = candidates[0]?.content?.parts;
+  if (!Array.isArray(parts)) {
+    return '';
+  }
+
+  const nonThoughtText = parts
+    .filter((p: any) => p?.thought !== true && typeof p?.text === 'string')
+    .map((p: any) => p.text)
+    .join('')
+    .trim();
+
+  if (nonThoughtText) {
+    return nonThoughtText;
+  }
+
+  return parts
+    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+}
+
 export async function generateWithGemini(
   modelName: string,
   apiKey: string,
@@ -146,7 +173,7 @@ export async function generateWithGemini(
     ],
     generationConfig: {
       temperature: 0.85,
-      maxOutputTokens: 2560,
+      maxOutputTokens: 4096,
     },
   };
 
@@ -184,16 +211,12 @@ export async function generateWithGemini(
           );
         }
 
-        const parts = candidates[0]?.content?.parts;
-        const outputText = Array.isArray(parts)
-          ? parts
-              .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-              .join('')
-              .trim()
-          : '';
-
+        const outputText = extractResponseText(json);
         if (!outputText) {
-          throw new Error(`[${modelName}] 생성된 텍스트가 비어 있습니다.`);
+          const finishReason = candidates[0]?.finishReason || 'unknown';
+          throw new Error(
+            `[${modelName}] 생성된 텍스트가 비어 있습니다. (finishReason: ${finishReason})`
+          );
         }
 
         return outputText;
