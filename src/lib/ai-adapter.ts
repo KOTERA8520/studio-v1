@@ -102,7 +102,6 @@ export function resolveApiEndpointAndKey(
 }
 
 function isRetryableError(status: number, bodyText: string): boolean {
-  // 524는 이미 응답 시간이 초과된 상태라 긴 재시도를 피합니다.
   if (status === 429 || status === 500 || status === 502 || status === 503) {
     return true;
   }
