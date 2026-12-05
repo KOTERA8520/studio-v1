@@ -35,19 +35,42 @@ export async function POST(request: Request) {
       const genre = payload.genre ?? '미지정';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const ifEvent = payload.ifEvent ?? '미지정';
+      const chapterNumber =
+        typeof payload.chapterNumber === 'number' && payload.chapterNumber >= 1
+          ? payload.chapterNumber
+          : 1;
+      const totalChapters =
+        typeof payload.totalChapters === 'number' && payload.totalChapters >= 1
+          ? payload.totalChapters
+          : 30;
+      const previousContent =
+        typeof payload.previousContent === 'string' ? payload.previousContent.trim() : '';
 
-      const systemInstruction = `당신은 한국 상업 웹소설 작가입니다.
-독자가 몰입할 수 있도록 각 장 분량을 약 3분 내외 분량(공백 포함 약 900~1,200자 내외, 총 30장·90분 구성 중 한 장)으로 속도감 있고 밀도 있게 집필하세요.
-장황한 늘어짐이나 중복 묘사는 줄이되, 핵심 사건, 대사, 긴장감, 다음 장으로 이어지는 마무리까지 완결감 있게 작성하세요.
+      const isContinuation = chapterNumber > 1 && previousContent.length > 0;
+
+      const systemInstruction = `당신은 한국 상업 웹소설 작가이자 3분 숏폼/미드폼 영상 스토리텔러입니다.
+각 장은 영상 변환 기준으로 약 3분 분량(총 ${totalChapters}장 · 약 ${totalChapters * 3}분 구성 중 제${chapterNumber}장)에 맞춰 장면 전환, 대사, 긴장감, 다음 장으로 이어지는 훅을 속도감 있고 밀도 있게 집필하세요.
+장황한 늘어짐이나 중복 묘사는 줄이고, 핵심 사건과 갈등, 인물 행동을 생생하게 끌어올리세요.
 절대 지켜야 할 출력 규칙:
 - 오직 소설 본문만 출력하세요.
 - 머리말, 제목, 요약, 작가의 말, 글자 수 계산, 설정 점검 메모, 구분선(---) 등 본문 외의 모든 텍스트는 절대 출력하지 마세요.`;
 
-      const userPrompt = `[장르]: ${genre}
+      const userPrompt = isContinuation
+        ? `[장르]: ${genre}
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
+[현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
 
-위 설정과 IF 변수가 실제 사건과 갈등, 인물 행동에 뚜렷하게 반영되도록 약 3분 분량(약 900~1,200자)의 본문을 생생하게 작성해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
+[직전 장 내용]:
+${previousContent}
+
+위 직전 장의 마지막 상황, 사건 흐름, 인물 감정과 설정·IF 변수를 자연스럽게 이어받아 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
+        : `[장르]: ${genre}
+[주인공 설정]: ${protagonistSetting}
+[적용된 IF 변수]: ${ifEvent}
+[현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
+
+위 설정과 IF 변수가 실제 사건과 갈등, 인물 행동에 뚜렷하게 반영되도록 제${chapterNumber}장 분량(약 3분 영상 분량)의 본문을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
