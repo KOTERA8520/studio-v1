@@ -9,7 +9,7 @@ const HOOK_DEFAULT_TITLES = [
   '피 묻은 수트의 회귀자',
   '금단의 비급을 삼킨 밤',
   '배신당한 검선의 복수',
-  '심연의 지배자 30부작',
+  '심연의 지배자',
 ];
 
 function parseOutlineJson(rawText: string, totalChapters: number) {
@@ -95,72 +95,162 @@ function parseTitleCandidates(rawText: string): string[] {
   return HOOK_DEFAULT_TITLES;
 }
 
-function escapeXmlText(value: string): string {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
+function parseWorldAndCharacters(rawText: string, genre: string, protagonist: string) {
+  const cleaned = (rawText || '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
 
-function getStylePalette(styleName: string): {
-  bgStart: string;
-  bgEnd: string;
-  accent: string;
-  badgeBg: string;
-} {
-  switch (styleName) {
-    case '영화포스터':
-      return { bgStart: '#0f172a', bgEnd: '#1e1b4b', accent: '#38bdf8', badgeBg: '#1d4ed8' };
-    case '2D만화':
-      return { bgStart: '#172554', bgEnd: '#0f172a', accent: '#facc15', badgeBg: '#ca8a04' };
-    case '3D만화':
-      return { bgStart: '#042f2e', bgEnd: '#0f172a', accent: '#2dd4bf', badgeBg: '#0d9488' };
-    case '피규어캐릭터':
-      return { bgStart: '#2e1065', bgEnd: '#0f172a', accent: '#e879f9', badgeBg: '#9333ea' };
-    case '수채화':
-      return { bgStart: '#1e3a5f', bgEnd: '#134e4a', accent: '#7dd3fc', badgeBg: '#0284c7' };
-    case '유화':
-      return { bgStart: '#451a03', bgEnd: '#1c1917', accent: '#fbbf24', badgeBg: '#b45309' };
-    case '실사':
-    default:
-      return { bgStart: '#111827', bgEnd: '#090d16', accent: '#34d399', badgeBg: '#059669' };
+  const objStart = cleaned.indexOf('{');
+  const objEnd = cleaned.lastIndexOf('}');
+  if (objStart !== -1 && objEnd !== -1 && objEnd > objStart) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1));
+      const worldviews = Array.isArray(parsed?.worldviews)
+        ? parsed.worldviews.slice(0, 4).map((w: any, i: number) => ({
+            id: String(w?.id || `world-${i + 1}`),
+            title: String(w?.title || `세계관 후보 ${i + 1}`).trim(),
+            era: String(w?.era || '미지정 시대').trim(),
+            environment: String(w?.environment || '미지정 배경/환경').trim(),
+            valuesAndEthos: String(w?.valuesAndEthos || '미지정 가치관').trim(),
+            goalAndRule: String(w?.goalAndRule || '미지정 추구·규칙').trim(),
+          }))
+        : [];
+
+      const characterSheets = Array.isArray(parsed?.characterSheets)
+        ? parsed.characterSheets.slice(0, 4).map((cs: any, i: number) => ({
+            id: String(cs?.id || `char-sheet-${i + 1}`),
+            title: String(cs?.title || `캐릭터 조합 ${i + 1}`).trim(),
+            characters: Array.isArray(cs?.characters)
+              ? cs.characters.map((ch: any, cIdx: number) => ({
+                  name: String(ch?.name || `인물 ${cIdx + 1}`).trim(),
+                  role: String(ch?.role || '등장인물').trim(),
+                  ageGender: String(ch?.ageGender || '미상').trim(),
+                  job: String(ch?.job || '미상').trim(),
+                  appearanceAndExpression: String(
+                    ch?.appearanceAndExpression || protagonist
+                  ).trim(),
+                  personality: String(ch?.personality || '냉철하고 결단력 있음').trim(),
+                  tasteAndDesire: String(ch?.tasteAndDesire || '진실과 생존').trim(),
+                }))
+              : [],
+          }))
+        : [];
+
+      if (worldviews.length > 0 && characterSheets.length > 0) {
+        return { worldviews, characterSheets };
+      }
+    } catch {
+      // fallback below
+    }
   }
+
+  return {
+    worldviews: [
+      {
+        id: 'world-1',
+        title: `${genre} · 비밀과 금기의 질서`,
+        era: '혼돈과 각성이 교차하는 전환기',
+        environment: '폐쇄된 문파와 도심의 어두운 이면이 공존하는 공간',
+        valuesAndEthos: '힘과 정보의 독점이 계급을 가르는 세계',
+        goalAndRule: '약속된 금기를 깨는 순간 되돌릴 수 없는 대가를 치름',
+      },
+      {
+        id: 'world-2',
+        title: '그림자 권력이 지배하는 이중 세계',
+        era: '겉으로는 평온하나 이면에서 세력 다툼이 치열한 시기',
+        environment: '고층 빌딩과 지하 밀실, 고대 유적이 얽힌 무대',
+        valuesAndEthos: '배신과 거래가 일상화된 생존 논리',
+        goalAndRule: '진실을 쥔 자가 판을 뒤집는다',
+      },
+      {
+        id: 'world-3',
+        title: '운명 회귀의 궤도',
+        era: '과거의 실패가 반복되기 직전의 분기점',
+        environment: '익숙하지만 위험이 도사린 익숙한 거점들',
+        valuesAndEthos: '미래의 기억을 무기로 삼는 냉혹한 계산',
+        goalAndRule: '핵심 인물의 선택 하나가 전체 결말을 바꿈',
+      },
+    ],
+    characterSheets: [
+      {
+        id: 'char-1',
+        title: '냉철한 검객과 비밀을 쥔 조력자',
+        characters: [
+          {
+            name: '주인공',
+            role: '주연 · 회귀자',
+            ageGender: '20대 초반 · 남성',
+            job: '검사',
+            appearanceAndExpression: protagonist,
+            personality: '말수가 적고 위기에서도 흔들리지 않는 침착함',
+            tasteAndDesire: '차갑게 식은 차, 빼앗긴 진실과 복수의 완성',
+          },
+          {
+            name: '서연화',
+            role: '핵심 조력자/변수',
+            ageGender: '20대 중반 · 여성',
+            job: '정보상 겸 의술사',
+            appearanceAndExpression: '날카로운 눈매와 여운을 남기는 미소',
+            personality: '계산적이지만 신념이 확고함',
+            tasteAndDesire: '희귀한 약초와 판을 흔드는 비밀',
+          },
+        ],
+      },
+      {
+        id: 'char-2',
+        title: '오만한 권력자와 배신자 구도',
+        characters: [
+          {
+            name: '주인공',
+            role: '주연 · 반격자',
+            ageGender: '20대 초반 · 남성',
+            job: '검사',
+            appearanceAndExpression: protagonist,
+            personality: '겉은 절제되어 있으나 내면에 뜨거운 칼날을 품음',
+            tasteAndDesire: '조용한 밤, 가면을 벗기는 순간의 카타르시스',
+          },
+          {
+            name: '진무혁',
+            role: '적대 세력 핵심',
+            ageGender: '30대 초반 · 남성',
+            job: '문파 후계자',
+            appearanceAndExpression: '화려한 차림과 오만하고 여유로운 표정',
+            personality: '자존심이 강하고 약점을 감추려 함',
+            tasteAndDesire: '절대 권력과 굴복',
+          },
+        ],
+      },
+      {
+        id: 'char-3',
+        title: '사부의 유산과 엇갈린 제자들',
+        characters: [
+          {
+            name: '주인공',
+            role: '주연 · 계승자',
+            ageGender: '20대 초반 · 남성',
+            job: '검사',
+            appearanceAndExpression: protagonist,
+            personality: '원칙을 지키면서도 필요한 순간엔 비정해짐',
+            tasteAndDesire: '낡은 검집과 스승이 남긴 마지막 진실',
+          },
+          {
+            name: '강도진',
+            role: '라이벌',
+            ageGender: '20대 중반 · 남성',
+            job: '수석 제자',
+            appearanceAndExpression: '단정한 외모와 조급함이 스친 눈빛',
+            personality: '인정받고 싶은 욕망이 큼',
+            tasteAndDesire: '최고의 자리와 정통성',
+          },
+        ],
+      },
+    ],
+  };
 }
 
-function createArtworkDataUrl(opts: {
-  width: number;
-  height: number;
-  badgeText: string;
-  titleText: string;
-  subtitleText: string;
-  styleName: string;
-}): string {
-  const palette = getStylePalette(opts.styleName);
-  const badge = escapeXmlText(opts.badgeText.slice(0, 24));
-  const title = escapeXmlText(opts.titleText.slice(0, 24));
-  const sub1 = escapeXmlText(opts.subtitleText.slice(0, 28));
-  const sub2 = escapeXmlText(opts.subtitleText.slice(28, 56));
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${opts.width}" height="${opts.height}" viewBox="0 0 ${opts.width} ${opts.height}">
-    <defs>
-      <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="${palette.bgStart}"/>
-        <stop offset="100%" stop-color="${palette.bgEnd}"/>
-      </linearGradient>
-    </defs>
-    <rect width="100%" height="100%" fill="url(#bgGrad)"/>
-    <rect x="24" y="24" width="${opts.width - 48}" height="${opts.height - 48}" rx="18" fill="none" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="2"/>
-    <circle cx="${opts.width * 0.5}" cy="${opts.height * 0.34}" r="${Math.min(opts.width, opts.height) * 0.16}" fill="${palette.accent}" fill-opacity="0.14" stroke="${palette.accent}" stroke-opacity="0.5" stroke-width="2"/>
-    <rect x="44" y="48" width="${Math.min(opts.width - 88, 260)}" height="32" rx="8" fill="${palette.badgeBg}" fill-opacity="0.85"/>
-    <text x="58" y="69" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold">${badge}</text>
-    <text x="50%" y="${opts.height * 0.58}" dominant-baseline="middle" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="${opts.width < 400 ? 22 : 30}" font-weight="bold">${title}</text>
-    <text x="50%" y="${opts.height * 0.68}" dominant-baseline="middle" text-anchor="middle" fill="${palette.accent}" font-family="sans-serif" font-size="15">${sub1}</text>
-    <text x="50%" y="${opts.height * 0.74}" dominant-baseline="middle" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="13">${sub2}</text>
-  </svg>`;
-
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function tryGenerateGeminiImageDataUrl(params: {
@@ -179,7 +269,7 @@ async function tryGenerateGeminiImageDataUrl(params: {
     return {
       dataUrl: null,
       modelUsed: null,
-      reason: 'API 키 미감지 · 시안 자동 표시 중',
+      reason: 'API 키가 설정되지 않아 이미지 생성을 호출할 수 없습니다.',
     };
   }
 
@@ -188,61 +278,77 @@ async function tryGenerateGeminiImageDataUrl(params: {
       ? ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview']
       : ['gemini-3-pro-image-preview', 'gemini-2.5-flash-image'];
 
-  let lastErrorNote = '이미지 모델 응답 없음';
+  let hitRateLimit = false;
+  let lastReason = '이미지 모델 응답을 가져오지 못했습니다.';
 
   for (const modelName of candidateModels) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: params.promptText }],
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: params.promptText }],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ['IMAGE'],
+              ...(params.aspectRatio
+                ? { imageConfig: { aspectRatio: params.aspectRatio } }
+                : {}),
             },
-          ],
-          generationConfig: {
-            responseModalities: ['IMAGE'],
-            ...(params.aspectRatio
-              ? { imageConfig: { aspectRatio: params.aspectRatio } }
-              : {}),
-          },
-        }),
-      });
+          }),
+        });
 
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        lastErrorNote = `${modelName} (${res.status}) · 시안 표시 중`;
-        continue;
-      }
-
-      const parts = json?.candidates?.[0]?.content?.parts || [];
-      for (const part of parts) {
-        const inlineData = part?.inlineData || part?.inline_data;
-        if (inlineData?.data) {
-          const mimeType = inlineData?.mimeType || inlineData?.mime_type || 'image/png';
-          return {
-            dataUrl: `data:${mimeType};base64,${inlineData.data}`,
-            modelUsed: modelName,
-            reason: `${modelName} 생성 완료`,
-          };
+        const json = await res.json().catch(() => null);
+        if (res.status === 429) {
+          hitRateLimit = true;
+          lastReason = `${modelName} 호출 한도 초과(429) · 잠시 후 다시 시도해 주세요.`;
+          if (attempt < 2) {
+            await sleep(900);
+            continue;
+          }
+          break;
         }
+
+        if (!res.ok) {
+          lastReason = `${modelName} 응답 오류 (${res.status})`;
+          break;
+        }
+
+        const parts = json?.candidates?.[0]?.content?.parts || [];
+        for (const part of parts) {
+          const inlineData = part?.inlineData || part?.inline_data;
+          if (inlineData?.data) {
+            const mimeType = inlineData?.mimeType || inlineData?.mime_type || 'image/png';
+            return {
+              dataUrl: `data:${mimeType};base64,${inlineData.data}`,
+              modelUsed: modelName,
+              reason: `${modelName} 생성 완료`,
+            };
+          }
+        }
+        lastReason = `${modelName} 이미지 데이터가 비어 있습니다.`;
+        break;
+      } catch {
+        lastReason = `${modelName} 네트워크 호출 오류`;
+        break;
       }
-      lastErrorNote = `${modelName} 이미지 파트 미포함 · 시안 표시 중`;
-    } catch {
-      lastErrorNote = `${modelName} 호출 오류 · 시안 표시 중`;
-      continue;
     }
   }
 
   return {
     dataUrl: null,
     modelUsed: null,
-    reason: lastErrorNote,
+    reason: hitRateLimit
+      ? '이미지 생성 모델 호출 한도(429)에 도달했습니다. 잠시 후 다시 시도해 주세요.'
+      : lastReason,
   };
 }
 
@@ -256,8 +362,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const step: PipelineStep | 'OUTLINE' | 'SERIES_TITLES' | 'COVER_IMAGE' =
-      body.step || 'NOVEL';
+    const step:
+      | PipelineStep
+      | 'OUTLINE'
+      | 'SERIES_TITLES'
+      | 'WORLD_AND_CHARACTERS'
+      | 'COVER_IMAGE' = body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
     const payload: Record<string, any> =
       body.payload && typeof body.payload === 'object' ? body.payload : {};
@@ -268,7 +378,7 @@ export async function POST(request: Request) {
 
     const currentUserId = 'ADMIN_USER_01';
     const billingStep: PipelineStep =
-      step === 'OUTLINE' || step === 'SERIES_TITLES'
+      step === 'OUTLINE' || step === 'SERIES_TITLES' || step === 'WORLD_AND_CHARACTERS'
         ? 'NOVEL'
         : step === 'COVER_IMAGE'
         ? 'STORYBOARD_IMAGE'
@@ -384,14 +494,50 @@ ${outlineSummary}
       resultData = {
         titles: parseTitleCandidates(generatedText),
       };
+    } else if (step === 'WORLD_AND_CHARACTERS') {
+      const genre = payload.genre ?? '미지정';
+      const seriesTitle = payload.seriesTitle ?? '';
+      const protagonistSetting = payload.protagonistSetting ?? '미지정';
+      const ifEvent = payload.ifEvent ?? '미지정';
+      const outlineSummary = payload.outlineSummary ?? '';
+
+      const systemInstruction = `당신은 한국 웹소설·웹툰·숏폼 드라마의 세계관 및 캐릭터 시트 설계자입니다.
+확정된 30장 뼈대에 어울리는 세계관 후보 3~4개와 캐릭터 시트 후보 3~4개를 생성하세요.
+- 세계관 후보 각 항목에는 title(후보 제목), era(시대), environment(배경/환경), valuesAndEthos(가치관), goalAndRule(추구하는 바와 세계관 규칙)을 포함하세요.
+- 캐릭터 시트 후보 각 항목에는 title(조합 제목)과 characters 배열(각 인물마다 name, role, ageGender, job, appearanceAndExpression, personality, tasteAndDesire)을 포함하세요.
+반드시 순수 JSON 객체만 출력하세요. 마크다운 코드블록은 쓰지 마세요.`;
+
+      const userPrompt = `[장르]: ${genre}
+[작품 제목]: ${seriesTitle}
+[주인공 기본 설정]: ${protagonistSetting}
+[IF 변수]: ${ifEvent}
+[1~30장 뼈대 요약]:
+${outlineSummary}
+
+위 뼈대와 설정에 맞는 세계관 후보 3~4개와 캐릭터 시트 후보 3~4개를 JSON으로 생성해 주세요.`;
+
+      const generatedText = await generateWithGemini(
+        targetModel,
+        resolved.apiKey,
+        systemInstruction,
+        userPrompt
+      );
+
+      resultData = parseWorldAndCharacters(
+        generatedText,
+        genre,
+        protagonistSetting
+      );
     } else if (step === 'COVER_IMAGE') {
       const genre = payload.genre ?? '미지정';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const coverStyle = payload.coverStyle ?? '영화포스터';
       const seriesTitle = payload.seriesTitle ?? HOOK_DEFAULT_TITLES[0];
       const leadSummary = payload.leadSummary ?? '';
+      const worldviewSummary = payload.worldviewSummary ?? '';
+      const characterSummary = payload.characterSummary ?? '';
 
-      const coverPrompt = `High-impact Korean web novel, webtoon, and short-form drama key visual cover in "${coverStyle}" style. Title mood: ${seriesTitle}. Genre: ${genre}. Protagonist: ${protagonistSetting}. Premise: ${leadSummary}. Vertical 3:4 portrait, dramatic rim lighting, intense atmosphere, clean artwork.`;
+      const coverPrompt = `High-impact Korean web novel, webtoon, and short-form drama key visual cover in "${coverStyle}" style. Title concept: ${seriesTitle}. Genre: ${genre}. Worldview: ${worldviewSummary}. Characters: ${characterSummary}. Lead protagonist: ${protagonistSetting}. Premise: ${leadSummary}. Vertical 3:4 portrait, dramatic lighting, intense atmosphere, clean artwork without text clutter.`;
 
       const aiResult = await tryGenerateGeminiImageDataUrl({
         apiKey: resolved?.apiKey,
@@ -400,20 +546,9 @@ ${outlineSummary}
         aspectRatio: '3:4',
       });
 
-      const imageUrl =
-        aiResult.dataUrl ||
-        createArtworkDataUrl({
-          width: 450,
-          height: 600,
-          badgeText: `${coverStyle} · 후킹 표지`,
-          titleText: seriesTitle,
-          subtitleText: `${genre} | ${protagonistSetting}`,
-          styleName: coverStyle,
-        });
-
       resultData = {
         coverStyle,
-        imageUrl,
+        imageUrl: aiResult.dataUrl || '',
         isAiGenerated: Boolean(aiResult.dataUrl),
         diagnosticReason: aiResult.reason,
         usedModel: aiResult.modelUsed || targetModel,
@@ -439,24 +574,32 @@ ${outlineSummary}
           : null;
       const fullOutlineSummary =
         typeof payload.fullOutlineSummary === 'string' ? payload.fullOutlineSummary.trim() : '';
+      const worldviewContext =
+        typeof payload.worldviewContext === 'string' ? payload.worldviewContext.trim() : '';
+      const characterContext =
+        typeof payload.characterContext === 'string' ? payload.characterContext.trim() : '';
 
       const isContinuation = chapterNumber > 1 && previousContent.length > 0;
 
       const seriesTitleBlock = seriesTitle
         ? `[작품 전체 제목]: 《${seriesTitle}》`
         : '';
-
+      const worldviewBlock = worldviewContext
+        ? `[확정 세계관]: ${worldviewContext}`
+        : '';
+      const characterBlock = characterContext
+        ? `[확정 캐릭터 시트]:\n${characterContext}`
+        : '';
       const outlineBlock = chapterOutline
         ? `[이번 장 설계 가이드]: ${chapterOutline.chapter}장 "${chapterOutline.title}" — ${chapterOutline.summary}`
         : '';
-
       const seriesContextBlock = fullOutlineSummary
-        ? `[전체 30장 스토리 뼈대(항상 전체 서사 방향을 의식하며 집필할 것)]:\n${fullOutlineSummary}`
+        ? `[전체 30장 스토리 뼈대]:\n${fullOutlineSummary}`
         : '';
 
       const systemInstruction = `당신은 한국 상업 웹소설 작가이자 3분 숏폼/미드폼 영상 스토리텔러입니다.
 각 장은 영상 변환 기준으로 약 3분 분량(총 ${totalChapters}장 · 약 ${totalChapters * 3}분 구성 중 제${chapterNumber}장)에 맞춰 장면 전환, 대사, 긴장감, 다음 장으로 이어지는 훅을 속도감 있고 밀도 있게 집필하세요.
-반드시 직전 장의 사건·인물 상태(제공된 경우)와 전체 30장 스토리 뼈대의 흐름·복선·방향성을 함께 인식하면서 이야기가 어긋나지 않게 쓰세요.
+확정된 세계관과 캐릭터 시트, 직전 장 맥락, 전체 30장 스토리 뼈대를 일관되게 유지하세요.
 절대 지켜야 할 출력 규칙:
 - 오직 소설 본문만 출력하세요.
 - 머리말, 장 제목, 요약, 작가의 말, 글자 수 계산, 설정 점검 메모, 구분선(---) 등 본문 외의 모든 텍스트는 절대 출력하지 마세요.`;
@@ -464,6 +607,8 @@ ${outlineSummary}
       const userPrompt = isContinuation
         ? `${seriesTitleBlock}
 [장르]: ${genre}
+${worldviewBlock}
+${characterBlock}
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
@@ -473,16 +618,18 @@ ${seriesContextBlock}
 [직전 장 내용]:
 ${previousContent}
 
-위 직전 장의 마지막 상황, 사건 흐름, 인물 감정과 설정·IF 변수·이번 장 설계 가이드·전체 30장 뼈대를 함께 반영하여 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
+위 직전 장의 마지막 상황과 세계관·캐릭터 시트·IF 변수·이번 장 설계 가이드를 반영하여 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
         : `${seriesTitleBlock}
 [장르]: ${genre}
+${worldviewBlock}
+${characterBlock}
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
 ${outlineBlock}
 ${seriesContextBlock}
 
-위 설정과 IF 변수, 이번 장 설계 가이드, 그리고 전체 30장 스토리 뼈대의 큰 방향이 실제 사건과 갈등, 인물 행동에 뚜렷하게 반영되도록 제${chapterNumber}장 분량(약 3분 영상 분량)의 본문을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
+위 설정과 세계관·캐릭터 시트·IF 변수·이번 장 설계 가이드·전체 30장 스토리 뼈대를 반영하여 제${chapterNumber}장 분량(약 3분 영상 분량)의 본문을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
@@ -514,8 +661,6 @@ ${seriesContextBlock}
     } else if (step === 'STORYBOARD_IMAGE') {
       const sceneNum = payload.sceneNumber || 1;
       const visualPrompt = payload.visualPrompt || '';
-      const genre = payload.genre || '스토리';
-      const protagonistSetting = payload.protagonistSetting || '';
 
       const aiResult = await tryGenerateGeminiImageDataUrl({
         apiKey: resolved?.apiKey,
@@ -524,20 +669,9 @@ ${seriesContextBlock}
         aspectRatio: '9:16',
       });
 
-      const imageUrl =
-        aiResult.dataUrl ||
-        createArtworkDataUrl({
-          width: 360,
-          height: 640,
-          badgeText: `콘티 #${sceneNum} · ${tier}`,
-          titleText: `장면 #${sceneNum}`,
-          subtitleText: protagonistSetting || genre,
-          styleName: '영화포스터',
-        });
-
       resultData = {
         sceneNumber: sceneNum,
-        imageUrl,
+        imageUrl: aiResult.dataUrl || '',
         isAiGenerated: Boolean(aiResult.dataUrl),
         diagnosticReason: aiResult.reason,
         usedModel: aiResult.modelUsed || targetModel,
