@@ -102,7 +102,8 @@ export function resolveApiEndpointAndKey(
 }
 
 function isRetryableError(status: number, bodyText: string): boolean {
-  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+  // 524는 이미 응답 시간이 초과된 상태라 긴 재시도를 피합니다.
+  if (status === 429 || status === 500 || status === 502 || status === 503) {
     return true;
   }
   const lower = bodyText.toLowerCase();
@@ -146,11 +147,11 @@ export async function generateWithGemini(
     ],
     generationConfig: {
       temperature: 0.85,
-      maxOutputTokens: 8192,
+      maxOutputTokens: 2560,
     },
   };
 
-  const maxRetries = 3;
+  const maxRetries = 1;
   let lastResponse: Response | null = null;
   let lastRawText = '';
 
@@ -214,7 +215,7 @@ export async function generateWithGemini(
         throw new Error(`[${modelName}] Gemini API 오류: ${apiErrMsg}${retrySuffix}`);
       }
 
-      await sleep(1500 * (attempt + 1));
+      await sleep(1000);
     } catch (err: any) {
       const message = typeof err?.message === 'string' ? err.message : '';
       const isNetworkOrFetchErr =
@@ -232,7 +233,7 @@ export async function generateWithGemini(
         );
       }
 
-      await sleep(1500 * (attempt + 1));
+      await sleep(1000);
     }
   }
 
