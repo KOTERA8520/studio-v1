@@ -101,6 +101,24 @@ export function resolveApiEndpointAndKey(
   };
 }
 
+function isRetryableError(status: number, bodyText: string): boolean {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const lower = bodyText.toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('temporarily unavailable') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('unavailable')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function generateWithGemini(
   modelName: string,
   apiKey: string,
@@ -132,49 +150,93 @@ export async function generateWithGemini(
     },
   };
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(requestBody),
-  });
+  const maxRetries = 3;
+  let lastResponse: Response | null = null;
+  let lastRawText = '';
 
-  const rawText = await response.text();
-  let json: any = null;
-  try {
-    json = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    json = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      const rawText = await response.text();
+      lastResponse = response;
+      lastRawText = rawText;
+
+      if (response.ok) {
+        let json: any = null;
+        try {
+          json = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          json = null;
+        }
+
+        const candidates = json?.candidates;
+        if (!Array.isArray(candidates) || candidates.length === 0) {
+          const blockReason = json?.promptFeedback?.blockReason;
+          throw new Error(
+            `[${modelName}] 응답 후보(candidates)가 비어 있습니다.${blockReason ? ` (차단 사유: ${blockReason})` : ''}`
+          );
+        }
+
+        const parts = candidates[0]?.content?.parts;
+        const outputText = Array.isArray(parts)
+          ? parts
+              .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+              .join('')
+              .trim()
+          : '';
+
+        if (!outputText) {
+          throw new Error(`[${modelName}] 생성된 텍스트가 비어 있습니다.`);
+        }
+
+        return outputText;
+      }
+
+      if (!isRetryableError(response.status, rawText) || attempt === maxRetries) {
+        let json: any = null;
+        try {
+          json = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          json = null;
+        }
+        const apiErrMsg =
+          json?.error?.message ||
+          rawText ||
+          `Gemini API 요청 실패 (HTTP ${response.status})`;
+        const retrySuffix = attempt > 0 ? ` (자동 재시도 ${attempt}회 후 실패)` : '';
+        throw new Error(`[${modelName}] Gemini API 오류: ${apiErrMsg}${retrySuffix}`);
+      }
+
+      await sleep(1500 * (attempt + 1));
+    } catch (err: any) {
+      const message = typeof err?.message === 'string' ? err.message : '';
+      const isNetworkOrFetchErr =
+        !lastResponse ||
+        message.toLowerCase().includes('fetch') ||
+        message.toLowerCase().includes('network') ||
+        message.toLowerCase().includes('timeout');
+
+      if (!isNetworkOrFetchErr || attempt === maxRetries) {
+        if (message.includes(`[${modelName}]`)) {
+          throw err;
+        }
+        throw new Error(
+          `[${modelName}] 요청 처리 중 오류: ${message || lastRawText || '알 수 없는 오류'}`
+        );
+      }
+
+      await sleep(1500 * (attempt + 1));
+    }
   }
 
-  if (!response.ok) {
-    const apiErrMsg =
-      json?.error?.message ||
-      rawText ||
-      `Gemini API 요청 실패 (HTTP ${response.status})`;
-    throw new Error(`[${modelName}] Gemini API 오류: ${apiErrMsg}`);
-  }
-
-  const candidates = json?.candidates;
-  if (!Array.isArray(candidates) || candidates.length === 0) {
-    const blockReason = json?.promptFeedback?.blockReason;
-    throw new Error(
-      `[${modelName}] 응답 후보(candidates)가 비어 있습니다.${blockReason ? ` (차단 사유: ${blockReason})` : ''}`
-    );
-  }
-
-  const parts = candidates[0]?.content?.parts;
-  const outputText = Array.isArray(parts)
-    ? parts
-        .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
-        .join('')
-        .trim()
-    : '';
-
-  if (!outputText) {
-    throw new Error(`[${modelName}] 생성된 텍스트가 비어 있습니다.`);
-  }
-
-  return outputText;
+  throw new Error(
+    `[${modelName}] Gemini API 응답을 받지 못했습니다. (HTTP ${lastResponse?.status ?? 'unknown'})`
+  );
 }
