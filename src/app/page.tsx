@@ -447,7 +447,7 @@ export default function OneStopStudioPage() {
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center space-x-3">
             <img
-              src="/nstudio_logo.jpg"
+              src="/nstudio_logo2.jpg"
               alt="N스튜디오"
               className="h-14 w-auto object-contain rounded-lg"
             />
