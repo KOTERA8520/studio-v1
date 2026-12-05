@@ -51,6 +51,48 @@ function parseOutlineJson(rawText: string, totalChapters: number) {
   });
 }
 
+function parseTitleCandidates(rawText: string, genre: string): string[] {
+  const cleaned = (rawText || '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const jsonStart = cleaned.indexOf('[');
+  const jsonEnd = cleaned.lastIndexOf(']');
+  if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1));
+      if (Array.isArray(parsed)) {
+        const list = parsed
+          .map((item: any) =>
+            typeof item === 'string'
+              ? item.trim()
+              : String(item?.title || '').trim()
+          )
+          .filter(Boolean)
+          .slice(0, 4);
+        if (list.length > 0) return list;
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  const lines = cleaned
+    .split('\n')
+    .map((l) => l.replace(/^[\d.\-*•"'《》【】\[\]]+\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, 4);
+
+  if (lines.length > 0) return lines;
+  return [
+    `${genre} · 검은 도포의 회귀자`,
+    `비급을 품은 20대 검사`,
+    `심연의 검선 30부작`,
+    `운명을 거스른 무협 연대기`,
+  ];
+}
+
 function escapeXmlText(value: string): string {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -124,9 +166,9 @@ async function tryGenerateGeminiImageDataUrl(params: {
   tier: ModelTier;
   promptText: string;
   aspectRatio?: string;
-}): Promise<string | null> {
+}): Promise<{ dataUrl: string | null; modelUsed: string | null }> {
   const apiKey = params.apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) return { dataUrl: null, modelUsed: null };
 
   const candidateModels =
     params.tier === 'FLASH'
@@ -149,7 +191,7 @@ async function tryGenerateGeminiImageDataUrl(params: {
             },
           ],
           generationConfig: {
-            responseModalities: ['IMAGE', 'TEXT'],
+            responseModalities: ['IMAGE'],
             ...(params.aspectRatio
               ? { imageConfig: { aspectRatio: params.aspectRatio } }
               : {}),
@@ -164,7 +206,10 @@ async function tryGenerateGeminiImageDataUrl(params: {
         const inlineData = part?.inlineData || part?.inline_data;
         if (inlineData?.data) {
           const mimeType = inlineData?.mimeType || inlineData?.mime_type || 'image/png';
-          return `data:${mimeType};base64,${inlineData.data}`;
+          return {
+            dataUrl: `data:${mimeType};base64,${inlineData.data}`,
+            modelUsed: modelName,
+          };
         }
       }
     } catch {
@@ -172,7 +217,7 @@ async function tryGenerateGeminiImageDataUrl(params: {
     }
   }
 
-  return null;
+  return { dataUrl: null, modelUsed: null };
 }
 
 export async function POST(request: Request) {
@@ -185,7 +230,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const step: PipelineStep | 'OUTLINE' | 'COVER_IMAGE' = body.step || 'NOVEL';
+    const step: PipelineStep | 'OUTLINE' | 'SERIES_TITLES' | 'COVER_IMAGE' =
+      body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
     const payload: Record<string, any> =
       body.payload && typeof body.payload === 'object' ? body.payload : {};
@@ -196,7 +242,7 @@ export async function POST(request: Request) {
 
     const currentUserId = 'ADMIN_USER_01';
     const billingStep: PipelineStep =
-      step === 'OUTLINE'
+      step === 'OUTLINE' || step === 'SERIES_TITLES'
         ? 'NOVEL'
         : step === 'COVER_IMAGE'
         ? 'STORYBOARD_IMAGE'
@@ -280,16 +326,45 @@ export async function POST(request: Request) {
 
       const outlines = parseOutlineJson(generatedText, totalChapters);
       resultData = { outlines };
+    } else if (step === 'SERIES_TITLES') {
+      const genre = payload.genre ?? '미지정';
+      const protagonistSetting = payload.protagonistSetting ?? '미지정';
+      const ifEvent = payload.ifEvent ?? '미지정';
+      const outlineSummary = payload.outlineSummary ?? '';
+
+      const systemInstruction = `당신은 한국 상업 웹소설·숏폼 시리즈 제목 기획자입니다.
+30부작 전체 작품을 대표할 매력적인 한국어 시리즈 제목 후보 4개를 제안하세요.
+회차 제목이 아니라 작품 전체의 세계관과 주인공 서사, 긴장감이 살아나는 제목이어야 합니다.
+반드시 순수 JSON 문자열 배열만 출력하세요. 예: ["제목1","제목2","제목3","제목4"]`;
+
+      const userPrompt = `[장르]: ${genre}
+[주인공 설정]: ${protagonistSetting}
+[IF 시나리오 변수]: ${ifEvent}
+[스토리 요약]:
+${outlineSummary}
+
+위 30부작 시리즈 전체를 대표할 제목 후보 4개를 JSON 배열로만 출력해 주세요.`;
+
+      const generatedText = await generateWithGemini(
+        targetModel,
+        resolved.apiKey,
+        systemInstruction,
+        userPrompt
+      );
+
+      resultData = {
+        titles: parseTitleCandidates(generatedText, genre),
+      };
     } else if (step === 'COVER_IMAGE') {
       const genre = payload.genre ?? '미지정';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const coverStyle = payload.coverStyle ?? '영화포스터';
-      const leadTitle = payload.leadTitle ?? '';
+      const seriesTitle = payload.seriesTitle ?? `${genre} 30부작`;
       const leadSummary = payload.leadSummary ?? '';
 
-      const coverPrompt = `30-episode Korean web novel book cover artwork in "${coverStyle}" style. Genre: ${genre}. Protagonist: ${protagonistSetting}. Story mood: ${leadTitle} - ${leadSummary}. Vertical 3:4 portrait composition, dramatic lighting, no cluttered extra text.`;
+      const coverPrompt = `30-episode Korean web novel book cover artwork in "${coverStyle}" style. Series title theme: ${seriesTitle}. Genre: ${genre}. Protagonist: ${protagonistSetting}. Premise: ${leadSummary}. Vertical 3:4 portrait composition, dramatic lighting, clean artwork.`;
 
-      const aiImageUrl = await tryGenerateGeminiImageDataUrl({
+      const aiResult = await tryGenerateGeminiImageDataUrl({
         apiKey: resolved?.apiKey,
         tier,
         promptText: coverPrompt,
@@ -297,23 +372,25 @@ export async function POST(request: Request) {
       });
 
       const imageUrl =
-        aiImageUrl ||
+        aiResult.dataUrl ||
         createArtworkDataUrl({
           width: 450,
           height: 600,
           badgeText: `${coverStyle} · 30부작`,
-          titleText: leadTitle || genre,
-          subtitleText: protagonistSetting,
+          titleText: seriesTitle,
+          subtitleText: `${genre} | ${protagonistSetting}`,
           styleName: coverStyle,
         });
 
       resultData = {
         coverStyle,
         imageUrl,
-        usedModel: aiImageUrl ? `${tier} Image` : targetModel,
+        isAiGenerated: Boolean(aiResult.dataUrl),
+        usedModel: aiResult.modelUsed || targetModel,
       };
     } else if (step === 'NOVEL') {
       const genre = payload.genre ?? '미지정';
+      const seriesTitle = payload.seriesTitle ?? '';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const ifEvent = payload.ifEvent ?? '미지정';
       const chapterNumber =
@@ -335,6 +412,10 @@ export async function POST(request: Request) {
 
       const isContinuation = chapterNumber > 1 && previousContent.length > 0;
 
+      const seriesTitleBlock = seriesTitle
+        ? `[작품 전체 제목]: 《${seriesTitle}》`
+        : '';
+
       const outlineBlock = chapterOutline
         ? `[이번 장 설계 가이드]: ${chapterOutline.chapter}장 "${chapterOutline.title}" — ${chapterOutline.summary}`
         : '';
@@ -351,7 +432,8 @@ export async function POST(request: Request) {
 - 머리말, 장 제목, 요약, 작가의 말, 글자 수 계산, 설정 점검 메모, 구분선(---) 등 본문 외의 모든 텍스트는 절대 출력하지 마세요.`;
 
       const userPrompt = isContinuation
-        ? `[장르]: ${genre}
+        ? `${seriesTitleBlock}
+[장르]: ${genre}
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
@@ -362,7 +444,8 @@ ${seriesContextBlock}
 ${previousContent}
 
 위 직전 장의 마지막 상황, 사건 흐름, 인물 감정과 설정·IF 변수·이번 장 설계 가이드·전체 30장 뼈대를 함께 반영하여 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
-        : `[장르]: ${genre}
+        : `${seriesTitleBlock}
+[장르]: ${genre}
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
@@ -404,7 +487,7 @@ ${seriesContextBlock}
       const genre = payload.genre || '스토리';
       const protagonistSetting = payload.protagonistSetting || '';
 
-      const aiImageUrl = await tryGenerateGeminiImageDataUrl({
+      const aiResult = await tryGenerateGeminiImageDataUrl({
         apiKey: resolved?.apiKey,
         tier,
         promptText: `${visualPrompt}. Vertical 9:16 storyboard keyframe.`,
@@ -412,7 +495,7 @@ ${seriesContextBlock}
       });
 
       const imageUrl =
-        aiImageUrl ||
+        aiResult.dataUrl ||
         createArtworkDataUrl({
           width: 360,
           height: 640,
@@ -425,7 +508,8 @@ ${seriesContextBlock}
       resultData = {
         sceneNumber: sceneNum,
         imageUrl,
-        usedModel: aiImageUrl ? `${tier} Image` : targetModel,
+        isAiGenerated: Boolean(aiResult.dataUrl),
+        usedModel: aiResult.modelUsed || targetModel,
       };
     } else if (step === 'VIDEO_SINGLE') {
       await new Promise((resolve) => setTimeout(resolve, 1200));
