@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 
 const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
+const TOTAL_CHAPTERS = 30;
 
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
@@ -14,10 +15,12 @@ export default function OneStopStudioPage() {
   const [isNovelLoading, setIsNovelLoading] = useState(false);
   const [isSbLoading, setIsSbLoading] = useState(false);
   const [isVideoBatchRunning, setIsVideoBatchRunning] = useState(false);
+  const [copiedNovel, setCopiedNovel] = useState(false);
 
   const [genre, setGenre] = useState('회귀/판타지 무협');
   const [protagonist, setProtagonist] = useState('검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터');
   const [ifVariable, setIfVariable] = useState('기본 전개: 사부님의 비급을 무사히 전수받음');
+  const [currentChapter, setCurrentChapter] = useState(1);
   const [chapterVersion, setChapterVersion] = useState(1);
   const [novelContent, setNovelContent] = useState('');
 
@@ -35,6 +38,7 @@ export default function OneStopStudioPage() {
         if (parsed.genre) setGenre(parsed.genre);
         if (parsed.protagonist) setProtagonist(parsed.protagonist);
         if (parsed.ifVariable) setIfVariable(parsed.ifVariable);
+        if (typeof parsed.currentChapter === 'number') setCurrentChapter(parsed.currentChapter);
         if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
         if (parsed.novelContent) setNovelContent(parsed.novelContent);
         if (parsed.storyboards) setStoryboards(parsed.storyboards);
@@ -55,6 +59,7 @@ export default function OneStopStudioPage() {
       genre,
       protagonist,
       ifVariable,
+      currentChapter,
       chapterVersion,
       novelContent,
       storyboards,
@@ -68,6 +73,7 @@ export default function OneStopStudioPage() {
     genre,
     protagonist,
     ifVariable,
+    currentChapter,
     chapterVersion,
     novelContent,
     storyboards,
@@ -97,17 +103,43 @@ export default function OneStopStudioPage() {
     return json.data;
   };
 
-  const handleGenerateNovel = async (isBranching: boolean = false) => {
+  const handleGenerateNovel = async (
+    mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'NEW_FIRST'
+  ) => {
     setIsNovelLoading(true);
     try {
-      const nextVer = isBranching ? chapterVersion + 1 : 1;
+      let targetChapter = currentChapter;
+      let nextVer = 1;
+      let previousContent = '';
+
+      if (mode === 'NEW_FIRST') {
+        targetChapter = 1;
+        nextVer = 1;
+      } else if (mode === 'BRANCH') {
+        targetChapter = currentChapter;
+        nextVer = chapterVersion + 1;
+      } else if (mode === 'NEXT_CHAPTER') {
+        if (currentChapter >= TOTAL_CHAPTERS) {
+          alert(`이미 마지막 제${TOTAL_CHAPTERS}장입니다.`);
+          return;
+        }
+        targetChapter = currentChapter + 1;
+        nextVer = 1;
+        previousContent = novelContent;
+      }
+
       const data = await requestApi('NOVEL', {
         genre,
         protagonistSetting: protagonist,
         ifEvent: ifVariable,
+        chapterNumber: targetChapter,
+        totalChapters: TOTAL_CHAPTERS,
+        previousContent,
       });
+
+      setCurrentChapter(targetChapter);
       setChapterVersion(nextVer);
-      setNovelContent(`[제1장 - 버전 v1.${nextVer}]\n` + data.content);
+      setNovelContent(`[제${targetChapter}장 - 버전 v1.${nextVer}]\n` + data.content);
     } catch (e: any) {
       alert(e.message);
     } finally {
@@ -123,6 +155,7 @@ export default function OneStopStudioPage() {
         novelContent,
         protagonistSetting: protagonist,
         ifEvent: ifVariable,
+        chapterNumber: currentChapter,
       });
       setStoryboards(data.storyboards);
       setSelectedSceneIdx(0);
@@ -219,8 +252,16 @@ export default function OneStopStudioPage() {
   };
 
   const copyToClipboard = (text: string) => {
+    if (!text) return;
     navigator.clipboard.writeText(text);
     alert('클립보드에 복사되었습니다.');
+  };
+
+  const handleCopyNovel = () => {
+    if (!novelContent) return;
+    navigator.clipboard.writeText(novelContent);
+    setCopiedNovel(true);
+    setTimeout(() => setCopiedNovel(false), 1500);
   };
 
   const currentSceneNumber = storyboards[selectedSceneIdx]?.sceneNumber || 1;
@@ -232,10 +273,7 @@ export default function OneStopStudioPage() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       <header className="border-b border-slate-800 bg-slate-900 px-6 py-3 flex items-center justify-between">
         <div className="flex items-center space-x-3">
-          <span className="font-bold text-lg text-emerald-400">STUDIO v1.1 (Auto-Saved)</span>
-          <span className="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded">
-            localStorage 실시간 동기화 켜짐
-          </span>
+          <span className="font-bold text-lg text-emerald-400">STUDIO v1.1</span>
           <button
             onClick={handleResetWorkspace}
             className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1 rounded transition"
@@ -283,8 +321,14 @@ export default function OneStopStudioPage() {
       <main className="flex-1 grid grid-cols-12 gap-4 p-4 overflow-hidden">
         <section className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3">
           <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-            <h2 className="font-bold text-emerald-400">1단계: 웹소설 집필 (1장 / 총 30장)</h2>
+            <h2 className="font-bold text-emerald-400">
+              1단계: 웹소설 집필 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+            </h2>
             <span className="text-xs text-slate-400">버전: v1.{chapterVersion}</span>
+          </div>
+
+          <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-2 text-[11px] text-slate-300">
+            1장 분량: <span className="text-emerald-400 font-semibold">약 3분 영상 분량</span> · 총 {TOTAL_CHAPTERS}장 구성(약 {TOTAL_CHAPTERS * 3}분 분량)
           </div>
 
           <div className="space-y-2 text-xs">
@@ -312,27 +356,47 @@ export default function OneStopStudioPage() {
             />
             <div className="flex space-x-2">
               <button
-                onClick={() => handleGenerateNovel(false)}
+                onClick={() => handleGenerateNovel('NEW_FIRST')}
                 disabled={isNovelLoading}
                 className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
               >
                 {isNovelLoading ? '생성 중...' : '1장 초안 생성'}
               </button>
               <button
-                onClick={() => handleGenerateNovel(true)}
+                onClick={() => handleGenerateNovel('BRANCH')}
                 disabled={isNovelLoading || !novelContent}
                 className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
               >
                 IF 변수 반영 재생성
               </button>
             </div>
+            <button
+              onClick={() => handleGenerateNovel('NEXT_CHAPTER')}
+              disabled={isNovelLoading || !novelContent || currentChapter >= TOTAL_CHAPTERS}
+              className="w-full bg-teal-700 hover:bg-teal-600 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+            >
+              {currentChapter >= TOTAL_CHAPTERS
+                ? `총 ${TOTAL_CHAPTERS}장 완료`
+                : `다음 장(${currentChapter + 1}장) 이어 쓰기 ➔`}
+            </button>
+          </div>
+
+          <div className="flex justify-between items-center">
+            <span className="text-xs text-slate-400">생성된 본문</span>
+            <button
+              onClick={handleCopyNovel}
+              disabled={!novelContent}
+              className="text-xs bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 px-2.5 py-1 rounded transition disabled:opacity-40"
+            >
+              {copiedNovel ? '✓ 복사됨' : '본문 전체 복사'}
+            </button>
           </div>
 
           <textarea
             value={novelContent}
             onChange={(e) => setNovelContent(e.target.value)}
             placeholder="생성된 웹소설 본문이 자동 저장됩니다."
-            className="flex-1 w-full bg-slate-950 border border-slate-800 rounded p-3 text-sm leading-relaxed text-slate-200 resize-none min-h-[260px]"
+            className="flex-1 w-full bg-slate-950 border border-slate-800 rounded p-3 text-sm leading-relaxed text-slate-200 resize-none min-h-[220px]"
           />
         </section>
 
@@ -365,7 +429,7 @@ export default function OneStopStudioPage() {
                   }`}
                 >
                   <div className="flex justify-between items-center mb-1.5">
-                    <span className="font-bold text-blue-300">콘티 #{sb.sceneNumber} (1분 클립 시드)</span>
+                    <span className="font-bold text-blue-300">콘티 #{sb.sceneNumber} (영상 클립 시드)</span>
                     <div className="flex space-x-1.5">
                       <button
                         onClick={(e) => {
