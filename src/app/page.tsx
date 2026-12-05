@@ -33,7 +33,7 @@ const HOOK_FALLBACK_TITLES = [
   '피 묻은 수트의 회귀자',
   '금단의 비급을 삼킨 밤',
   '배신당한 검선의 복수',
-  '심연의 지배자 30부작',
+  '심연의 지배자',
 ];
 
 interface ChapterOutlineItem {
@@ -46,6 +46,31 @@ interface ChapterArchiveEntry {
   content: string;
   version: number;
   updatedAt: string;
+}
+
+interface WorldviewCandidate {
+  id: string;
+  title: string;
+  era: string;
+  environment: string;
+  valuesAndEthos: string;
+  goalAndRule: string;
+}
+
+interface CharacterProfile {
+  name: string;
+  role: string;
+  ageGender: string;
+  job: string;
+  appearanceAndExpression: string;
+  personality: string;
+  tasteAndDesire: string;
+}
+
+interface CharacterSheetCandidate {
+  id: string;
+  title: string;
+  characters: CharacterProfile[];
 }
 
 interface FriendlyModalState {
@@ -82,6 +107,8 @@ function isBusyOrTimeoutError(rawMessage: string): boolean {
     lower.includes('503') ||
     lower.includes('502') ||
     lower.includes('429') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
     lower.includes('timeout') ||
     lower.includes('timed out') ||
     lower.includes('overloaded') ||
@@ -107,12 +134,12 @@ function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string
   }
 
   if (tier === 'ULTRA') {
-    return '지금은 AI 사용자가 많아 잠시 후 다시 명령하시거나 PRO 또는 FLASH 모드를 사용하여 다시 시도해 보세요.';
+    return '지금은 AI 요청 한도(429) 또는 접속이 몰려 잠시 대기 중이에요. 잠시 뒤 다시 시도하거나 PRO·FLASH 모드로 전환해 보세요.';
   }
   if (tier === 'PRO') {
-    return '지금은 AI 사용자가 많아 잠시 후 다시 명령하시거나 FLASH 모드를 사용하여 다시 시도해 보세요.';
+    return '지금은 AI 요청 한도(429) 또는 접속이 몰려 잠시 대기 중이에요. 잠시 뒤 다시 시도하거나 FLASH 모드로 전환해 보세요.';
   }
-  return '지금은 AI 사용자가 많아 잠시 후 다시 명령해 주세요.';
+  return '지금은 AI 요청 한도(429) 또는 사용자가 많아 잠시 후 다시 시도해 주세요.';
 }
 
 function triggerFileDownload(filename: string, textContent: string, format: ExportFormat) {
@@ -142,6 +169,7 @@ export default function OneStopStudioPage() {
 
   const [isOutlineLoading, setIsOutlineLoading] = useState(false);
   const [isTitleSuggestLoading, setIsTitleSuggestLoading] = useState(false);
+  const [isWorldCharLoading, setIsWorldCharLoading] = useState(false);
   const [isCoverLoading, setIsCoverLoading] = useState(false);
   const [isNovelLoading, setIsNovelLoading] = useState(false);
   const [isSbLoading, setIsSbLoading] = useState(false);
@@ -165,31 +193,46 @@ export default function OneStopStudioPage() {
   );
   const [ifVariable, setIfVariable] = useState('기본 전개: 사부님의 비급을 무사히 전수받음');
 
+  // 1관문: 1~30장 뼈대
   const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
 
+  // 후킹 타이틀 후보 및 확정
   const [seriesTitleCandidates, setSeriesTitleCandidates] = useState<string[]>([]);
   const [selectedSeriesTitle, setSelectedSeriesTitle] = useState('');
   const [customTitleInput, setCustomTitleInput] = useState('');
   const [isCustomTitleMode, setIsCustomTitleMode] = useState(false);
   const [isSeriesTitleConfirmed, setIsSeriesTitleConfirmed] = useState(false);
 
+  // 2관문: 세계관 & 캐릭터 시트 (제목 아코디언 + 확정)
+  const [worldviewCandidates, setWorldviewCandidates] = useState<WorldviewCandidate[]>([]);
+  const [expandedWorldId, setExpandedWorldId] = useState<string | null>(null);
+  const [selectedWorldId, setSelectedWorldId] = useState<string | null>(null);
+
+  const [characterCandidates, setCharacterCandidates] = useState<CharacterSheetCandidate[]>([]);
+  const [expandedCharId, setExpandedCharId] = useState<string | null>(null);
+  const [selectedCharId, setSelectedCharId] = useState<string | null>(null);
+
+  const [isWorldCharConfirmed, setIsWorldCharConfirmed] = useState(false);
+
+  // 3관문: 책표지 (세계관&캐릭터 확정 후 이미지 생성 및 확정)
   const [coverStyle, setCoverStyle] = useState<CoverStyleOption>('영화포스터');
   const [coverImageUrl, setCoverImageUrl] = useState('');
   const [coverStatusNote, setCoverStatusNote] = useState('');
   const [isCoverConfirmed, setIsCoverConfirmed] = useState(false);
 
+  // 본문 및 회차 아카이브
   const [currentChapter, setCurrentChapter] = useState(1);
   const [chapterVersion, setChapterVersion] = useState(1);
   const [novelContent, setNovelContent] = useState('');
   const [chapterArchive, setChapterArchive] = useState<Record<number, ChapterArchiveEntry>>({});
 
+  // 콘티 & 숏폼 클립
   const [storyboards, setStoryboards] = useState<StoryboardItem[]>([]);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
-
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
 
   useEffect(() => {
@@ -220,6 +263,20 @@ export default function OneStopStudioPage() {
           setIsCustomTitleMode(parsed.isCustomTitleMode);
         if (typeof parsed.isSeriesTitleConfirmed === 'boolean')
           setIsSeriesTitleConfirmed(parsed.isSeriesTitleConfirmed);
+        if (Array.isArray(parsed.worldviewCandidates))
+          setWorldviewCandidates(parsed.worldviewCandidates);
+        if (typeof parsed.expandedWorldId === 'string' || parsed.expandedWorldId === null)
+          setExpandedWorldId(parsed.expandedWorldId);
+        if (typeof parsed.selectedWorldId === 'string' || parsed.selectedWorldId === null)
+          setSelectedWorldId(parsed.selectedWorldId);
+        if (Array.isArray(parsed.characterCandidates))
+          setCharacterCandidates(parsed.characterCandidates);
+        if (typeof parsed.expandedCharId === 'string' || parsed.expandedCharId === null)
+          setExpandedCharId(parsed.expandedCharId);
+        if (typeof parsed.selectedCharId === 'string' || parsed.selectedCharId === null)
+          setSelectedCharId(parsed.selectedCharId);
+        if (typeof parsed.isWorldCharConfirmed === 'boolean')
+          setIsWorldCharConfirmed(parsed.isWorldCharConfirmed);
         if (parsed.coverStyle && COVER_STYLES.includes(parsed.coverStyle))
           setCoverStyle(parsed.coverStyle);
         if (typeof parsed.coverImageUrl === 'string') setCoverImageUrl(parsed.coverImageUrl);
@@ -263,6 +320,13 @@ export default function OneStopStudioPage() {
       customTitleInput,
       isCustomTitleMode,
       isSeriesTitleConfirmed,
+      worldviewCandidates,
+      expandedWorldId,
+      selectedWorldId,
+      characterCandidates,
+      expandedCharId,
+      selectedCharId,
+      isWorldCharConfirmed,
       coverStyle,
       coverImageUrl,
       coverStatusNote,
@@ -295,6 +359,13 @@ export default function OneStopStudioPage() {
     customTitleInput,
     isCustomTitleMode,
     isSeriesTitleConfirmed,
+    worldviewCandidates,
+    expandedWorldId,
+    selectedWorldId,
+    characterCandidates,
+    expandedCharId,
+    selectedCharId,
+    isWorldCharConfirmed,
     coverStyle,
     coverImageUrl,
     coverStatusNote,
@@ -317,7 +388,7 @@ export default function OneStopStudioPage() {
     const busy = isBusyOrTimeoutError(rawMessage);
     setModalState({
       isOpen: true,
-      title: customTitle || (busy ? '✨ 창작 엔진이 살짝 숨을 고르는 중이에요' : '💬 안내해 드릴 말씀이 있어요'),
+      title: customTitle || (busy ? '✨ 창작 엔진이 요청 한도·속도를 조절 중이에요' : '💬 안내해 드릴 말씀이 있어요'),
       message: formatFriendlyErrorMessage(rawMessage, tierAtError),
       suggestedTiers: busy ? getSuggestedTiersForError(tierAtError) : [],
       retryAction: retryAction || null,
@@ -469,17 +540,112 @@ export default function OneStopStudioPage() {
     }
   };
 
+  const handleGenerateWorldAndCharacters = async (
+    outlinesSnapshot: ChapterOutlineItem[] = outlineList,
+    overrideTier?: ModelTier
+  ) => {
+    if (!isOutlineConfirmed) {
+      openFriendlyPopup(
+        '먼저 1~30장 스토리 뼈대를 생성하신 뒤 [이 뼈대로 확정]을 눌러 주세요. 뼈대가 확정되어야 세계관과 캐릭터 시트를 구성할 수 있습니다.',
+        selectedTier,
+        undefined,
+        '🗺️ 뼈대 먼저 확정해 주세요'
+      );
+      return;
+    }
+
+    const tierToUse = overrideTier || selectedTier;
+    setIsWorldCharLoading(true);
+    try {
+      const data = await requestApi(
+        'WORLD_AND_CHARACTERS',
+        {
+          genre,
+          seriesTitle: selectedSeriesTitle,
+          protagonistSetting: protagonist,
+          ifEvent: ifVariable,
+          outlineSummary: outlinesSnapshot
+            .slice(0, 12)
+            .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
+            .join('\n'),
+        },
+        tierToUse
+      );
+
+      const worlds: WorldviewCandidate[] = Array.isArray(data?.worldviews)
+        ? data.worldviews.slice(0, 4)
+        : [];
+      const chars: CharacterSheetCandidate[] = Array.isArray(data?.characterSheets)
+        ? data.characterSheets.slice(0, 4)
+        : [];
+
+      if (worlds.length > 0) {
+        setWorldviewCandidates(worlds);
+        setSelectedWorldId((prev) => prev || worlds[0].id);
+        setExpandedWorldId(worlds[0].id);
+      }
+      if (chars.length > 0) {
+        setCharacterCandidates(chars);
+        setSelectedCharId((prev) => prev || chars[0].id);
+        setExpandedCharId(chars[0].id);
+      }
+      setIsWorldCharConfirmed(false);
+      setIsCoverConfirmed(false);
+    } catch (e: any) {
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        handleGenerateWorldAndCharacters(outlinesSnapshot, nextTier)
+      );
+    } finally {
+      setIsWorldCharLoading(false);
+    }
+  };
+
+  const handleConfirmWorldAndCharacters = () => {
+    if (!isOutlineConfirmed) {
+      openFriendlyPopup(
+        '먼저 1~30장 스토리 뼈대부터 확정해 주세요.',
+        selectedTier,
+        undefined,
+        '🗺️ 뼈대 확정 안내'
+      );
+      return;
+    }
+    if (!selectedWorldId || !selectedCharId) {
+      openFriendlyPopup(
+        '세계관 후보와 캐릭터 시트 후보를 각각 하나씩 선택한 뒤 확정해 주세요.',
+        selectedTier,
+        undefined,
+        '🎭 세계관·캐릭터 선택 안내'
+      );
+      return;
+    }
+    setIsWorldCharConfirmed(true);
+  };
+
   const handleGenerateCoverImage = async (
     styleToUse: CoverStyleOption,
     outlinesSnapshot: ChapterOutlineItem[],
     titleToRender: string,
     overrideTier?: ModelTier
   ) => {
+    if (!isWorldCharConfirmed) {
+      openFriendlyPopup(
+        '책표지 이미지는 세계관과 캐릭터 시트가 확정된 뒤에 생성됩니다. 먼저 세계관 & 캐릭터 시트를 확정해 주세요.',
+        selectedTier,
+        undefined,
+        '🎭 세계관·캐릭터 시트부터 확정해 주세요'
+      );
+      return;
+    }
+
     const tierToUse = overrideTier || selectedTier;
     setIsCoverLoading(true);
     try {
       const leadOutline = outlinesSnapshot[0];
-      const climaxOutline = outlinesSnapshot[14] || outlinesSnapshot[outlinesSnapshot.length - 1];
+      const activeWorld =
+        worldviewCandidates.find((w) => w.id === selectedWorldId) || worldviewCandidates[0];
+      const activeCharSheet =
+        characterCandidates.find((c) => c.id === selectedCharId) || characterCandidates[0];
       const effectiveSeriesTitle = (
         titleToRender ||
         selectedSeriesTitle ||
@@ -495,17 +661,26 @@ export default function OneStopStudioPage() {
           coverStyle: styleToUse,
           seriesTitle: effectiveSeriesTitle,
           leadSummary: leadOutline?.summary || '',
-          climaxSummary: climaxOutline?.summary || '',
+          worldviewSummary: activeWorld
+            ? `${activeWorld.title} (${activeWorld.era}, ${activeWorld.environment}, ${activeWorld.valuesAndEthos})`
+            : '',
+          characterSummary: activeCharSheet
+            ? activeCharSheet.characters
+                .map((ch) => `${ch.name}[${ch.role}]: ${ch.appearanceAndExpression}`)
+                .join(' / ')
+            : '',
         },
         tierToUse
       );
-      if (data?.imageUrl) {
+
+      if (data?.isAiGenerated && data?.imageUrl) {
         setCoverImageUrl(data.imageUrl);
+        setCoverStatusNote(`AI 이미지 생성 완료 (${data?.usedModel || styleToUse})`);
+      } else {
+        setCoverImageUrl('');
         setCoverStatusNote(
-          data?.isAiGenerated
-            ? `AI 이미지 생성 완료 (${data?.usedModel || styleToUse})`
-            : data?.diagnosticReason ||
-                `${styleToUse} 표지 시안 표시 중 (이미지 모델 미응답 시 시안 자동 표시)`
+          data?.diagnosticReason ||
+            '현재 이미지 생성 모델 호출 한도(429)로 대기 중입니다. 잠시 후 다시 시도해 주세요.'
         );
       }
     } catch (e: any) {
@@ -566,6 +741,8 @@ export default function OneStopStudioPage() {
       setOutlineVersion((prev) => prev + 1);
       setShowOutlineList(true);
       setIsOutlineConfirmed(false);
+      setIsWorldCharConfirmed(false);
+      setIsCoverConfirmed(false);
     } catch (e: any) {
       openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
         handleGenerateOutline(isRegenerate, nextTier)
@@ -580,19 +757,18 @@ export default function OneStopStudioPage() {
     setIsOutlineConfirmed(true);
     setShowOutlineList(true);
 
-    let titleForCover = selectedSeriesTitle;
     if (seriesTitleCandidates.length === 0) {
       await handleRecommendSeriesTitles(outlineList);
     }
-    if (!titleForCover) {
-      titleForCover = HOOK_FALLBACK_TITLES[0];
-      setSelectedSeriesTitle(titleForCover);
+    if (!selectedSeriesTitle) {
+      setSelectedSeriesTitle(HOOK_FALLBACK_TITLES[0]);
     }
-
-    await handleGenerateCoverImage(coverStyle, outlineList, titleForCover);
+    if (worldviewCandidates.length === 0 || characterCandidates.length === 0) {
+      await handleGenerateWorldAndCharacters(outlineList);
+    }
   };
 
-  const handleConfirmSeriesTitle = async () => {
+  const handleConfirmSeriesTitle = () => {
     const finalTitle = (
       isCustomTitleMode ? customTitleInput : selectedSeriesTitle
     ).trim();
@@ -601,27 +777,25 @@ export default function OneStopStudioPage() {
     setSelectedSeriesTitle(finalTitle);
     setIsSeriesTitleConfirmed(true);
     setIsCustomTitleMode(false);
-
-    if (isOutlineConfirmed && outlineList.length > 0) {
-      await handleGenerateCoverImage(coverStyle, outlineList, finalTitle);
-    }
   };
 
-  const handleSelectCoverStyle = async (nextStyle: CoverStyleOption) => {
+  const handleSelectCoverStyle = (nextStyle: CoverStyleOption) => {
     setCoverStyle(nextStyle);
     if (isCoverConfirmed) {
       setIsCoverConfirmed(false);
     }
-    if (isOutlineConfirmed && outlineList.length > 0) {
-      await handleGenerateCoverImage(
-        nextStyle,
-        outlineList,
-        selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]
-      );
-    }
   };
 
   const handleConfirmCover = () => {
+    if (!isWorldCharConfirmed) {
+      openFriendlyPopup(
+        '먼저 세계관과 캐릭터 시트를 확정한 뒤 표지를 생성·확정해 주세요.',
+        selectedTier,
+        undefined,
+        '🎭 세계관·캐릭터 확정 안내'
+      );
+      return;
+    }
     if (!coverImageUrl) return;
     setIsCoverConfirmed(true);
   };
@@ -677,6 +851,11 @@ export default function OneStopStudioPage() {
               .join('\n')
           : '';
 
+      const activeWorld =
+        worldviewCandidates.find((w) => w.id === selectedWorldId) || null;
+      const activeCharSheet =
+        characterCandidates.find((c) => c.id === selectedCharId) || null;
+
       const data = await requestApi(
         'NOVEL',
         {
@@ -689,6 +868,17 @@ export default function OneStopStudioPage() {
           previousContent,
           chapterOutline,
           fullOutlineSummary,
+          worldviewContext: activeWorld
+            ? `${activeWorld.title} | 시대: ${activeWorld.era} | 배경: ${activeWorld.environment} | 가치관: ${activeWorld.valuesAndEthos} | 추구·규칙: ${activeWorld.goalAndRule}`
+            : '',
+          characterContext: activeCharSheet
+            ? activeCharSheet.characters
+                .map(
+                  (ch) =>
+                    `${ch.name}(${ch.role}, ${ch.ageGender}, ${ch.job}) - 외형/표정: ${ch.appearanceAndExpression}, 성격: ${ch.personality}, 취향/욕망: ${ch.tasteAndDesire}`
+                )
+                .join('\n')
+            : '',
         },
         tierToUse
       );
@@ -785,13 +975,24 @@ export default function OneStopStudioPage() {
         tierToUse
       );
 
-      setStoryboards((prev) =>
-        prev.map((item, i) =>
-          i === idx
-            ? { ...item, referenceImageUrl: data.imageUrl, imageStatus: 'COMPLETED' }
-            : item
-        )
-      );
+      if (data?.isAiGenerated && data?.imageUrl) {
+        setStoryboards((prev) =>
+          prev.map((item, i) =>
+            i === idx
+              ? { ...item, referenceImageUrl: data.imageUrl, imageStatus: 'COMPLETED' }
+              : item
+          )
+        );
+      } else {
+        setStoryboards((prev) =>
+          prev.map((item, i) => (i === idx ? { ...item, imageStatus: 'FAILED' } : item))
+        );
+        openFriendlyPopup(
+          data?.diagnosticReason || '이미지 생성 모델 호출 한도(429)로 잠시 대기 중이에요.',
+          tierToUse,
+          (nextTier) => handleGenerateStoryboardImage(idx, nextTier)
+        );
+      }
     } catch (e: any) {
       setStoryboards((prev) =>
         prev.map((item, i) => (i === idx ? { ...item, imageStatus: 'FAILED' } : item))
@@ -1162,6 +1363,7 @@ export default function OneStopStudioPage() {
               />
             </div>
 
+            {/* 1관문: 1~30장 뼈대 설계 & 확정 */}
             <div className="bg-slate-950 border border-cyan-900/60 rounded p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-semibold text-cyan-300">
@@ -1207,10 +1409,6 @@ export default function OneStopStudioPage() {
                 </div>
               </div>
 
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                전체 30장의 제목과 한 줄 소개를 먼저 세운 뒤 확정하세요. 확정하면 표지 액자와 작품 제목 선택 창이 열립니다.
-              </p>
-
               <input
                 value={outlineIntent}
                 onChange={(e) => setOutlineIntent(e.target.value)}
@@ -1218,43 +1416,18 @@ export default function OneStopStudioPage() {
                 className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 placeholder:text-slate-500"
               />
 
-              <div className="flex gap-2 flex-wrap">
+              {outlineList.length === 0 && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleGenerateOutline(outlineList.length > 0);
+                    handleGenerateOutline(false);
                   }}
                   disabled={isOutlineLoading || isNovelLoading}
-                  className={`flex-1 min-w-[140px] ${
-                    outlineList.length > 0
-                      ? 'bg-indigo-700 hover:bg-indigo-600'
-                      : 'bg-cyan-700 hover:bg-cyan-600'
-                  } text-white font-semibold py-2 px-3 rounded transition disabled:opacity-40`}
+                  className="w-full bg-cyan-700 hover:bg-cyan-600 text-white font-semibold py-2 px-3 rounded transition disabled:opacity-40"
                 >
-                  {isOutlineLoading
-                    ? '30장 뼈대 설계 중...'
-                    : outlineList.length > 0
-                    ? '다른 흐름으로 변경생성'
-                    : '1~30장 제목·소개 생성'}
+                  {isOutlineLoading ? '30장 뼈대 설계 중...' : '1~30장 제목·소개 생성'}
                 </button>
-
-                {outlineList.length > 0 && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleConfirmOutline();
-                    }}
-                    disabled={isOutlineLoading || isCoverLoading}
-                    className={`px-4 py-2 rounded font-semibold transition disabled:opacity-40 ${
-                      isOutlineConfirmed
-                        ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
-                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                    }`}
-                  >
-                    {isOutlineConfirmed ? '✓ 뼈대 확정 완료' : '이 뼈대로 확정'}
-                  </button>
-                )}
-              </div>
+              )}
 
               {isOutlineLoading && (
                 <div className="bg-slate-900/90 border border-cyan-900/50 rounded p-3 text-center space-y-1">
@@ -1265,60 +1438,335 @@ export default function OneStopStudioPage() {
                 </div>
               )}
 
-              {!isOutlineConfirmed ? (
-                <div className="bg-slate-900/80 border border-dashed border-slate-700 rounded-lg p-4 text-center space-y-2">
-                  <div className="text-[11px] text-slate-400">
-                    스토리 뼈대 설계를 확정하면 이미지가 나옵니다
-                  </div>
-                  {outlineList.length > 0 && showOutlineList && (
-                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 pt-2 border-t border-slate-800/80 text-left">
-                      {outlineList.map((item) => {
-                        const isCurrent = item.chapter === currentChapter;
-                        return (
-                          <div
-                            key={item.chapter}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSwitchChapter(item.chapter);
-                            }}
-                            className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
-                              isCurrent
-                                ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
-                                : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            <div className="font-semibold text-cyan-300">
-                              {item.chapter}장 · {item.title}
-                            </div>
-                            <div className="text-slate-400 mt-0.5">{item.summary}</div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+              {/* 목차 바로 위에 밀착된 가로바 ('다른 흐름으로 변경생성' + '뼈대 확정 / 확정 완료') */}
+              {outlineList.length > 0 && (
+                <div className="flex gap-2 pt-1">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleGenerateOutline(true);
+                    }}
+                    disabled={isOutlineLoading || isNovelLoading}
+                    className="flex-1 bg-indigo-700 hover:bg-indigo-600 text-white font-semibold py-2 px-3 rounded transition disabled:opacity-40"
+                  >
+                    {isOutlineLoading ? '30장 뼈대 설계 중...' : '다른 흐름으로 변경생성'}
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleConfirmOutline();
+                    }}
+                    disabled={isOutlineLoading || isWorldCharLoading}
+                    className={`flex-1 py-2 px-3 rounded font-semibold transition disabled:opacity-40 ${
+                      isOutlineConfirmed
+                        ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    }`}
+                  >
+                    {isOutlineConfirmed ? '✓ 뼈대 확정 완료' : '이 뼈대로 확정'}
+                  </button>
                 </div>
-              ) : (
-                <div className="space-y-3 pt-1">
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                    {/* 좌측: 책표지 액자 1개 */}
-                    <div className="md:col-span-5 bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-semibold text-amber-300 text-[11px]">
-                          🖼️ 시리즈 책표지 액자
-                        </span>
-                        {isCoverConfirmed && (
-                          <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-700/70 px-1.5 py-0.5 rounded">
-                            ✓ 확정 고정
-                          </span>
-                        )}
-                      </div>
+              )}
 
+              {/* 뼈대 목차 리스트 (뼈대 미확정 상태에서도 목차 자체는 바로 확인 가능) */}
+              {outlineList.length > 0 && showOutlineList && (
+                <div className="bg-slate-900/70 border border-slate-800 rounded-lg p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-cyan-300 font-semibold pb-1 border-b border-slate-800">
+                    <span>1~30장 뼈대 목차</span>
+                    <span className="text-[10px] text-slate-400 font-normal">클릭 시 해당 회차 열람</span>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                    {outlineList.map((item) => {
+                      const isCurrent = item.chapter === currentChapter;
+                      const hasSaved = Boolean(chapterArchive[item.chapter]?.content?.trim());
+                      return (
+                        <div
+                          key={item.chapter}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSwitchChapter(item.chapter);
+                          }}
+                          className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
+                            isCurrent
+                              ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
+                              : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <div className="font-semibold text-cyan-300 flex items-center justify-between gap-2">
+                            <span>
+                              {item.chapter}장 · {item.title}
+                            </span>
+                            {hasSaved && (
+                              <span className="text-[10px] text-emerald-400 font-normal">
+                                본문 저장됨
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-400 mt-0.5">{item.summary}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 2관문: 세계관 & 캐릭터 시트 (뼈대 확정 전에는 클릭 시 뼈대부터 확정하라는 정중한 안내) */}
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!isOutlineConfirmed) {
+                    openFriendlyPopup(
+                      '아직 1~30장 뼈대가 확정되지 않았어요. 먼저 뼈대를 고르신 뒤 [이 뼈대로 확정]을 눌러 주세요!',
+                      selectedTier,
+                      undefined,
+                      '🗺️ 뼈대부터 확정해 주세요'
+                    );
+                  }
+                }}
+                className={`border rounded-lg p-3 space-y-3 transition ${
+                  isOutlineConfirmed
+                    ? 'bg-slate-900/75 border-indigo-800/60'
+                    : 'bg-slate-900/40 border-dashed border-slate-700 cursor-pointer'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-indigo-300 text-xs">
+                      🎭 세계관 & 캐릭터 시트
+                    </span>
+                    {!isOutlineConfirmed ? (
+                      <span className="text-[10px] bg-slate-800 text-amber-300 border border-amber-700/50 px-2 py-0.5 rounded">
+                        뼈대 확정 후 열림
+                      </span>
+                    ) : isWorldCharConfirmed ? (
+                      <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
+                        ✓ 세계관·캐릭터 확정됨
+                      </span>
+                    ) : (
+                      <span className="text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-700 px-2 py-0.5 rounded">
+                        후보 선택 후 확정 필요
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleGenerateWorldAndCharacters(outlineList);
+                      }}
+                      disabled={isWorldCharLoading}
+                      className="px-2.5 py-1 rounded bg-indigo-700 hover:bg-indigo-600 text-white text-[11px] font-semibold transition disabled:opacity-40"
+                    >
+                      {isWorldCharLoading ? '생성 중...' : '세계관·캐릭터 후보 생성'}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleConfirmWorldAndCharacters();
+                      }}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold transition ${
+                        isWorldCharConfirmed
+                          ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      {isWorldCharConfirmed ? '✓ 확정 완료' : '세계관·캐릭터 확정'}
+                    </button>
+                  </div>
+                </div>
+
+                {!isOutlineConfirmed ? (
+                  <div className="py-4 text-center text-[11px] text-slate-400 leading-relaxed">
+                    먼저 1~30장 뼈대를 생성하고 <strong className="text-emerald-300">[이 뼈대로 확정]</strong>을 눌러 주세요.
+                    <br />
+                    뼈대가 확정된 뒤에 세계관과 캐릭터 시트 후보를 열고 확정할 수 있습니다.
+                  </div>
+                ) : isWorldCharLoading ? (
+                  <div className="py-6 text-center space-y-1.5">
+                    <div className="text-xl animate-bounce">🎭</div>
+                    <div className="text-[11px] text-indigo-300">
+                      뼈대에 맞는 세계관과 캐릭터 시트 3~4개 후보를 구성 중입니다...
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* 좌: 세계관 후보 아코디언 (제목만 노출 → 클릭 시 접었다 폈다) */}
+                    <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5 space-y-2">
+                      <div className="text-[11px] font-bold text-cyan-300 border-b border-slate-800 pb-1">
+                        🌍 세계관 후보 (제목 클릭 시 펼치기/접기)
+                      </div>
+                      {worldviewCandidates.length === 0 ? (
+                        <div className="py-4 text-center text-[11px] text-slate-500">
+                          [세계관·캐릭터 후보 생성]을 눌러 3~4개 후보를 불러오세요.
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {worldviewCandidates.slice(0, 4).map((w, idx) => {
+                            const isOpen = expandedWorldId === w.id;
+                            const isSelected = selectedWorldId === w.id;
+                            return (
+                              <div
+                                key={w.id || idx}
+                                className={`rounded border transition ${
+                                  isSelected
+                                    ? 'border-cyan-500 bg-cyan-950/25'
+                                    : 'border-slate-800 bg-slate-900/70'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1 px-2.5 py-1.5">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setExpandedWorldId(isOpen ? null : w.id);
+                                      setSelectedWorldId(w.id);
+                                      setIsWorldCharConfirmed(false);
+                                    }}
+                                    className="flex-1 text-left text-[11px] font-semibold text-slate-100 hover:text-cyan-300 flex items-center justify-between gap-2"
+                                  >
+                                    <span>
+                                      {idx + 1}. {w.title}
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
+                                      {isOpen ? '▲ 접기' : '▼ 보기'}
+                                    </span>
+                                  </button>
+                                </div>
+                                {isOpen && (
+                                  <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-800/80 text-[11px] text-slate-300 space-y-1 leading-relaxed">
+                                    <div>
+                                      <span className="text-cyan-300 font-semibold">시대:</span> {w.era}
+                                    </div>
+                                    <div>
+                                      <span className="text-cyan-300 font-semibold">배경/환경:</span>{' '}
+                                      {w.environment}
+                                    </div>
+                                    <div>
+                                      <span className="text-cyan-300 font-semibold">가치관:</span>{' '}
+                                      {w.valuesAndEthos}
+                                    </div>
+                                    <div>
+                                      <span className="text-cyan-300 font-semibold">추구·규칙:</span>{' '}
+                                      {w.goalAndRule}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 우: 캐릭터 시트 후보 아코디언 (제목만 노출 → 클릭 시 접었다 폈다) */}
+                    <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5 space-y-2">
+                      <div className="text-[11px] font-bold text-amber-300 border-b border-slate-800 pb-1">
+                        👤 캐릭터 시트 후보 (제목 클릭 시 펼치기/접기)
+                      </div>
+                      {characterCandidates.length === 0 ? (
+                        <div className="py-4 text-center text-[11px] text-slate-500">
+                          [세계관·캐릭터 후보 생성]을 눌러 3~4개 후보를 불러오세요.
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {characterCandidates.slice(0, 4).map((cSheet, idx) => {
+                            const isOpen = expandedCharId === cSheet.id;
+                            const isSelected = selectedCharId === cSheet.id;
+                            return (
+                              <div
+                                key={cSheet.id || idx}
+                                className={`rounded border transition ${
+                                  isSelected
+                                    ? 'border-amber-500 bg-amber-950/25'
+                                    : 'border-slate-800 bg-slate-900/70'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1 px-2.5 py-1.5">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setExpandedCharId(isOpen ? null : cSheet.id);
+                                      setSelectedCharId(cSheet.id);
+                                      setIsWorldCharConfirmed(false);
+                                    }}
+                                    className="flex-1 text-left text-[11px] font-semibold text-slate-100 hover:text-amber-300 flex items-center justify-between gap-2"
+                                  >
+                                    <span>
+                                      {idx + 1}. {cSheet.title}
+                                    </span>
+                                    <span className="text-[10px] text-slate-400">
+                                      {isOpen ? '▲ 접기' : '▼ 보기'}
+                                    </span>
+                                  </button>
+                                </div>
+                                {isOpen && (
+                                  <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-800/80 text-[11px] text-slate-300 space-y-2 leading-relaxed">
+                                    {(cSheet.characters || []).map((ch, cIdx) => (
+                                      <div
+                                        key={`${ch.name}-${cIdx}`}
+                                        className="bg-slate-900/90 border border-slate-800 rounded p-2 space-y-0.5"
+                                      >
+                                        <div className="font-bold text-amber-200">
+                                          {ch.name} · {ch.role} ({ch.ageGender}, {ch.job})
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400">외형/표정:</span>{' '}
+                                          {ch.appearanceAndExpression}
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400">성격:</span> {ch.personality}
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400">취향/욕망:</span>{' '}
+                                          {ch.tasteAndDesire}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3관문: 책표지 액자 + 후킹 타이틀 선택 (세계관&캐릭터 확정 전까지는 표지 이미지 생성 잠금 안내) */}
+              {isOutlineConfirmed && (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start pt-1">
+                  {/* 좌측: 책표지 액자 */}
+                  <div className="md:col-span-5 bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-amber-300 text-[11px]">
+                        🖼️ 시리즈 책표지 액자
+                      </span>
+                      {isCoverConfirmed && (
+                        <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-700/70 px-1.5 py-0.5 rounded">
+                          ✓ 확정 고정
+                        </span>
+                      )}
+                    </div>
+
+                    {!isWorldCharConfirmed ? (
+                      <div className="w-full aspect-[3/4] max-h-[230px] bg-slate-950 border border-dashed border-slate-700 rounded-lg flex flex-col items-center justify-center text-center p-3 space-y-1.5">
+                        <span className="text-xl">🔒</span>
+                        <span className="text-[11px] font-semibold text-amber-300">
+                          세계관 & 캐릭터 시트 확정 대기 중
+                        </span>
+                        <span className="text-[10px] text-slate-400 leading-relaxed">
+                          세계관과 캐릭터 시트를 먼저 확정하셔야 책표지 이미지를 생성할 수 있습니다.
+                        </span>
+                      </div>
+                    ) : (
                       <div className="flex items-center justify-center">
                         {isCoverLoading ? (
                           <div className="w-full max-w-[175px] aspect-[3/4] bg-slate-950 border border-slate-700 rounded-lg flex flex-col items-center justify-center text-center p-3 space-y-2">
                             <span className="text-2xl animate-spin">🎨</span>
                             <span className="text-[11px] text-cyan-300">
-                              {coverStyle} 표지 생성 중...
+                              {coverStyle} AI 표지 생성 중...
                             </span>
                           </div>
                         ) : coverImageUrl ? (
@@ -1330,227 +1778,185 @@ export default function OneStopStudioPage() {
                             />
                           </div>
                         ) : (
-                          <div className="w-full max-w-[175px] aspect-[3/4] bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-center text-[11px] text-slate-500">
-                            표지 준비 중
+                          <div className="w-full max-w-[175px] aspect-[3/4] bg-slate-950 border border-slate-800 rounded-lg flex flex-col items-center justify-center text-center p-3 space-y-1.5">
+                            <span className="text-[11px] text-slate-300 font-medium">
+                              세계관·캐릭터 확정 완료
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              [표지 생성/변경] 버튼을 눌러 AI 표지를 생성해 보세요.
+                            </span>
                           </div>
                         )}
                       </div>
+                    )}
 
-                      {coverStatusNote && (
-                        <div className="text-[10px] text-slate-400 text-center leading-tight">
-                          {coverStatusNote}
-                        </div>
-                      )}
-
-                      <div className="space-y-1">
-                        <div className="text-[10px] text-slate-400">화풍 변경</div>
-                        <div className="flex flex-wrap gap-1">
-                          {COVER_STYLES.map((styleOpt) => (
-                            <button
-                              key={styleOpt}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSelectCoverStyle(styleOpt);
-                              }}
-                              disabled={isCoverLoading}
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition ${
-                                coverStyle === styleOpt
-                                  ? 'bg-amber-600 text-white'
-                                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                              }`}
-                            >
-                              {styleOpt}
-                            </button>
-                          ))}
-                        </div>
+                    {coverStatusNote && (
+                      <div className="text-[10px] text-slate-400 text-center leading-tight">
+                        {coverStatusNote}
                       </div>
+                    )}
 
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleGenerateCoverImage(
-                              coverStyle,
-                              outlineList,
-                              selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]
-                            );
-                          }}
-                          disabled={isCoverLoading}
-                          className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold py-1.5 rounded text-[10px] transition disabled:opacity-40"
-                        >
-                          표지 변경
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleConfirmCover();
-                          }}
-                          disabled={!coverImageUrl || isCoverLoading}
-                          className={`flex-1 font-semibold py-1.5 rounded text-[10px] transition disabled:opacity-40 ${
-                            isCoverConfirmed
-                              ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
-                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                          }`}
-                        >
-                          {isCoverConfirmed ? '✓ 표지 확정됨' : '표지 확정'}
-                        </button>
+                    <div className="space-y-1">
+                      <div className="text-[10px] text-slate-400">화풍 선택</div>
+                      <div className="flex flex-wrap gap-1">
+                        {COVER_STYLES.map((styleOpt) => (
+                          <button
+                            key={styleOpt}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectCoverStyle(styleOpt);
+                            }}
+                            disabled={isCoverLoading}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition ${
+                              coverStyle === styleOpt
+                                ? 'bg-amber-600 text-white'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {styleOpt}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    {/* 우측: 소설/웹툰/숏폼 전체 제목 선택 창 */}
-                    <div className="md:col-span-7 bg-slate-900/85 border border-slate-800 rounded-lg p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-1.5">
-                        <span className="font-semibold text-emerald-300 text-[11px]">
-                          🔥 후킹 타이틀 선택 (소설·웹툰·숏폼)
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRecommendSeriesTitles(outlineList);
-                            }}
-                            disabled={isTitleSuggestLoading}
-                            className="px-2 py-0.5 rounded bg-cyan-800/80 hover:bg-cyan-700 text-cyan-100 text-[10px] font-semibold transition disabled:opacity-40"
-                          >
-                            {isTitleSuggestLoading ? '추천 중...' : '추천'}
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIsCustomTitleMode((prev) => !prev);
-                              if (!customTitleInput && selectedSeriesTitle) {
-                                setCustomTitleInput(selectedSeriesTitle);
-                              }
-                            }}
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold transition ${
-                              isCustomTitleMode
-                                ? 'bg-amber-600 text-white'
-                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                            }`}
-                          >
-                            직접입력하기
-                          </button>
-                        </div>
-                      </div>
-
-                      {selectedSeriesTitle && (
-                        <div className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
-                          <span className="text-slate-400">선택 타이틀:</span>
-                          <span className="font-bold text-white truncate">
-                            《{selectedSeriesTitle}》
-                          </span>
-                          {isSeriesTitleConfirmed && (
-                            <span className="text-[10px] text-emerald-400 shrink-0">✓ 확정</span>
-                          )}
-                        </div>
-                      )}
-
-                      {isCustomTitleMode ? (
-                        <div className="space-y-1.5">
-                          <input
-                            value={customTitleInput}
-                            onChange={(e) => {
-                              setCustomTitleInput(e.target.value);
-                              setSelectedSeriesTitle(e.target.value);
-                              setIsSeriesTitleConfirmed(false);
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            placeholder="작품 전체 제목을 직접 입력하세요"
-                            className="w-full bg-slate-950 border border-amber-500/70 rounded px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500"
-                          />
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-1.5">
-                          {(seriesTitleCandidates.length > 0
-                            ? seriesTitleCandidates.slice(0, 4)
-                            : HOOK_FALLBACK_TITLES
-                          ).map((titleCand, idx) => {
-                            const isPicked = selectedSeriesTitle === titleCand;
-                            return (
-                              <button
-                                key={`${titleCand}-${idx}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedSeriesTitle(titleCand);
-                                  setIsSeriesTitleConfirmed(false);
-                                }}
-                                className={`w-full text-left px-2.5 py-1.5 rounded border text-[11px] font-semibold transition ${
-                                  isPicked
-                                    ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
-                                    : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-200'
-                                }`}
-                              >
-                                {idx + 1}. {titleCand}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
+                    <div className="flex gap-1.5">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleConfirmSeriesTitle();
+                          handleGenerateCoverImage(
+                            coverStyle,
+                            outlineList,
+                            selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]
+                          );
                         }}
-                        disabled={
-                          isCoverLoading ||
-                          !(isCustomTitleMode ? customTitleInput.trim() : selectedSeriesTitle.trim())
-                        }
-                        className={`w-full py-1.5 rounded text-xs font-semibold transition disabled:opacity-40 ${
-                          isSeriesTitleConfirmed
+                        disabled={isCoverLoading}
+                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold py-1.5 rounded text-[10px] transition disabled:opacity-40"
+                      >
+                        {coverImageUrl ? '표지 변경' : '표지 생성'}
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleConfirmCover();
+                        }}
+                        disabled={isCoverLoading}
+                        className={`flex-1 font-semibold py-1.5 rounded text-[10px] transition disabled:opacity-40 ${
+                          isCoverConfirmed
                             ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
                             : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                         }`}
                       >
-                        {isSeriesTitleConfirmed ? '✓ 전체 제목 확정됨' : '확정'}
+                        {isCoverConfirmed ? '✓ 표지 확정됨' : '표지 확정'}
                       </button>
                     </div>
                   </div>
 
-                  {/* 하단: 1~30장 설계 목차 */}
-                  <div className="bg-slate-900/70 border border-slate-800 rounded-lg p-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-cyan-300 font-semibold pb-1 border-b border-slate-800">
-                      <span>1~30장 뼈대 목차</span>
-                      <span className="text-[10px] text-slate-400 font-normal">클릭 시 해당 회차 열람</span>
+                  {/* 우측: 후킹 타이틀 선택 (소설·웹툰·숏폼) */}
+                  <div className="md:col-span-7 bg-slate-900/85 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-1.5">
+                      <span className="font-semibold text-emerald-300 text-[11px]">
+                        🔥 후킹 타이틀 선택 (소설·웹툰·숏폼)
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRecommendSeriesTitles(outlineList);
+                          }}
+                          disabled={isTitleSuggestLoading}
+                          className="px-2 py-0.5 rounded bg-cyan-800/80 hover:bg-cyan-700 text-cyan-100 text-[10px] font-semibold transition disabled:opacity-40"
+                        >
+                          {isTitleSuggestLoading ? '추천 중...' : '추천'}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsCustomTitleMode((prev) => !prev);
+                            if (!customTitleInput && selectedSeriesTitle) {
+                              setCustomTitleInput(selectedSeriesTitle);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold transition ${
+                            isCustomTitleMode
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                          }`}
+                        >
+                          직접입력하기
+                        </button>
+                      </div>
                     </div>
-                    {showOutlineList ? (
-                      <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
-                        {outlineList.map((item) => {
-                          const isCurrent = item.chapter === currentChapter;
-                          const hasSaved = Boolean(chapterArchive[item.chapter]?.content?.trim());
+
+                    {selectedSeriesTitle && (
+                      <div className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                        <span className="text-slate-400">선택 타이틀:</span>
+                        <span className="font-bold text-white truncate">
+                          《{selectedSeriesTitle}》
+                        </span>
+                        {isSeriesTitleConfirmed && (
+                          <span className="text-[10px] text-emerald-400 shrink-0">✓ 확정</span>
+                        )}
+                      </div>
+                    )}
+
+                    {isCustomTitleMode ? (
+                      <div className="space-y-1.5">
+                        <input
+                          value={customTitleInput}
+                          onChange={(e) => {
+                            setCustomTitleInput(e.target.value);
+                            setSelectedSeriesTitle(e.target.value);
+                            setIsSeriesTitleConfirmed(false);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          placeholder="작품 전체 제목을 직접 입력하세요"
+                          className="w-full bg-slate-950 border border-amber-500/70 rounded px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        {(seriesTitleCandidates.length > 0
+                          ? seriesTitleCandidates.slice(0, 4)
+                          : HOOK_FALLBACK_TITLES
+                        ).map((titleCand, idx) => {
+                          const isPicked = selectedSeriesTitle === titleCand;
                           return (
-                            <div
-                              key={item.chapter}
+                            <button
+                              key={`${titleCand}-${idx}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleSwitchChapter(item.chapter);
+                                setSelectedSeriesTitle(titleCand);
+                                setIsSeriesTitleConfirmed(false);
                               }}
-                              className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
-                                isCurrent
-                                  ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
-                                  : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
+                              className={`w-full text-left px-2.5 py-1.5 rounded border text-[11px] font-semibold transition ${
+                                isPicked
+                                  ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
+                                  : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-200'
                               }`}
                             >
-                              <div className="font-semibold text-cyan-300 flex items-center justify-between gap-2">
-                                <span>
-                                  {item.chapter}장 · {item.title}
-                                </span>
-                                {hasSaved && (
-                                  <span className="text-[10px] text-emerald-400 font-normal">
-                                    본문 저장됨
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-slate-400 mt-0.5">{item.summary}</div>
-                            </div>
+                              {idx + 1}. {titleCand}
+                            </button>
                           );
                         })}
                       </div>
-                    ) : (
-                      <div className="py-6 text-center text-[11px] text-slate-500">
-                        목차가 접혀 있습니다.
-                      </div>
                     )}
+
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleConfirmSeriesTitle();
+                      }}
+                      disabled={
+                        !(isCustomTitleMode ? customTitleInput.trim() : selectedSeriesTitle.trim())
+                      }
+                      className={`w-full py-1.5 rounded text-xs font-semibold transition disabled:opacity-40 ${
+                        isSeriesTitleConfirmed
+                          ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      {isSeriesTitleConfirmed ? '✓ 전체 제목 확정됨' : '확정'}
+                    </button>
                   </div>
                 </div>
               )}
