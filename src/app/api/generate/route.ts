@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { deductPointsOrThrow } from '@/lib/point-ledger';
-import { resolveApiEndpointAndKey } from '@/lib/ai-adapter';
-import { PipelineStep, ModelTier, ApiKeyConfig } from '@/types/studio';
+import { generateWithGemini, resolveApiEndpointAndKey } from '@/lib/ai-adapter';
+import { ApiKeyConfig, ModelTier, PipelineStep } from '@/types/studio';
 
 export const runtime = 'edge';
 
@@ -17,7 +17,8 @@ export async function POST(request: Request) {
 
     const step: PipelineStep = body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
-    const payload: Record<string, any> = body.payload && typeof body.payload === 'object' ? body.payload : {};
+    const payload: Record<string, any> =
+      body.payload && typeof body.payload === 'object' ? body.payload : {};
     const keyConfig: ApiKeyConfig =
       body.keyConfig && typeof body.keyConfig === 'object'
         ? body.keyConfig
@@ -35,8 +36,26 @@ export async function POST(request: Request) {
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const ifEvent = payload.ifEvent ?? '미지정';
 
+      const systemInstruction = `당신은 한국 상업 웹소설 작가입니다.
+독자가 몰입할 수 있도록 제1장 분량을 장편 연재 1화 수준(공백 포함 약 3,500~5,000자 내외)으로 길고 밀도 있게 집필하세요.
+단순 요약이나 짧은 예고 문구로 끝내지 말고, 배경 묘사, 인물의 내면 심리, 긴장감 있는 대화, 사건 전개, 다음 화로 이어지는 여운과 엔딩까지 본문 전체를 완성하세요.
+불필요한 메타 설명이나 머리말은 줄이고, 소설 본문에 집중하세요.`;
+
+      const userPrompt = `[장르]: ${genre}
+[주인공 설정]: ${protagonistSetting}
+[적용된 IF 변수]: ${ifEvent}
+
+위 설정과 IF 변수가 실제 사건과 갈등, 인물 행동에 뚜렷하게 반영되도록 제1장 본문을 길고 생생하게 작성해 주세요.`;
+
+      const generatedText = await generateWithGemini(
+        targetModel,
+        resolved.apiKey,
+        systemInstruction,
+        userPrompt
+      );
+
       resultData = {
-        content: `[모델: ${targetModel}]\n[장르: ${genre} | 주인공: ${protagonistSetting}]\n[적용된 IF 변수: ${ifEvent}]\n\n검은 도포 자락이 칼바람에 나부꼈다. 주인공은 오른쪽 눈 밑의 흉터를 쓸어내리며 눈앞의 적들을 응시했다. 이전 생과는 다른 선택, '${ifEvent}'의 인과율이 지금 이 순간부터 무림의 역사를 새로 쓰고 있었다...`,
+        content: `[제1장 - 버전 v1.1]\n[모델: ${targetModel}]\n[장르: ${genre} | 주인공: ${protagonistSetting}]\n[적용된 IF 변수: ${ifEvent}]\n\n${generatedText}`,
       };
     } else if (step === 'STORYBOARD') {
       const ifEvent = payload.ifEvent ?? '미지정';
