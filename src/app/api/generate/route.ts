@@ -51,6 +51,19 @@ function parseOutlineJson(rawText: string, totalChapters: number) {
   });
 }
 
+function buildCoverPromptLabel(
+  genre: string,
+  protagonist: string,
+  coverStyle: string,
+  leadTitle: string
+): string {
+  const shortGenre = String(genre || '스토리').slice(0, 14);
+  const shortTitle = String(leadTitle || '30부작').slice(0, 14);
+  const shortStyle = String(coverStyle || '포스터').slice(0, 10);
+  const shortHero = String(protagonist || '').slice(0, 12);
+  return encodeURIComponent(`N스튜디오 [${shortStyle}]\n${shortGenre}\n${shortTitle} (${shortHero})`);
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
@@ -61,7 +74,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const step: PipelineStep | 'OUTLINE' = body.step || 'NOVEL';
+    const step: PipelineStep | 'OUTLINE' | 'COVER_IMAGE' = body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
     const payload: Record<string, any> =
       body.payload && typeof body.payload === 'object' ? body.payload : {};
@@ -71,17 +84,20 @@ export async function POST(request: Request) {
         : { mode: 'SERVICE', userProvidedKey: '' };
 
     const currentUserId = 'ADMIN_USER_01';
+    const billingStep: PipelineStep =
+      step === 'OUTLINE'
+        ? 'NOVEL'
+        : step === 'COVER_IMAGE'
+        ? 'STORYBOARD_IMAGE'
+        : step;
+
     const ledgerResult = await deductPointsOrThrow(
       currentUserId,
-      step === 'OUTLINE' ? 'NOVEL' : step,
+      billingStep,
       tier,
       true
     );
-    const resolved = resolveApiEndpointAndKey(
-      step === 'OUTLINE' ? 'NOVEL' : step,
-      tier,
-      keyConfig
-    );
+    const resolved = resolveApiEndpointAndKey(billingStep, tier, keyConfig);
     const targetModel = resolved?.targetModel || 'unknown-model';
 
     let resultData: Record<string, unknown> = {};
@@ -153,6 +169,23 @@ export async function POST(request: Request) {
 
       const outlines = parseOutlineJson(generatedText, totalChapters);
       resultData = { outlines };
+    } else if (step === 'COVER_IMAGE') {
+      const genre = payload.genre ?? '미지정';
+      const protagonistSetting = payload.protagonistSetting ?? '미지정';
+      const coverStyle = payload.coverStyle ?? '영화포스터';
+      const leadTitle = payload.leadTitle ?? '';
+
+      const encodedLabel = buildCoverPromptLabel(
+        genre,
+        protagonistSetting,
+        coverStyle,
+        leadTitle
+      );
+      resultData = {
+        coverStyle,
+        imageUrl: `https://placehold.co/600x900/111827/38bdf8.png?text=${encodedLabel}`,
+        usedModel: targetModel,
+      };
     } else if (step === 'NOVEL') {
       const genre = payload.genre ?? '미지정';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
