@@ -51,17 +51,128 @@ function parseOutlineJson(rawText: string, totalChapters: number) {
   });
 }
 
-function buildCoverPromptLabel(
-  genre: string,
-  protagonist: string,
-  coverStyle: string,
-  leadTitle: string
-): string {
-  const shortGenre = String(genre || '스토리').slice(0, 14);
-  const shortTitle = String(leadTitle || '30부작').slice(0, 14);
-  const shortStyle = String(coverStyle || '포스터').slice(0, 10);
-  const shortHero = String(protagonist || '').slice(0, 12);
-  return encodeURIComponent(`N스튜디오 [${shortStyle}]\n${shortGenre}\n${shortTitle} (${shortHero})`);
+function escapeXmlText(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function getStylePalette(styleName: string): {
+  bgStart: string;
+  bgEnd: string;
+  accent: string;
+  badgeBg: string;
+} {
+  switch (styleName) {
+    case '영화포스터':
+      return { bgStart: '#0f172a', bgEnd: '#1e1b4b', accent: '#38bdf8', badgeBg: '#1d4ed8' };
+    case '2D만화':
+      return { bgStart: '#172554', bgEnd: '#0f172a', accent: '#facc15', badgeBg: '#ca8a04' };
+    case '3D만화':
+      return { bgStart: '#042f2e', bgEnd: '#0f172a', accent: '#2dd4bf', badgeBg: '#0d9488' };
+    case '피규어캐릭터':
+      return { bgStart: '#2e1065', bgEnd: '#0f172a', accent: '#e879f9', badgeBg: '#9333ea' };
+    case '수채화':
+      return { bgStart: '#1e3a5f', bgEnd: '#134e4a', accent: '#7dd3fc', badgeBg: '#0284c7' };
+    case '유화':
+      return { bgStart: '#451a03', bgEnd: '#1c1917', accent: '#fbbf24', badgeBg: '#b45309' };
+    case '실사':
+    default:
+      return { bgStart: '#111827', bgEnd: '#090d16', accent: '#34d399', badgeBg: '#059669' };
+  }
+}
+
+function createArtworkDataUrl(opts: {
+  width: number;
+  height: number;
+  badgeText: string;
+  titleText: string;
+  subtitleText: string;
+  styleName: string;
+}): string {
+  const palette = getStylePalette(opts.styleName);
+  const badge = escapeXmlText(opts.badgeText.slice(0, 24));
+  const title = escapeXmlText(opts.titleText.slice(0, 24));
+  const sub1 = escapeXmlText(opts.subtitleText.slice(0, 28));
+  const sub2 = escapeXmlText(opts.subtitleText.slice(28, 56));
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${opts.width}" height="${opts.height}" viewBox="0 0 ${opts.width} ${opts.height}">
+    <defs>
+      <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${palette.bgStart}"/>
+        <stop offset="100%" stop-color="${palette.bgEnd}"/>
+      </linearGradient>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#bgGrad)"/>
+    <rect x="24" y="24" width="${opts.width - 48}" height="${opts.height - 48}" rx="18" fill="none" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="2"/>
+    <circle cx="${opts.width * 0.5}" cy="${opts.height * 0.34}" r="${Math.min(opts.width, opts.height) * 0.16}" fill="${palette.accent}" fill-opacity="0.14" stroke="${palette.accent}" stroke-opacity="0.5" stroke-width="2"/>
+    <rect x="44" y="48" width="${Math.min(opts.width - 88, 260)}" height="32" rx="8" fill="${palette.badgeBg}" fill-opacity="0.85"/>
+    <text x="58" y="69" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold">${badge}</text>
+    <text x="50%" y="${opts.height * 0.58}" dominant-baseline="middle" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="${opts.width < 400 ? 22 : 30}" font-weight="bold">${title}</text>
+    <text x="50%" y="${opts.height * 0.68}" dominant-baseline="middle" text-anchor="middle" fill="${palette.accent}" font-family="sans-serif" font-size="15">${sub1}</text>
+    <text x="50%" y="${opts.height * 0.74}" dominant-baseline="middle" text-anchor="middle" fill="#cbd5e1" font-family="sans-serif" font-size="13">${sub2}</text>
+  </svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+async function tryGenerateGeminiImageDataUrl(params: {
+  apiKey?: string;
+  tier: ModelTier;
+  promptText: string;
+  aspectRatio?: string;
+}): Promise<string | null> {
+  const apiKey = params.apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) return null;
+
+  const candidateModels =
+    params.tier === 'FLASH'
+      ? ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview']
+      : ['gemini-3-pro-image-preview', 'gemini-2.5-flash-image'];
+
+  for (const modelName of candidateModels) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: params.promptText }],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['IMAGE', 'TEXT'],
+            ...(params.aspectRatio
+              ? { imageConfig: { aspectRatio: params.aspectRatio } }
+              : {}),
+          },
+        }),
+      });
+
+      if (!res.ok) continue;
+      const json = await res.json().catch(() => null);
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        const inlineData = part?.inlineData || part?.inline_data;
+        if (inlineData?.data) {
+          const mimeType = inlineData?.mimeType || inlineData?.mime_type || 'image/png';
+          return `data:${mimeType};base64,${inlineData.data}`;
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
 }
 
 export async function POST(request: Request) {
@@ -174,17 +285,32 @@ export async function POST(request: Request) {
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const coverStyle = payload.coverStyle ?? '영화포스터';
       const leadTitle = payload.leadTitle ?? '';
+      const leadSummary = payload.leadSummary ?? '';
 
-      const encodedLabel = buildCoverPromptLabel(
-        genre,
-        protagonistSetting,
-        coverStyle,
-        leadTitle
-      );
+      const coverPrompt = `30-episode Korean web novel book cover artwork in "${coverStyle}" style. Genre: ${genre}. Protagonist: ${protagonistSetting}. Story mood: ${leadTitle} - ${leadSummary}. Vertical 3:4 portrait composition, dramatic lighting, no cluttered extra text.`;
+
+      const aiImageUrl = await tryGenerateGeminiImageDataUrl({
+        apiKey: resolved?.apiKey,
+        tier,
+        promptText: coverPrompt,
+        aspectRatio: '3:4',
+      });
+
+      const imageUrl =
+        aiImageUrl ||
+        createArtworkDataUrl({
+          width: 450,
+          height: 600,
+          badgeText: `${coverStyle} · 30부작`,
+          titleText: leadTitle || genre,
+          subtitleText: protagonistSetting,
+          styleName: coverStyle,
+        });
+
       resultData = {
         coverStyle,
-        imageUrl: `https://placehold.co/600x900/111827/38bdf8.png?text=${encodedLabel}`,
-        usedModel: targetModel,
+        imageUrl,
+        usedModel: aiImageUrl ? `${tier} Image` : targetModel,
       };
     } else if (step === 'NOVEL') {
       const genre = payload.genre ?? '미지정';
@@ -274,11 +400,32 @@ ${seriesContextBlock}
       };
     } else if (step === 'STORYBOARD_IMAGE') {
       const sceneNum = payload.sceneNumber || 1;
-      const encodedText = encodeURIComponent(`Scene #${sceneNum} (${tier})`);
+      const visualPrompt = payload.visualPrompt || '';
+      const genre = payload.genre || '스토리';
+      const protagonistSetting = payload.protagonistSetting || '';
+
+      const aiImageUrl = await tryGenerateGeminiImageDataUrl({
+        apiKey: resolved?.apiKey,
+        tier,
+        promptText: `${visualPrompt}. Vertical 9:16 storyboard keyframe.`,
+        aspectRatio: '9:16',
+      });
+
+      const imageUrl =
+        aiImageUrl ||
+        createArtworkDataUrl({
+          width: 360,
+          height: 640,
+          badgeText: `콘티 #${sceneNum} · ${tier}`,
+          titleText: `장면 #${sceneNum}`,
+          subtitleText: protagonistSetting || genre,
+          styleName: '영화포스터',
+        });
+
       resultData = {
         sceneNumber: sceneNum,
-        imageUrl: `https://placehold.co/540x960/0f172a/38bdf8.png?text=${encodedText}`,
-        usedModel: targetModel,
+        imageUrl,
+        usedModel: aiImageUrl ? `${tier} Image` : targetModel,
       };
     } else if (step === 'VIDEO_SINGLE') {
       await new Promise((resolve) => setTimeout(resolve, 1200));
