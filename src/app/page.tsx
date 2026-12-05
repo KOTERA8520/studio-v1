@@ -8,6 +8,7 @@ const TOTAL_CHAPTERS = 30;
 
 type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
 type ViewLayoutMode = 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
+type Split2PairMode = 'NOVEL_STORYBOARD' | 'NOVEL_VIDEO' | 'STORYBOARD_VIDEO';
 type ExportFormat = 'TXT' | 'MD';
 type CoverStyleOption =
   | '실사'
@@ -127,6 +128,7 @@ export default function OneStopStudioPage() {
   const [selectedTier, setSelectedTier] = useState<ModelTier>('FLASH');
   const [activeStage, setActiveStage] = useState<ActiveStage>('NOVEL');
   const [viewLayout, setViewLayout] = useState<ViewLayoutMode>('SINGLE');
+  const [split2Pair, setSplit2Pair] = useState<Split2PairMode>('NOVEL_STORYBOARD');
 
   const [apiMode, setApiMode] = useState<'SERVICE_API' | 'BYOK'>('SERVICE_API');
   const [byokKey, setByokKey] = useState('');
@@ -183,6 +185,7 @@ export default function OneStopStudioPage() {
         if (parsed.selectedTier) setSelectedTier(parsed.selectedTier);
         if (parsed.activeStage) setActiveStage(parsed.activeStage);
         if (parsed.viewLayout) setViewLayout(parsed.viewLayout);
+        if (parsed.split2Pair) setSplit2Pair(parsed.split2Pair);
         if (parsed.genre) setGenre(parsed.genre);
         if (parsed.protagonist) setProtagonist(parsed.protagonist);
         if (parsed.ifVariable) setIfVariable(parsed.ifVariable);
@@ -220,6 +223,7 @@ export default function OneStopStudioPage() {
       selectedTier,
       activeStage,
       viewLayout,
+      split2Pair,
       genre,
       protagonist,
       ifVariable,
@@ -245,6 +249,7 @@ export default function OneStopStudioPage() {
     selectedTier,
     activeStage,
     viewLayout,
+    split2Pair,
     genre,
     protagonist,
     ifVariable,
@@ -289,6 +294,30 @@ export default function OneStopStudioPage() {
     if (!confirm('저장된 모든 작업 데이터를 초기화하시겠습니까?')) return;
     localStorage.removeItem(STORAGE_KEY);
     window.location.reload();
+  };
+
+  const handleSelectStageTab = (stage: ActiveStage) => {
+    setActiveStage(stage);
+    if (viewLayout === 'SPLIT_2') {
+      if (stage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
+        setSplit2Pair('NOVEL_STORYBOARD');
+      } else if (stage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
+        setSplit2Pair('NOVEL_VIDEO');
+      }
+    }
+  };
+
+  const handleSelectViewLayout = (mode: ViewLayoutMode) => {
+    setViewLayout(mode);
+    if (mode === 'SPLIT_2') {
+      if (activeStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
+        setSplit2Pair('NOVEL_STORYBOARD');
+      } else if (activeStage === 'STORYBOARD' && split2Pair === 'NOVEL_VIDEO') {
+        setSplit2Pair('NOVEL_STORYBOARD');
+      } else if (activeStage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
+        setSplit2Pair('NOVEL_VIDEO');
+      }
+    }
   };
 
   const requestApi = async (step: string, payload: any, overrideTier?: ModelTier) => {
@@ -447,6 +476,7 @@ export default function OneStopStudioPage() {
   const handleConfirmOutline = async () => {
     if (outlineList.length === 0) return;
     setIsOutlineConfirmed(true);
+    setShowOutlineList(true);
     if (!coverImageUrl) {
       await handleGenerateCoverImage(coverStyle, outlineList);
     }
@@ -619,6 +649,8 @@ export default function OneStopStudioPage() {
         {
           sceneNumber: targetSb.sceneNumber,
           visualPrompt: targetSb.visualPrompt,
+          genre,
+          protagonistSetting: protagonist,
         },
         tierToUse
       );
@@ -770,8 +802,12 @@ export default function OneStopStudioPage() {
       return activeStage === stage;
     }
     if (viewLayout === 'SPLIT_2') {
-      if (activeStage === 'NOVEL') return stage === 'NOVEL' || stage === 'STORYBOARD';
-      if (activeStage === 'STORYBOARD') return stage === 'STORYBOARD' || stage === 'VIDEO';
+      if (split2Pair === 'NOVEL_STORYBOARD') {
+        return stage === 'NOVEL' || stage === 'STORYBOARD';
+      }
+      if (split2Pair === 'NOVEL_VIDEO') {
+        return stage === 'NOVEL' || stage === 'VIDEO';
+      }
       return stage === 'STORYBOARD' || stage === 'VIDEO';
     }
     return true;
@@ -779,7 +815,7 @@ export default function OneStopStudioPage() {
 
   const gridColsClass =
     viewLayout === 'SINGLE'
-      ? 'grid-cols-1 max-w-4xl mx-auto w-full'
+      ? 'grid-cols-1 max-w-5xl mx-auto w-full'
       : viewLayout === 'SPLIT_2'
       ? 'grid-cols-1 lg:grid-cols-2'
       : 'grid-cols-1 lg:grid-cols-12';
@@ -863,7 +899,7 @@ export default function OneStopStudioPage() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveStage(tab.id)}
+                  onClick={() => handleSelectStageTab(tab.id)}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition ${
                     active
                       ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/70'
@@ -876,26 +912,40 @@ export default function OneStopStudioPage() {
             })}
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 p-1 rounded-md text-[11px]">
-            {(
-              [
-                { id: 'SINGLE', label: '단일 화면' },
-                { id: 'SPLIT_2', label: '2분할' },
-                { id: 'SPLIT_3', label: '3분할' },
-              ] as { id: ViewLayoutMode; label: string }[]
-            ).map((mode) => (
-              <button
-                key={mode.id}
-                onClick={() => setViewLayout(mode.id)}
-                className={`px-2.5 py-1 rounded font-medium transition ${
-                  viewLayout === mode.id
-                    ? 'bg-cyan-700 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {viewLayout === 'SPLIT_2' && (
+              <select
+                value={split2Pair}
+                onChange={(e) => setSplit2Pair(e.target.value as Split2PairMode)}
+                className="bg-slate-900 border border-cyan-800/70 text-cyan-200 rounded-md px-2 py-1 text-[11px] font-medium"
               >
-                {mode.label}
-              </button>
-            ))}
+                <option value="NOVEL_STORYBOARD">웹소설 + 콘티</option>
+                <option value="NOVEL_VIDEO">웹소설 + 영상</option>
+                <option value="STORYBOARD_VIDEO">콘티 + 영상</option>
+              </select>
+            )}
+
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 p-1 rounded-md text-[11px]">
+              {(
+                [
+                  { id: 'SINGLE', label: '단일 화면' },
+                  { id: 'SPLIT_2', label: '2분할' },
+                  { id: 'SPLIT_3', label: '3분할' },
+                ] as { id: ViewLayoutMode; label: string }[]
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  onClick={() => handleSelectViewLayout(mode.id)}
+                  className={`px-2.5 py-1 rounded font-medium transition ${
+                    viewLayout === mode.id
+                      ? 'bg-cyan-700 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1033,7 +1083,7 @@ export default function OneStopStudioPage() {
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                전체 30장의 제목과 한 줄 소개를 먼저 세운 뒤 확정하세요. 확정하면 책표지 액자가 열립니다.
+                전체 30장의 제목과 한 줄 소개를 먼저 세운 뒤 확정하세요. 확정하면 좌측 표지 액자와 우측 30장 목차가 나란히 열립니다.
               </p>
 
               <input
@@ -1090,74 +1140,78 @@ export default function OneStopStudioPage() {
                 </div>
               )}
 
-              {outlineList.length > 0 && showOutlineList && (
-                <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1 pt-1 border-t border-slate-800/80">
-                  {outlineList.map((item) => {
-                    const isCurrent = item.chapter === currentChapter;
-                    return (
-                      <div
-                        key={item.chapter}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSwitchChapter(item.chapter);
-                        }}
-                        className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
-                          isCurrent
-                            ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
-                            : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-300'
-                        }`}
-                      >
-                        <div className="font-semibold text-cyan-300">
-                          {item.chapter}장 · {item.title}
-                        </div>
-                        <div className="text-slate-400 mt-0.5">{item.summary}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-amber-300">🖼️ 30부작 시리즈 책표지 액자</span>
-                  {isCoverConfirmed && (
-                    <span className="text-[11px] bg-amber-950 text-amber-300 border border-amber-700/70 px-2 py-0.5 rounded">
-                      ✓ 표지 확정 고정 중
-                    </span>
-                  )}
-                </div>
-
-                {!isOutlineConfirmed ? (
-                  <div className="bg-slate-900/80 border border-dashed border-slate-700 rounded-lg p-4 text-center text-[11px] text-slate-400">
+              {!isOutlineConfirmed ? (
+                <div className="bg-slate-900/80 border border-dashed border-slate-700 rounded-lg p-4 text-center space-y-2">
+                  <div className="text-[11px] text-slate-400">
                     스토리 뼈대 설계를 확정하면 이미지가 나옵니다
                   </div>
-                ) : (
-                  <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                  {outlineList.length > 0 && showOutlineList && (
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 pt-2 border-t border-slate-800/80 text-left">
+                      {outlineList.map((item) => {
+                        const isCurrent = item.chapter === currentChapter;
+                        return (
+                          <div
+                            key={item.chapter}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSwitchChapter(item.chapter);
+                            }}
+                            className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
+                              isCurrent
+                                ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
+                                : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            <div className="font-semibold text-cyan-300">
+                              {item.chapter}장 · {item.title}
+                            </div>
+                            <div className="text-slate-400 mt-0.5">{item.summary}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1 items-start">
+                  {/* 좌측: 책표지 액자 1개 */}
+                  <div className="md:col-span-5 bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-amber-300 text-[11px]">
+                        🖼️ 시리즈 책표지 액자
+                      </span>
+                      {isCoverConfirmed && (
+                        <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-700/70 px-1.5 py-0.5 rounded">
+                          ✓ 확정 고정
+                        </span>
+                      )}
+                    </div>
+
                     <div className="flex items-center justify-center">
                       {isCoverLoading ? (
-                        <div className="w-44 h-64 bg-slate-950 border border-slate-700 rounded-lg flex flex-col items-center justify-center text-center p-3 space-y-2">
+                        <div className="w-full max-w-[180px] aspect-[3/4] bg-slate-950 border border-slate-700 rounded-lg flex flex-col items-center justify-center text-center p-3 space-y-2">
                           <span className="text-2xl animate-spin">🎨</span>
                           <span className="text-[11px] text-cyan-300">
-                            {coverStyle} 스타일 표지 생성 중...
+                            {coverStyle} 표지 생성 중...
                           </span>
                         </div>
                       ) : coverImageUrl ? (
-                        <div className="relative p-1.5 bg-gradient-to-b from-slate-700 to-slate-900 rounded-xl border border-amber-500/40 shadow-lg">
+                        <div className="p-1.5 bg-gradient-to-b from-slate-700 to-slate-900 rounded-xl border border-amber-500/40 shadow-lg w-full max-w-[180px]">
                           <img
                             src={coverImageUrl}
                             alt="웹소설 표지"
-                            className="w-44 h-64 object-cover rounded-lg"
+                            className="w-full aspect-[3/4] object-cover rounded-lg"
                           />
                         </div>
                       ) : (
-                        <div className="w-44 h-64 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-center text-[11px] text-slate-500">
+                        <div className="w-full max-w-[180px] aspect-[3/4] bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-center text-[11px] text-slate-500">
                           표지 준비 중
                         </div>
                       )}
                     </div>
 
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] text-slate-400">표지 화풍 변경 필터</div>
+                    <div className="space-y-1">
+                      <div className="text-[10px] text-slate-400">화풍 변경</div>
                       <div className="flex flex-wrap gap-1">
                         {COVER_STYLES.map((styleOpt) => (
                           <button
@@ -1167,7 +1221,7 @@ export default function OneStopStudioPage() {
                               handleSelectCoverStyle(styleOpt);
                             }}
                             disabled={isCoverLoading}
-                            className={`px-2 py-1 rounded text-[11px] font-medium transition ${
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition ${
                               coverStyle === styleOpt
                                 ? 'bg-amber-600 text-white'
                                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -1179,16 +1233,16 @@ export default function OneStopStudioPage() {
                       </div>
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex gap-1.5">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           handleGenerateCoverImage(coverStyle, outlineList);
                         }}
                         disabled={isCoverLoading}
-                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold py-1.5 rounded text-[11px] transition disabled:opacity-40"
+                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold py-1.5 rounded text-[10px] transition disabled:opacity-40"
                       >
-                        표지 다시 뽑기
+                        표지 변경
                       </button>
                       <button
                         onClick={(e) => {
@@ -1196,7 +1250,7 @@ export default function OneStopStudioPage() {
                           handleConfirmCover();
                         }}
                         disabled={!coverImageUrl || isCoverLoading}
-                        className={`flex-1 font-semibold py-1.5 rounded text-[11px] transition disabled:opacity-40 ${
+                        className={`flex-1 font-semibold py-1.5 rounded text-[10px] transition disabled:opacity-40 ${
                           isCoverConfirmed
                             ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
                             : 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -1206,8 +1260,46 @@ export default function OneStopStudioPage() {
                       </button>
                     </div>
                   </div>
-                )}
-              </div>
+
+                  {/* 우측: 1~30장 설계 목차 */}
+                  <div className="md:col-span-7 bg-slate-900/70 border border-slate-800 rounded-lg p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-cyan-300 font-semibold pb-1 border-b border-slate-800">
+                      <span>1~30장 뼈대 목차</span>
+                      <span className="text-[10px] text-slate-400 font-normal">클릭 시 장 이동</span>
+                    </div>
+                    {showOutlineList ? (
+                      <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+                        {outlineList.map((item) => {
+                          const isCurrent = item.chapter === currentChapter;
+                          return (
+                            <div
+                              key={item.chapter}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSwitchChapter(item.chapter);
+                              }}
+                              className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
+                                isCurrent
+                                  ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
+                                  : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
+                              }`}
+                            >
+                              <div className="font-semibold text-cyan-300">
+                                {item.chapter}장 · {item.title}
+                              </div>
+                              <div className="text-slate-400 mt-0.5">{item.summary}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="py-8 text-center text-[11px] text-slate-500">
+                        목차가 접혀 있습니다.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
