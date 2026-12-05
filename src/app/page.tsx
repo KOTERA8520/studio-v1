@@ -6,6 +6,38 @@ import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
 const TOTAL_CHAPTERS = 30;
 
+function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string {
+  const lower = (rawMessage || '').toLowerCase();
+  const isBusyOrTimeout =
+    lower.includes('524') ||
+    lower.includes('504') ||
+    lower.includes('503') ||
+    lower.includes('502') ||
+    lower.includes('429') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('overloaded') ||
+    lower.includes('high demand') ||
+    lower.includes('unavailable') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('network') ||
+    lower.includes('fetch') ||
+    lower.includes('비어 있습니다') ||
+    lower.includes('max_tokens');
+
+  if (!isBusyOrTimeout) {
+    return rawMessage || '요청 처리 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+  }
+
+  if (tier === 'ULTRA') {
+    return '지금은 AI 사용자가 많아 잠시 후 다시 명령하시거나 PRO 또는 FLASH 모드를 사용하여 다시 시도해 보세요.';
+  }
+  if (tier === 'PRO') {
+    return '지금은 AI 사용자가 많아 잠시 후 다시 명령하시거나 FLASH 모드를 사용하여 다시 시도해 보세요.';
+  }
+  return '지금은 AI 사용자가 많아 잠시 후 다시 명령해 주세요.';
+}
+
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -98,8 +130,10 @@ export default function OneStopStudioPage() {
         keyConfig: { mode: apiMode, userProvidedKey: byokKey },
       }),
     });
-    const json = await res.json();
-    if (!json.success) throw new Error(json.error || 'API 호출 오류');
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new Error(json?.error || `HTTP ${res.status} API 호출 오류`);
+    }
     return json.data;
   };
 
@@ -141,7 +175,7 @@ export default function OneStopStudioPage() {
       setChapterVersion(nextVer);
       setNovelContent(`[제${targetChapter}장 - 버전 v1.${nextVer}]\n` + data.content);
     } catch (e: any) {
-      alert(e.message);
+      alert(formatFriendlyErrorMessage(e?.message || '', selectedTier));
     } finally {
       setIsNovelLoading(false);
     }
@@ -160,7 +194,7 @@ export default function OneStopStudioPage() {
       setStoryboards(data.storyboards);
       setSelectedSceneIdx(0);
     } catch (e: any) {
-      alert(e.message);
+      alert(formatFriendlyErrorMessage(e?.message || '', selectedTier));
     } finally {
       setIsSbLoading(false);
     }
@@ -191,7 +225,7 @@ export default function OneStopStudioPage() {
       setStoryboards((prev) =>
         prev.map((item, i) => (i === idx ? { ...item, imageStatus: 'FAILED' } : item))
       );
-      alert(`콘티 이미지 생성 실패: ${e.message}`);
+      alert(formatFriendlyErrorMessage(e?.message || '', selectedTier));
     }
   };
 
@@ -392,12 +426,24 @@ export default function OneStopStudioPage() {
             </button>
           </div>
 
-          <textarea
-            value={novelContent}
-            onChange={(e) => setNovelContent(e.target.value)}
-            placeholder="생성된 웹소설 본문이 자동 저장됩니다."
-            className="flex-1 w-full bg-slate-950 border border-slate-800 rounded p-3 text-sm leading-relaxed text-slate-200 resize-none min-h-[220px]"
-          />
+          {isNovelLoading ? (
+            <div className="flex-1 w-full bg-slate-950 border border-emerald-900/50 rounded p-4 flex flex-col items-center justify-center text-center space-y-2 min-h-[220px]">
+              <span className="text-3xl animate-bounce">✍️</span>
+              <p className="text-sm font-medium text-emerald-300">
+                조금만 기다리시면 이야기가 시작됩니다.
+              </p>
+              <p className="text-xs text-slate-400">
+                제{currentChapter}장 분량(약 3분 영상 스토리)을 엮어내는 중입니다...
+              </p>
+            </div>
+          ) : (
+            <textarea
+              value={novelContent}
+              onChange={(e) => setNovelContent(e.target.value)}
+              placeholder="생성된 웹소설 본문이 자동 저장됩니다."
+              className="flex-1 w-full bg-slate-950 border border-slate-800 rounded p-3 text-sm leading-relaxed text-slate-200 resize-none min-h-[220px]"
+            />
+          )}
         </section>
 
         <section className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3">
