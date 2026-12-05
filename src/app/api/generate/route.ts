@@ -95,7 +95,7 @@ function parseTitleCandidates(rawText: string): string[] {
   return HOOK_DEFAULT_TITLES;
 }
 
-function parseWorldAndCharacters(rawText: string, genre: string, protagonist: string) {
+function parseWorldCharPackages(rawText: string, genre: string, protagonist: string) {
   const cleaned = (rawText || '')
     .replace(/```json/gi, '')
     .replace(/```/g, '')
@@ -106,154 +106,131 @@ function parseWorldAndCharacters(rawText: string, genre: string, protagonist: st
   if (objStart !== -1 && objEnd !== -1 && objEnd > objStart) {
     try {
       const parsed = JSON.parse(cleaned.slice(objStart, objEnd + 1));
-      const worldviews = Array.isArray(parsed?.worldviews)
-        ? parsed.worldviews.slice(0, 4).map((w: any, i: number) => ({
-            id: String(w?.id || `world-${i + 1}`),
-            title: String(w?.title || `세계관 후보 ${i + 1}`).trim(),
-            era: String(w?.era || '미지정 시대').trim(),
-            environment: String(w?.environment || '미지정 배경/환경').trim(),
-            valuesAndEthos: String(w?.valuesAndEthos || '미지정 가치관').trim(),
-            goalAndRule: String(w?.goalAndRule || '미지정 추구·규칙').trim(),
-          }))
+      const rawList = Array.isArray(parsed?.packages)
+        ? parsed.packages
+        : Array.isArray(parsed)
+        ? parsed
         : [];
 
-      const characterSheets = Array.isArray(parsed?.characterSheets)
-        ? parsed.characterSheets.slice(0, 4).map((cs: any, i: number) => ({
-            id: String(cs?.id || `char-sheet-${i + 1}`),
-            title: String(cs?.title || `캐릭터 조합 ${i + 1}`).trim(),
-            characters: Array.isArray(cs?.characters)
-              ? cs.characters.map((ch: any, cIdx: number) => ({
-                  name: String(ch?.name || `인물 ${cIdx + 1}`).trim(),
-                  role: String(ch?.role || '등장인물').trim(),
-                  ageGender: String(ch?.ageGender || '미상').trim(),
-                  job: String(ch?.job || '미상').trim(),
-                  appearanceAndExpression: String(
-                    ch?.appearanceAndExpression || protagonist
-                  ).trim(),
-                  personality: String(ch?.personality || '냉철하고 결단력 있음').trim(),
-                  tasteAndDesire: String(ch?.tasteAndDesire || '진실과 생존').trim(),
-                }))
-              : [],
-          }))
-        : [];
+      const normalized = rawList.slice(0, 4).map((pkg: any, i: number) => ({
+        id: String(pkg?.id || `pkg-${i + 1}`),
+        title: String(pkg?.title || `세계관·캐릭터 세트 ${i + 1}`).trim(),
+        era: String(pkg?.era || '미지정 시대').trim(),
+        environment: String(pkg?.environment || '미지정 배경/환경').trim(),
+        valuesAndEthos: String(pkg?.valuesAndEthos || '미지정 가치관').trim(),
+        goalAndRule: String(pkg?.goalAndRule || '미지정 추구·규칙').trim(),
+        characters: Array.isArray(pkg?.characters)
+          ? pkg.characters.map((ch: any, cIdx: number) => ({
+              name: String(ch?.name || `인물 ${cIdx + 1}`).trim(),
+              role: String(ch?.role || '등장인물').trim(),
+              ageGender: String(ch?.ageGender || '미상').trim(),
+              job: String(ch?.job || '미상').trim(),
+              appearanceAndExpression: String(
+                ch?.appearanceAndExpression || protagonist
+              ).trim(),
+              personality: String(ch?.personality || '냉철하고 결단력 있음').trim(),
+              tasteAndDesire: String(ch?.tasteAndDesire || '진실과 생존').trim(),
+            }))
+          : [],
+      }));
 
-      if (worldviews.length > 0 && characterSheets.length > 0) {
-        return { worldviews, characterSheets };
+      if (normalized.length > 0) {
+        return normalized;
       }
     } catch {
       // fallback below
     }
   }
 
-  return {
-    worldviews: [
-      {
-        id: 'world-1',
-        title: `${genre} · 비밀과 금기의 질서`,
-        era: '혼돈과 각성이 교차하는 전환기',
-        environment: '폐쇄된 문파와 도심의 어두운 이면이 공존하는 공간',
-        valuesAndEthos: '힘과 정보의 독점이 계급을 가르는 세계',
-        goalAndRule: '약속된 금기를 깨는 순간 되돌릴 수 없는 대가를 치름',
-      },
-      {
-        id: 'world-2',
-        title: '그림자 권력이 지배하는 이중 세계',
-        era: '겉으로는 평온하나 이면에서 세력 다툼이 치열한 시기',
-        environment: '고층 빌딩과 지하 밀실, 고대 유적이 얽힌 무대',
-        valuesAndEthos: '배신과 거래가 일상화된 생존 논리',
-        goalAndRule: '진실을 쥔 자가 판을 뒤집는다',
-      },
-      {
-        id: 'world-3',
-        title: '운명 회귀의 궤도',
-        era: '과거의 실패가 반복되기 직전의 분기점',
-        environment: '익숙하지만 위험이 도사린 익숙한 거점들',
-        valuesAndEthos: '미래의 기억을 무기로 삼는 냉혹한 계산',
-        goalAndRule: '핵심 인물의 선택 하나가 전체 결말을 바꿈',
-      },
-    ],
-    characterSheets: [
-      {
-        id: 'char-1',
-        title: '냉철한 검객과 비밀을 쥔 조력자',
-        characters: [
-          {
-            name: '주인공',
-            role: '주연 · 회귀자',
-            ageGender: '20대 초반 · 남성',
-            job: '검사',
-            appearanceAndExpression: protagonist,
-            personality: '말수가 적고 위기에서도 흔들리지 않는 침착함',
-            tasteAndDesire: '차갑게 식은 차, 빼앗긴 진실과 복수의 완성',
-          },
-          {
-            name: '서연화',
-            role: '핵심 조력자/변수',
-            ageGender: '20대 중반 · 여성',
-            job: '정보상 겸 의술사',
-            appearanceAndExpression: '날카로운 눈매와 여운을 남기는 미소',
-            personality: '계산적이지만 신념이 확고함',
-            tasteAndDesire: '희귀한 약초와 판을 흔드는 비밀',
-          },
-        ],
-      },
-      {
-        id: 'char-2',
-        title: '오만한 권력자와 배신자 구도',
-        characters: [
-          {
-            name: '주인공',
-            role: '주연 · 반격자',
-            ageGender: '20대 초반 · 남성',
-            job: '검사',
-            appearanceAndExpression: protagonist,
-            personality: '겉은 절제되어 있으나 내면에 뜨거운 칼날을 품음',
-            tasteAndDesire: '조용한 밤, 가면을 벗기는 순간의 카타르시스',
-          },
-          {
-            name: '진무혁',
-            role: '적대 세력 핵심',
-            ageGender: '30대 초반 · 남성',
-            job: '문파 후계자',
-            appearanceAndExpression: '화려한 차림과 오만하고 여유로운 표정',
-            personality: '자존심이 강하고 약점을 감추려 함',
-            tasteAndDesire: '절대 권력과 굴복',
-          },
-        ],
-      },
-      {
-        id: 'char-3',
-        title: '사부의 유산과 엇갈린 제자들',
-        characters: [
-          {
-            name: '주인공',
-            role: '주연 · 계승자',
-            ageGender: '20대 초반 · 남성',
-            job: '검사',
-            appearanceAndExpression: protagonist,
-            personality: '원칙을 지키면서도 필요한 순간엔 비정해짐',
-            tasteAndDesire: '낡은 검집과 스승이 남긴 마지막 진실',
-          },
-          {
-            name: '강도진',
-            role: '라이벌',
-            ageGender: '20대 중반 · 남성',
-            job: '수석 제자',
-            appearanceAndExpression: '단정한 외모와 조급함이 스친 눈빛',
-            personality: '인정받고 싶은 욕망이 큼',
-            tasteAndDesire: '최고의 자리와 정통성',
-          },
-        ],
-      },
-    ],
-  };
+  return [
+    {
+      id: 'pkg-1',
+      title: `${genre} · 비밀과 금기의 무대`,
+      era: '혼돈과 각성이 교차하는 전환기',
+      environment: '폐쇄된 문파와 도심의 어두운 이면이 공존하는 공간',
+      valuesAndEthos: '힘과 정보의 독점이 계급을 가르는 세계',
+      goalAndRule: '약속된 금기를 깨는 순간 되돌릴 수 없는 대가를 치름',
+      characters: [
+        {
+          name: '주인공',
+          role: '주연 · 회귀자',
+          ageGender: '20대 초반 · 남성',
+          job: '검사',
+          appearanceAndExpression: protagonist,
+          personality: '말수가 적고 위기에서도 흔들리지 않는 침착함',
+          tasteAndDesire: '차갑게 식은 차, 빼앗긴 진실과 복수의 완성',
+        },
+        {
+          name: '서연화',
+          role: '핵심 조력자/변수',
+          ageGender: '20대 중반 · 여성',
+          job: '정보상 겸 의술사',
+          appearanceAndExpression: '날카로운 눈매와 여운을 남기는 미소',
+          personality: '계산적이지만 신념이 확고함',
+          tasteAndDesire: '희귀한 약초와 판을 흔드는 비밀',
+        },
+      ],
+    },
+    {
+      id: 'pkg-2',
+      title: '그림자 권력이 지배하는 이중 판국',
+      era: '겉으로는 평온하나 이면에서 세력 다툼이 치열한 시기',
+      environment: '고층 빌딩과 지하 밀실, 고대 유적이 얽힌 무대',
+      valuesAndEthos: '배신과 거래가 일상화된 생존 논리',
+      goalAndRule: '진실을 쥔 자가 판을 뒤집는다',
+      characters: [
+        {
+          name: '주인공',
+          role: '주연 · 반격자',
+          ageGender: '20대 초반 · 남성',
+          job: '검사',
+          appearanceAndExpression: protagonist,
+          personality: '겉은 절제되어 있으나 내면에 뜨거운 칼날을 품음',
+          tasteAndDesire: '조용한 밤, 가면을 벗기는 순간의 카타르시스',
+        },
+        {
+          name: '진무혁',
+          role: '적대 세력 핵심',
+          ageGender: '30대 초반 · 남성',
+          job: '문파 후계자',
+          appearanceAndExpression: '화려한 차림과 오만하고 여유로운 표정',
+          personality: '자존심이 강하고 약점을 감추려 함',
+          tasteAndDesire: '절대 권력과 굴복',
+        },
+      ],
+    },
+    {
+      id: 'pkg-3',
+      title: '사부의 유산과 엇갈린 제자들',
+      era: '과거의 실패가 반복되기 직전의 분기점',
+      environment: '익숙하지만 위험이 도사린 핵심 거점들',
+      valuesAndEthos: '미래의 기억을 무기로 삼는 냉혹한 계산',
+      goalAndRule: '핵심 인물의 선택 하나가 전체 결말을 바꿈',
+      characters: [
+        {
+          name: '주인공',
+          role: '주연 · 계승자',
+          ageGender: '20대 초반 · 남성',
+          job: '검사',
+          appearanceAndExpression: protagonist,
+          personality: '원칙을 지키면서도 필요한 순간엔 비정해짐',
+          tasteAndDesire: '낡은 검집과 스승이 남긴 마지막 진실',
+        },
+        {
+          name: '강도진',
+          role: '라이벌',
+          ageGender: '20대 중반 · 남성',
+          job: '수석 제자',
+          appearanceAndExpression: '단정한 외모와 조급함이 스친 눈빛',
+          personality: '인정받고 싶은 욕망이 큼',
+          tasteAndDesire: '최고의 자리와 정통성',
+        },
+      ],
+    },
+  ];
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function tryGenerateGeminiImageDataUrl(params: {
+async function tryGenerateStoryboardImageDataUrl(params: {
   apiKey?: string;
   tier: ModelTier;
   promptText: string;
@@ -278,77 +255,56 @@ async function tryGenerateGeminiImageDataUrl(params: {
       ? ['gemini-2.5-flash-image', 'gemini-3-pro-image-preview']
       : ['gemini-3-pro-image-preview', 'gemini-2.5-flash-image'];
 
-  let hitRateLimit = false;
-  let lastReason = '이미지 모델 응답을 가져오지 못했습니다.';
-
   for (const modelName of candidateModels) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: params.promptText }],
-              },
-            ],
-            generationConfig: {
-              responseModalities: ['IMAGE'],
-              ...(params.aspectRatio
-                ? { imageConfig: { aspectRatio: params.aspectRatio } }
-                : {}),
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: params.promptText }],
             },
-          }),
-        });
+          ],
+          generationConfig: {
+            responseModalities: ['IMAGE'],
+            ...(params.aspectRatio
+              ? { imageConfig: { aspectRatio: params.aspectRatio } }
+              : {}),
+          },
+        }),
+      });
 
-        const json = await res.json().catch(() => null);
-        if (res.status === 429) {
-          hitRateLimit = true;
-          lastReason = `${modelName} 호출 한도 초과(429) · 잠시 후 다시 시도해 주세요.`;
-          if (attempt < 2) {
-            await sleep(900);
-            continue;
-          }
-          break;
-        }
-
-        if (!res.ok) {
-          lastReason = `${modelName} 응답 오류 (${res.status})`;
-          break;
-        }
-
-        const parts = json?.candidates?.[0]?.content?.parts || [];
-        for (const part of parts) {
-          const inlineData = part?.inlineData || part?.inline_data;
-          if (inlineData?.data) {
-            const mimeType = inlineData?.mimeType || inlineData?.mime_type || 'image/png';
-            return {
-              dataUrl: `data:${mimeType};base64,${inlineData.data}`,
-              modelUsed: modelName,
-              reason: `${modelName} 생성 완료`,
-            };
-          }
-        }
-        lastReason = `${modelName} 이미지 데이터가 비어 있습니다.`;
-        break;
-      } catch {
-        lastReason = `${modelName} 네트워크 호출 오류`;
-        break;
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        continue;
       }
+
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
+        const inlineData = part?.inlineData || part?.inline_data;
+        if (inlineData?.data) {
+          const mimeType = inlineData?.mimeType || inlineData?.mime_type || 'image/png';
+          return {
+            dataUrl: `data:${mimeType};base64,${inlineData.data}`,
+            modelUsed: modelName,
+            reason: `${modelName} 생성 완료`,
+          };
+        }
+      }
+    } catch {
+      // try next model
     }
   }
 
   return {
     dataUrl: null,
     modelUsed: null,
-    reason: hitRateLimit
-      ? '이미지 생성 모델 호출 한도(429)에 도달했습니다. 잠시 후 다시 시도해 주세요.'
-      : lastReason,
+    reason: '이미지 생성 모델 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
   };
 }
 
@@ -366,8 +322,7 @@ export async function POST(request: Request) {
       | PipelineStep
       | 'OUTLINE'
       | 'SERIES_TITLES'
-      | 'WORLD_AND_CHARACTERS'
-      | 'COVER_IMAGE' = body.step || 'NOVEL';
+      | 'WORLD_CHAR_PACKAGES' = body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
     const payload: Record<string, any> =
       body.payload && typeof body.payload === 'object' ? body.payload : {};
@@ -378,10 +333,8 @@ export async function POST(request: Request) {
 
     const currentUserId = 'ADMIN_USER_01';
     const billingStep: PipelineStep =
-      step === 'OUTLINE' || step === 'SERIES_TITLES' || step === 'WORLD_AND_CHARACTERS'
+      step === 'OUTLINE' || step === 'SERIES_TITLES' || step === 'WORLD_CHAR_PACKAGES'
         ? 'NOVEL'
-        : step === 'COVER_IMAGE'
-        ? 'STORYBOARD_IMAGE'
         : step;
 
     const ledgerResult = await deductPointsOrThrow(
@@ -494,18 +447,24 @@ ${outlineSummary}
       resultData = {
         titles: parseTitleCandidates(generatedText),
       };
-    } else if (step === 'WORLD_AND_CHARACTERS') {
+    } else if (step === 'WORLD_CHAR_PACKAGES') {
       const genre = payload.genre ?? '미지정';
       const seriesTitle = payload.seriesTitle ?? '';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const ifEvent = payload.ifEvent ?? '미지정';
       const outlineSummary = payload.outlineSummary ?? '';
 
-      const systemInstruction = `당신은 한국 웹소설·웹툰·숏폼 드라마의 세계관 및 캐릭터 시트 설계자입니다.
-확정된 30장 뼈대에 어울리는 세계관 후보 3~4개와 캐릭터 시트 후보 3~4개를 생성하세요.
-- 세계관 후보 각 항목에는 title(후보 제목), era(시대), environment(배경/환경), valuesAndEthos(가치관), goalAndRule(추구하는 바와 세계관 규칙)을 포함하세요.
-- 캐릭터 시트 후보 각 항목에는 title(조합 제목)과 characters 배열(각 인물마다 name, role, ageGender, job, appearanceAndExpression, personality, tasteAndDesire)을 포함하세요.
-반드시 순수 JSON 객체만 출력하세요. 마크다운 코드블록은 쓰지 마세요.`;
+      const systemInstruction = `당신은 한국 웹소설·웹툰·숏폼 드라마의 세계관 및 캐릭터 시트 통합 설계자입니다.
+확정된 30장 뼈대에 맞춰 '세계관 + 등장인물 캐릭터 시트'를 한 세트로 묶은 후보 3~4개를 생성하세요.
+배경과 인물이 서로 자연스럽게 맞물리도록 구성하세요.
+각 패키지에는 다음 필드를 포함하세요:
+- title: 한눈에 구도가 잡히는 세트 제목(예: "몰락한 명문가와 피의 회귀자 세트")
+- era: 시대
+- environment: 배경/환경
+- valuesAndEthos: 가치관
+- goalAndRule: 추구하는 바와 세계관 규칙
+- characters: 등장인물 배열 (각 인물마다 name, role, ageGender, job, appearanceAndExpression, personality, tasteAndDesire)
+반드시 순수 JSON 객체만 출력하세요. 형식: {"packages":[...]}`;
 
       const userPrompt = `[장르]: ${genre}
 [작품 제목]: ${seriesTitle}
@@ -514,7 +473,7 @@ ${outlineSummary}
 [1~30장 뼈대 요약]:
 ${outlineSummary}
 
-위 뼈대와 설정에 맞는 세계관 후보 3~4개와 캐릭터 시트 후보 3~4개를 JSON으로 생성해 주세요.`;
+위 뼈대와 설정에 어울리는 세계관·캐릭터 통합 후보 3~4개를 JSON으로 생성해 주세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
@@ -523,35 +482,8 @@ ${outlineSummary}
         userPrompt
       );
 
-      resultData = parseWorldAndCharacters(
-        generatedText,
-        genre,
-        protagonistSetting
-      );
-    } else if (step === 'COVER_IMAGE') {
-      const genre = payload.genre ?? '미지정';
-      const protagonistSetting = payload.protagonistSetting ?? '미지정';
-      const coverStyle = payload.coverStyle ?? '영화포스터';
-      const seriesTitle = payload.seriesTitle ?? HOOK_DEFAULT_TITLES[0];
-      const leadSummary = payload.leadSummary ?? '';
-      const worldviewSummary = payload.worldviewSummary ?? '';
-      const characterSummary = payload.characterSummary ?? '';
-
-      const coverPrompt = `High-impact Korean web novel, webtoon, and short-form drama key visual cover in "${coverStyle}" style. Title concept: ${seriesTitle}. Genre: ${genre}. Worldview: ${worldviewSummary}. Characters: ${characterSummary}. Lead protagonist: ${protagonistSetting}. Premise: ${leadSummary}. Vertical 3:4 portrait, dramatic lighting, intense atmosphere, clean artwork without text clutter.`;
-
-      const aiResult = await tryGenerateGeminiImageDataUrl({
-        apiKey: resolved?.apiKey,
-        tier,
-        promptText: coverPrompt,
-        aspectRatio: '3:4',
-      });
-
       resultData = {
-        coverStyle,
-        imageUrl: aiResult.dataUrl || '',
-        isAiGenerated: Boolean(aiResult.dataUrl),
-        diagnosticReason: aiResult.reason,
-        usedModel: aiResult.modelUsed || targetModel,
+        packages: parseWorldCharPackages(generatedText, genre, protagonistSetting),
       };
     } else if (step === 'NOVEL') {
       const genre = payload.genre ?? '미지정';
@@ -662,7 +594,7 @@ ${seriesContextBlock}
       const sceneNum = payload.sceneNumber || 1;
       const visualPrompt = payload.visualPrompt || '';
 
-      const aiResult = await tryGenerateGeminiImageDataUrl({
+      const aiResult = await tryGenerateStoryboardImageDataUrl({
         apiKey: resolved?.apiKey,
         tier,
         promptText: `${visualPrompt}. Vertical 9:16 storyboard keyframe.`,
