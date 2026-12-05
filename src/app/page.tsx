@@ -6,9 +6,37 @@ import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
 const TOTAL_CHAPTERS = 30;
 
-function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string {
+type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
+
+interface FriendlyModalState {
+  isOpen: boolean;
+  title: string;
+  message: string;
+  suggestedTiers: ModelTier[];
+  retryAction: ((overrideTier?: ModelTier) => Promise<void> | void) | null;
+}
+
+const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
+  NOVEL: {
+    FLASH: '⚡ 빠른 템포와 사건 전개 · 3분 분량 초안을 속도감 있게 뽑을 때 추천',
+    PRO: '🎯 자연스러운 맥락과 감정선 · 인물 반응과 장면 연결을 매끄럽게 다듬을 때 추천',
+    ULTRA: '🎬 묵직한 긴장감과 서사 깊이 · 복선, 숨은 감정, 여운을 살릴 때 추천',
+  },
+  STORYBOARD: {
+    FLASH: '⚡ 빠른 콘티 구성 · 컷 분할과 화면 흐름을 신속하게 잡을 때 추천',
+    PRO: '🎯 장면 연결과 연출 균형 · 앵글 변화와 대사 호흡을 자연스럽게 맞출 때 추천',
+    ULTRA: '🎬 극적인 구도와 분위기 연출 · 시선 끌림과 장면의 밀도를 깊게 살릴 때 추천',
+  },
+  VIDEO: {
+    FLASH: '⚡ 빠른 클립 생성 · 10초 단위 움직임을 신속하게 뽑아볼 때 추천',
+    PRO: '🎯 매끄러운 동작 흐름 · 컷 간 연결감과 카메라 움직임을 안정적으로 맞출 때 추천',
+    ULTRA: '🎬 몰입감 있는 모션 연출 · 긴장감과 시네마틱한 분위기를 강조할 때 추천',
+  },
+};
+
+function isBusyOrTimeoutError(rawMessage: string): boolean {
   const lower = (rawMessage || '').toLowerCase();
-  const isBusyOrTimeout =
+  return (
     lower.includes('524') ||
     lower.includes('504') ||
     lower.includes('503') ||
@@ -23,9 +51,18 @@ function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string
     lower.includes('network') ||
     lower.includes('fetch') ||
     lower.includes('비어 있습니다') ||
-    lower.includes('max_tokens');
+    lower.includes('max_tokens')
+  );
+}
 
-  if (!isBusyOrTimeout) {
+function getSuggestedTiersForError(tier: ModelTier): ModelTier[] {
+  if (tier === 'ULTRA') return ['PRO', 'FLASH'];
+  if (tier === 'PRO') return ['FLASH'];
+  return [];
+}
+
+function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string {
+  if (!isBusyOrTimeoutError(rawMessage)) {
     return rawMessage || '요청 처리 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.';
   }
 
@@ -42,12 +79,21 @@ export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
   const [selectedTier, setSelectedTier] = useState<ModelTier>('FLASH');
+  const [activeStage, setActiveStage] = useState<ActiveStage>('NOVEL');
   const [apiMode, setApiMode] = useState<'SERVICE_API' | 'BYOK'>('SERVICE_API');
   const [byokKey, setByokKey] = useState('');
   const [isNovelLoading, setIsNovelLoading] = useState(false);
   const [isSbLoading, setIsSbLoading] = useState(false);
   const [isVideoBatchRunning, setIsVideoBatchRunning] = useState(false);
   const [copiedNovel, setCopiedNovel] = useState(false);
+
+  const [modalState, setModalState] = useState<FriendlyModalState>({
+    isOpen: false,
+    title: '',
+    message: '',
+    suggestedTiers: [],
+    retryAction: null,
+  });
 
   const [genre, setGenre] = useState('회귀/판타지 무협');
   const [protagonist, setProtagonist] = useState('검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터');
@@ -67,6 +113,7 @@ export default function OneStopStudioPage() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.selectedTier) setSelectedTier(parsed.selectedTier);
+        if (parsed.activeStage) setActiveStage(parsed.activeStage);
         if (parsed.genre) setGenre(parsed.genre);
         if (parsed.protagonist) setProtagonist(parsed.protagonist);
         if (parsed.ifVariable) setIfVariable(parsed.ifVariable);
@@ -88,6 +135,7 @@ export default function OneStopStudioPage() {
     if (!isHydrated) return;
     const stateToSave = {
       selectedTier,
+      activeStage,
       genre,
       protagonist,
       ifVariable,
@@ -102,6 +150,7 @@ export default function OneStopStudioPage() {
   }, [
     isHydrated,
     selectedTier,
+    activeStage,
     genre,
     protagonist,
     ifVariable,
@@ -113,19 +162,40 @@ export default function OneStopStudioPage() {
     videoClipsByScene,
   ]);
 
+  const openFriendlyPopup = (
+    rawMessage: string,
+    tierAtError: ModelTier,
+    retryAction?: (overrideTier?: ModelTier) => Promise<void> | void,
+    customTitle?: string
+  ) => {
+    const busy = isBusyOrTimeoutError(rawMessage);
+    setModalState({
+      isOpen: true,
+      title: customTitle || (busy ? '✨ 창작 엔진이 살짝 숨을 고르는 중이에요' : '💬 안내해 드릴 말씀이 있어요'),
+      message: formatFriendlyErrorMessage(rawMessage, tierAtError),
+      suggestedTiers: busy ? getSuggestedTiersForError(tierAtError) : [],
+      retryAction: retryAction || null,
+    });
+  };
+
+  const closeFriendlyPopup = () => {
+    setModalState((prev) => ({ ...prev, isOpen: false }));
+  };
+
   const handleResetWorkspace = () => {
     if (!confirm('저장된 모든 작업 데이터를 초기화하시겠습니까?')) return;
     localStorage.removeItem(STORAGE_KEY);
     window.location.reload();
   };
 
-  const requestApi = async (step: string, payload: any) => {
+  const requestApi = async (step: string, payload: any, overrideTier?: ModelTier) => {
+    const tierToUse = overrideTier || selectedTier;
     const res = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         step,
-        tier: selectedTier,
+        tier: tierToUse,
         payload,
         keyConfig: { mode: apiMode, userProvidedKey: byokKey },
       }),
@@ -138,8 +208,15 @@ export default function OneStopStudioPage() {
   };
 
   const handleGenerateNovel = async (
-    mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'NEW_FIRST'
+    mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'NEW_FIRST',
+    overrideTier?: ModelTier
   ) => {
+    setActiveStage('NOVEL');
+    const tierToUse = overrideTier || selectedTier;
+    if (overrideTier && overrideTier !== selectedTier) {
+      setSelectedTier(overrideTier);
+    }
+
     setIsNovelLoading(true);
     try {
       let targetChapter = currentChapter;
@@ -154,7 +231,12 @@ export default function OneStopStudioPage() {
         nextVer = chapterVersion + 1;
       } else if (mode === 'NEXT_CHAPTER') {
         if (currentChapter >= TOTAL_CHAPTERS) {
-          alert(`이미 마지막 제${TOTAL_CHAPTERS}장입니다.`);
+          openFriendlyPopup(
+            `이미 마지막 제${TOTAL_CHAPTERS}장까지 완성되었어요.`,
+            tierToUse,
+            undefined,
+            '📖 전체 분량 안내'
+          );
           return;
         }
         targetChapter = currentChapter + 1;
@@ -162,45 +244,78 @@ export default function OneStopStudioPage() {
         previousContent = novelContent;
       }
 
-      const data = await requestApi('NOVEL', {
-        genre,
-        protagonistSetting: protagonist,
-        ifEvent: ifVariable,
-        chapterNumber: targetChapter,
-        totalChapters: TOTAL_CHAPTERS,
-        previousContent,
-      });
+      const data = await requestApi(
+        'NOVEL',
+        {
+          genre,
+          protagonistSetting: protagonist,
+          ifEvent: ifVariable,
+          chapterNumber: targetChapter,
+          totalChapters: TOTAL_CHAPTERS,
+          previousContent,
+        },
+        tierToUse
+      );
 
       setCurrentChapter(targetChapter);
       setChapterVersion(nextVer);
       setNovelContent(`[제${targetChapter}장 - 버전 v1.${nextVer}]\n` + data.content);
     } catch (e: any) {
-      alert(formatFriendlyErrorMessage(e?.message || '', selectedTier));
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        handleGenerateNovel(mode, nextTier)
+      );
     } finally {
       setIsNovelLoading(false);
     }
   };
 
-  const handleGenerateStoryboards = async () => {
-    if (!novelContent) return alert('먼저 1단계 웹소설을 생성하십시오.');
+  const handleGenerateStoryboards = async (overrideTier?: ModelTier) => {
+    setActiveStage('STORYBOARD');
+    const tierToUse = overrideTier || selectedTier;
+    if (overrideTier && overrideTier !== selectedTier) {
+      setSelectedTier(overrideTier);
+    }
+
+    if (!novelContent) {
+      openFriendlyPopup(
+        '먼저 1단계 웹소설을 생성해 주세요.',
+        tierToUse,
+        undefined,
+        '🎬 콘티 준비 안내'
+      );
+      return;
+    }
+
     setIsSbLoading(true);
     try {
-      const data = await requestApi('STORYBOARD', {
-        novelContent,
-        protagonistSetting: protagonist,
-        ifEvent: ifVariable,
-        chapterNumber: currentChapter,
-      });
+      const data = await requestApi(
+        'STORYBOARD',
+        {
+          novelContent,
+          protagonistSetting: protagonist,
+          ifEvent: ifVariable,
+          chapterNumber: currentChapter,
+        },
+        tierToUse
+      );
       setStoryboards(data.storyboards);
       setSelectedSceneIdx(0);
     } catch (e: any) {
-      alert(formatFriendlyErrorMessage(e?.message || '', selectedTier));
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        handleGenerateStoryboards(nextTier)
+      );
     } finally {
       setIsSbLoading(false);
     }
   };
 
-  const handleGenerateStoryboardImage = async (idx: number) => {
+  const handleGenerateStoryboardImage = async (idx: number, overrideTier?: ModelTier) => {
+    setActiveStage('STORYBOARD');
+    const tierToUse = overrideTier || selectedTier;
+    if (overrideTier && overrideTier !== selectedTier) {
+      setSelectedTier(overrideTier);
+    }
+
     const targetSb = storyboards[idx];
     if (!targetSb) return;
 
@@ -209,10 +324,14 @@ export default function OneStopStudioPage() {
     );
 
     try {
-      const data = await requestApi('STORYBOARD_IMAGE', {
-        sceneNumber: targetSb.sceneNumber,
-        visualPrompt: targetSb.visualPrompt,
-      });
+      const data = await requestApi(
+        'STORYBOARD_IMAGE',
+        {
+          sceneNumber: targetSb.sceneNumber,
+          visualPrompt: targetSb.visualPrompt,
+        },
+        tierToUse
+      );
 
       setStoryboards((prev) =>
         prev.map((item, i) =>
@@ -225,12 +344,24 @@ export default function OneStopStudioPage() {
       setStoryboards((prev) =>
         prev.map((item, i) => (i === idx ? { ...item, imageStatus: 'FAILED' } : item))
       );
-      alert(formatFriendlyErrorMessage(e?.message || '', selectedTier));
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        handleGenerateStoryboardImage(idx, nextTier)
+      );
     }
   };
 
   const handleGenerateVideoQueue = async () => {
-    if (storyboards.length === 0) return alert('먼저 2단계 콘티를 생성하십시오.');
+    setActiveStage('VIDEO');
+    if (storyboards.length === 0) {
+      openFriendlyPopup(
+        '먼저 2단계 콘티를 생성해 주세요.',
+        selectedTier,
+        undefined,
+        '🎞️ 영상 클립 안내'
+      );
+      return;
+    }
+
     const currentScene = storyboards[selectedSceneIdx];
     const sceneNum = currentScene.sceneNumber;
 
@@ -288,7 +419,12 @@ export default function OneStopStudioPage() {
   const copyToClipboard = (text: string) => {
     if (!text) return;
     navigator.clipboard.writeText(text);
-    alert('클립보드에 복사되었습니다.');
+    openFriendlyPopup(
+      '클립보드에 깔끔하게 복사되었어요.',
+      selectedTier,
+      undefined,
+      '📋 복사 완료'
+    );
   };
 
   const handleCopyNovel = () => {
@@ -301,59 +437,77 @@ export default function OneStopStudioPage() {
   const currentSceneNumber = storyboards[selectedSceneIdx]?.sceneNumber || 1;
   const currentClips = videoClipsByScene[currentSceneNumber] || [];
 
-  if (!isHydrated) return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">스튜디오 상태 복원 중...</div>;
+  if (!isHydrated) {
+    return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">스튜디오 상태 복원 중...</div>;
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="border-b border-slate-800 bg-slate-900 px-6 py-3 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <span className="font-bold text-lg text-emerald-400">STUDIO v1.1</span>
-          <button
-            onClick={handleResetWorkspace}
-            className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1 rounded transition"
-          >
-            작업 초기화
-          </button>
-        </div>
-
-        <div className="flex items-center space-x-3 text-xs">
-          <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded">
-            {(['FLASH', 'PRO', 'ULTRA'] as ModelTier[]).map((tier) => (
-              <button
-                key={tier}
-                onClick={() => setSelectedTier(tier)}
-                className={`px-3 py-1 rounded font-semibold transition ${
-                  selectedTier === tier ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {tier}
-              </button>
-            ))}
+      <header className="border-b border-slate-800 bg-slate-900 px-6 py-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-center space-x-3">
+            <span className="font-bold text-lg text-emerald-400">STUDIO v1.1</span>
+            <button
+              onClick={handleResetWorkspace}
+              className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1 rounded transition"
+            >
+              작업 초기화
+            </button>
           </div>
 
-          <select
-            value={apiMode}
-            onChange={(e) => setApiMode(e.target.value as any)}
-            className="bg-slate-800 border border-slate-700 rounded px-2 py-1.5"
-          >
-            <option value="SERVICE_API">서버 API 모드</option>
-            <option value="BYOK">BYOK (개인 키 입력)</option>
-          </select>
+          <div className="flex items-center space-x-3 text-xs flex-wrap gap-y-2">
+            <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded">
+              {(['FLASH', 'PRO', 'ULTRA'] as ModelTier[]).map((tier) => (
+                <button
+                  key={tier}
+                  onClick={() => setSelectedTier(tier)}
+                  className={`px-3 py-1 rounded font-semibold transition ${
+                    selectedTier === tier ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+            </div>
 
-          {apiMode === 'BYOK' && (
-            <input
-              type="password"
-              placeholder="API Key 입력..."
-              value={byokKey}
-              onChange={(e) => setByokKey(e.target.value)}
-              className="bg-slate-950 border border-slate-700 rounded px-2 py-1 w-36"
-            />
-          )}
+            <select
+              value={apiMode}
+              onChange={(e) => setApiMode(e.target.value as any)}
+              className="bg-slate-800 border border-slate-700 rounded px-2 py-1.5"
+            >
+              <option value="SERVICE_API">서버 API 모드</option>
+              <option value="BYOK">BYOK (개인 키 입력)</option>
+            </select>
+
+            {apiMode === 'BYOK' && (
+              <input
+                type="password"
+                placeholder="API Key 입력..."
+                value={byokKey}
+                onChange={(e) => setByokKey(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded px-2 py-1 w-36"
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-1.5 text-xs text-slate-300 flex items-center justify-between gap-2">
+          <span>{STAGE_MODE_GUIDES[activeStage][selectedTier]}</span>
+          <span className="text-[11px] text-slate-500 shrink-0">
+            {activeStage === 'NOVEL'
+              ? '1단계 · 스토리 집필'
+              : activeStage === 'STORYBOARD'
+              ? '2단계 · 콘티 & 이미지'
+              : '3단계 · 숏폼 영상'}
+          </span>
         </div>
       </header>
 
       <main className="flex-1 grid grid-cols-12 gap-4 p-4 overflow-hidden">
-        <section className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3">
+        <section
+          onClick={() => setActiveStage('NOVEL')}
+          className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3"
+        >
           <div className="flex justify-between items-center border-b border-slate-800 pb-2">
             <h2 className="font-bold text-emerald-400">
               1단계: 웹소설 집필 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
@@ -390,14 +544,20 @@ export default function OneStopStudioPage() {
             />
             <div className="flex space-x-2">
               <button
-                onClick={() => handleGenerateNovel('NEW_FIRST')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleGenerateNovel('NEW_FIRST');
+                }}
                 disabled={isNovelLoading}
                 className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
               >
                 {isNovelLoading ? '생성 중...' : '1장 초안 생성'}
               </button>
               <button
-                onClick={() => handleGenerateNovel('BRANCH')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleGenerateNovel('BRANCH');
+                }}
                 disabled={isNovelLoading || !novelContent}
                 className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
               >
@@ -405,7 +565,10 @@ export default function OneStopStudioPage() {
               </button>
             </div>
             <button
-              onClick={() => handleGenerateNovel('NEXT_CHAPTER')}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleGenerateNovel('NEXT_CHAPTER');
+              }}
               disabled={isNovelLoading || !novelContent || currentChapter >= TOTAL_CHAPTERS}
               className="w-full bg-teal-700 hover:bg-teal-600 text-white font-semibold py-2 rounded transition disabled:opacity-40"
             >
@@ -418,7 +581,10 @@ export default function OneStopStudioPage() {
           <div className="flex justify-between items-center">
             <span className="text-xs text-slate-400">생성된 본문</span>
             <button
-              onClick={handleCopyNovel}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCopyNovel();
+              }}
               disabled={!novelContent}
               className="text-xs bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 px-2.5 py-1 rounded transition disabled:opacity-40"
             >
@@ -446,11 +612,17 @@ export default function OneStopStudioPage() {
           )}
         </section>
 
-        <section className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3">
+        <section
+          onClick={() => setActiveStage('STORYBOARD')}
+          className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3"
+        >
           <div className="flex justify-between items-center border-b border-slate-800 pb-2">
             <h2 className="font-bold text-blue-400">2단계: 콘티 (10개) & 이미지 프리뷰</h2>
             <button
-              onClick={handleGenerateStoryboards}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleGenerateStoryboards();
+              }}
               disabled={isSbLoading || !novelContent}
               className="bg-blue-600 hover:bg-blue-500 text-xs text-white font-semibold px-3 py-1.5 rounded transition disabled:opacity-40"
             >
@@ -467,7 +639,11 @@ export default function OneStopStudioPage() {
               storyboards.map((sb, idx) => (
                 <div
                   key={sb.id || sb.sceneNumber}
-                  onClick={() => setSelectedSceneIdx(idx)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveStage('STORYBOARD');
+                    setSelectedSceneIdx(idx);
+                  }}
                   className={`p-3 rounded border text-xs cursor-pointer transition ${
                     selectedSceneIdx === idx
                       ? 'bg-slate-800/90 border-blue-500'
@@ -525,7 +701,10 @@ export default function OneStopStudioPage() {
           </div>
         </section>
 
-        <section className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3">
+        <section
+          onClick={() => setActiveStage('VIDEO')}
+          className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3"
+        >
           <div className="flex justify-between items-center border-b border-slate-800 pb-2">
             <div>
               <h2 className="font-bold text-purple-400">
@@ -534,7 +713,10 @@ export default function OneStopStudioPage() {
               <p className="text-[11px] text-slate-400">Cloudflare 타임아웃 방지용 순차 큐(Sequential Queue)</p>
             </div>
             <button
-              onClick={handleGenerateVideoQueue}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleGenerateVideoQueue();
+              }}
               disabled={isVideoBatchRunning || storyboards.length === 0}
               className="bg-purple-600 hover:bg-purple-500 text-xs text-white font-semibold px-3 py-1.5 rounded transition disabled:opacity-40"
             >
@@ -581,7 +763,10 @@ export default function OneStopStudioPage() {
 
                   <div className="flex justify-between items-center pt-1">
                     <button
-                      onClick={() => copyToClipboard(clip.motionPrompt)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        copyToClipboard(clip.motionPrompt);
+                      }}
                       className="text-[11px] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-slate-300"
                     >
                       모션 프롬프트 복사
@@ -603,6 +788,64 @@ export default function OneStopStudioPage() {
           </div>
         </section>
       </main>
+
+      {modalState.isOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-bold text-emerald-300">{modalState.title}</h3>
+              <button
+                onClick={closeFriendlyPopup}
+                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded"
+              >
+                닫기
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-200 leading-relaxed">{modalState.message}</p>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {modalState.suggestedTiers.map((tierOption) => (
+                <button
+                  key={tierOption}
+                  onClick={async () => {
+                    const action = modalState.retryAction;
+                    closeFriendlyPopup();
+                    if (action) {
+                      await action(tierOption);
+                    }
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+                >
+                  ⚡ {tierOption} 모드로 바로 재시도
+                </button>
+              ))}
+
+              {modalState.retryAction && (
+                <button
+                  onClick={async () => {
+                    const action = modalState.retryAction;
+                    closeFriendlyPopup();
+                    if (action) {
+                      await action();
+                    }
+                  }}
+                  className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+                >
+                  다시 시도
+                </button>
+              )}
+
+              <button
+                onClick={closeFriendlyPopup}
+                className="bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800 text-xs font-medium px-3 py-2 rounded-lg transition"
+              >
+                확인
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
