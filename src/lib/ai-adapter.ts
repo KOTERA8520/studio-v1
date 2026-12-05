@@ -161,7 +161,7 @@ export async function generateWithGemini(
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
 
-  const requestBody = {
+  const requestBody: Record<string, any> = {
     systemInstruction: {
       parts: [{ text: systemInstruction }],
     },
@@ -173,7 +173,10 @@ export async function generateWithGemini(
     ],
     generationConfig: {
       temperature: 0.85,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 8192,
+      thinkingConfig: {
+        thinkingBudget: 512,
+      },
     },
   };
 
