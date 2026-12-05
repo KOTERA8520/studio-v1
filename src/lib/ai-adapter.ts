@@ -38,19 +38,21 @@ function getServiceMasterKey(): { key: string; source: 'CF_ENV' | 'PROCESS_ENV' 
   try {
     const ctx = getRequestContext();
     const cfEnv = ctx?.env as Record<string, unknown> | undefined;
-    const cfPrimary = typeof cfEnv?.SERVICE_MASTER_API_KEY === 'string' ? cfEnv.SERVICE_MASTER_API_KEY.trim() : '';
+    const cfPrimary =
+      typeof cfEnv?.SERVICE_MASTER_API_KEY === 'string' ? cfEnv.SERVICE_MASTER_API_KEY.trim() : '';
     if (cfPrimary) return { key: cfPrimary, source: 'CF_ENV' };
 
-    const cfFallback = typeof cfEnv?.GEMINI_API_KEY === 'string' ? cfEnv.GEMINI_API_KEY.trim() : '';
+    const cfFallback =
+      typeof cfEnv?.GEMINI_API_KEY === 'string' ? cfEnv.GEMINI_API_KEY.trim() : '';
     if (cfFallback) return { key: cfFallback, source: 'CF_ENV' };
   } catch {
     // 무시
   }
 
-  const procPrimary = (readEnvSecret('SERVICE_MASTER_API_KEY') || '').trim();
+  const procPrimary = readEnvSecret('SERVICE_MASTER_API_KEY');
   if (procPrimary) return { key: procPrimary, source: 'PROCESS_ENV' };
 
-  const procFallback = (readEnvSecret('GEMINI_API_KEY') || '').trim();
+  const procFallback = readEnvSecret('GEMINI_API_KEY');
   if (procFallback) return { key: procFallback, source: 'PROCESS_ENV' };
 
   return { key: '', source: 'NONE' };
@@ -64,7 +66,11 @@ export function resolveApiEndpointAndKey(
   const targetModel = ENGINE_ROUTING_MAP[tier] || ENGINE_ROUTING_MAP.FLASH;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent`;
 
-  if (keyConfig?.mode === 'USER' && typeof keyConfig.userProvidedKey === 'string' && keyConfig.userProvidedKey.trim().length > 0) {
+  if (
+    keyConfig?.mode === 'BYOK' &&
+    typeof keyConfig.userProvidedKey === 'string' &&
+    keyConfig.userProvidedKey.trim().length > 0
+  ) {
     return {
       targetModel,
       apiKey: keyConfig.userProvidedKey.trim(),
