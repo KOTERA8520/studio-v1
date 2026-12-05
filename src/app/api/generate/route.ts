@@ -5,6 +5,52 @@ import { ApiKeyConfig, ModelTier, PipelineStep } from '@/types/studio';
 
 export const runtime = 'edge';
 
+function parseOutlineJson(rawText: string, totalChapters: number) {
+  const cleaned = (rawText || '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const jsonStart = cleaned.indexOf('[');
+  const jsonEnd = cleaned.lastIndexOf(']');
+
+  if (jsonStart !== -1 && jsonEnd !== -1 && jsonEnd > jsonStart) {
+    const sliced = cleaned.slice(jsonStart, jsonEnd + 1);
+    const parsed = JSON.parse(sliced);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return Array.from({ length: totalChapters }, (_, idx) => {
+        const ch = idx + 1;
+        const found =
+          parsed.find((row: any) => Number(row?.chapter) === ch) || parsed[idx] || {};
+        return {
+          chapter: ch,
+          title: String(found?.title || `제${ch}장`).trim(),
+          summary: String(
+            found?.summary || `제${ch}장 전개 및 핵심 갈등 사건`
+          ).trim(),
+        };
+      });
+    }
+  }
+
+  const lines = cleaned
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  return Array.from({ length: totalChapters }, (_, idx) => {
+    const ch = idx + 1;
+    const matchedLine =
+      lines.find((l) => l.startsWith(`${ch}장`) || l.startsWith(`제${ch}장`)) || '';
+    const parts = matchedLine.split(/[:\-–|]/).map((p) => p.trim());
+    return {
+      chapter: ch,
+      title: parts[1] || `제${ch}장`,
+      summary: parts.slice(2).join(' ') || `제${ch}장 핵심 사건과 전환점`,
+    };
+  });
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
@@ -15,7 +61,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const step: PipelineStep = body.step || 'NOVEL';
+    const step: PipelineStep | 'OUTLINE' = body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
     const payload: Record<string, any> =
       body.payload && typeof body.payload === 'object' ? body.payload : {};
@@ -25,13 +71,65 @@ export async function POST(request: Request) {
         : { mode: 'SERVICE', userProvidedKey: '' };
 
     const currentUserId = 'ADMIN_USER_01';
-    const ledgerResult = await deductPointsOrThrow(currentUserId, step, tier, true);
-    const resolved = resolveApiEndpointAndKey(step, tier, keyConfig);
+    const ledgerResult = await deductPointsOrThrow(
+      currentUserId,
+      step === 'OUTLINE' ? 'NOVEL' : step,
+      tier,
+      true
+    );
+    const resolved = resolveApiEndpointAndKey(
+      step === 'OUTLINE' ? 'NOVEL' : step,
+      tier,
+      keyConfig
+    );
     const targetModel = resolved?.targetModel || 'unknown-model';
 
     let resultData: Record<string, unknown> = {};
 
-    if (step === 'NOVEL') {
+    if (step === 'OUTLINE') {
+      const genre = payload.genre ?? '미지정';
+      const protagonistSetting = payload.protagonistSetting ?? '미지정';
+      const ifEvent = payload.ifEvent ?? '미지정';
+      const totalChapters =
+        typeof payload.totalChapters === 'number' && payload.totalChapters >= 1
+          ? payload.totalChapters
+          : 30;
+      const previousOutline = Array.isArray(payload.previousOutline)
+        ? payload.previousOutline
+        : [];
+
+      const systemInstruction = `당신은 한국 상업 웹소설 시리즈 총괄 스토리 아키텍트입니다.
+장면 나열이 아니라 기승전결, 위기 고조, 반전, 카타르시스, 떡밥 회수가 살아 있는 1장~${totalChapters}장(각 장 약 3분 영상 분량) 전체 스토리 설계도를 만드세요.
+각 장마다 시청자/독자의 흥미를 끄는 제목과 1~2문장의 간결한 소개 멘트를 작성하세요.
+반드시 순수 JSON 배열만 출력하세요. 마크다운 코드블록이나 설명 문장은 절대 포함하지 마세요.
+출력 형식 예시:
+[{"chapter":1,"title":"장 제목","summary":"핵심 사건과 갈등 한 줄 소개"}]`;
+
+      const regenerateNote =
+        previousOutline.length > 0
+          ? `\n[이전 설계도 참고(이와는 다른 새로운 사건·전개·반전 흐름으로 변경생성할 것)]:\n${previousOutline
+              .slice(0, 12)
+              .map((o: any) => `${o.chapter}장 ${o.title}: ${o.summary}`)
+              .join('\n')}`
+          : '';
+
+      const userPrompt = `[장르]: ${genre}
+[주인공 설정]: ${protagonistSetting}
+[IF 시나리오 변수]: ${ifEvent}
+[총 분량]: 1장~${totalChapters}장 (1장 = 약 3분 영상 분량)${regenerateNote}
+
+위 설정과 IF 변수를 중심으로 1장부터 ${totalChapters}장까지 이야기 흐름이 드라마틱하게 이어지는 제목과 소개 멘트를 JSON 배열로 생성해 주세요.`;
+
+      const generatedText = await generateWithGemini(
+        targetModel,
+        resolved.apiKey,
+        systemInstruction,
+        userPrompt
+      );
+
+      const outlines = parseOutlineJson(generatedText, totalChapters);
+      resultData = { outlines };
+    } else if (step === 'NOVEL') {
       const genre = payload.genre ?? '미지정';
       const protagonistSetting = payload.protagonistSetting ?? '미지정';
       const ifEvent = payload.ifEvent ?? '미지정';
@@ -45,8 +143,22 @@ export async function POST(request: Request) {
           : 30;
       const previousContent =
         typeof payload.previousContent === 'string' ? payload.previousContent.trim() : '';
+      const chapterOutline =
+        payload.chapterOutline && typeof payload.chapterOutline === 'object'
+          ? payload.chapterOutline
+          : null;
+      const fullOutlineSummary =
+        typeof payload.fullOutlineSummary === 'string' ? payload.fullOutlineSummary.trim() : '';
 
       const isContinuation = chapterNumber > 1 && previousContent.length > 0;
+
+      const outlineBlock = chapterOutline
+        ? `[이번 장 설계 가이드]: ${chapterOutline.chapter}장 "${chapterOutline.title}" — ${chapterOutline.summary}`
+        : '';
+
+      const seriesContextBlock = fullOutlineSummary
+        ? `[전체 시리즈 흐름 요약]:\n${fullOutlineSummary}`
+        : '';
 
       const systemInstruction = `당신은 한국 상업 웹소설 작가이자 3분 숏폼/미드폼 영상 스토리텔러입니다.
 각 장은 영상 변환 기준으로 약 3분 분량(총 ${totalChapters}장 · 약 ${totalChapters * 3}분 구성 중 제${chapterNumber}장)에 맞춰 장면 전환, 대사, 긴장감, 다음 장으로 이어지는 훅을 속도감 있고 밀도 있게 집필하세요.
@@ -60,17 +172,21 @@ export async function POST(request: Request) {
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
+${outlineBlock}
+${seriesContextBlock}
 
 [직전 장 내용]:
 ${previousContent}
 
-위 직전 장의 마지막 상황, 사건 흐름, 인물 감정과 설정·IF 변수를 자연스럽게 이어받아 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
+위 직전 장의 마지막 상황, 사건 흐름, 인물 감정과 설정·IF 변수·이번 장 설계 가이드를 자연스럽게 이어받아 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
         : `[장르]: ${genre}
 [주인공 설정]: ${protagonistSetting}
 [적용된 IF 변수]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
+${outlineBlock}
+${seriesContextBlock}
 
-위 설정과 IF 변수가 실제 사건과 갈등, 인물 행동에 뚜렷하게 반영되도록 제${chapterNumber}장 분량(약 3분 영상 분량)의 본문을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
+위 설정과 IF 변수, 그리고 이번 장 설계 가이드가 실제 사건과 갈등, 인물 행동에 뚜렷하게 반영되도록 제${chapterNumber}장 분량(약 3분 영상 분량)의 본문을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
