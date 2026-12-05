@@ -55,7 +55,7 @@ export async function POST(request: Request) {
       );
 
       resultData = {
-        content: `[제1장 - 버전 v1.1]\n[모델: ${targetModel}]\n[장르: ${genre} | 주인공: ${protagonistSetting}]\n[적용된 IF 변수: ${ifEvent}]\n\n${generatedText}`,
+        content: generatedText,
       };
     } else if (step === 'STORYBOARD') {
       const ifEvent = payload.ifEvent ?? '미지정';
