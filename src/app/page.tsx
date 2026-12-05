@@ -106,6 +106,7 @@ export default function OneStopStudioPage() {
   const [protagonist, setProtagonist] = useState('검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터');
   const [ifVariable, setIfVariable] = useState('기본 전개: 사부님의 비급을 무사히 전수받음');
 
+  const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
@@ -129,6 +130,7 @@ export default function OneStopStudioPage() {
         if (parsed.genre) setGenre(parsed.genre);
         if (parsed.protagonist) setProtagonist(parsed.protagonist);
         if (parsed.ifVariable) setIfVariable(parsed.ifVariable);
+        if (typeof parsed.outlineIntent === 'string') setOutlineIntent(parsed.outlineIntent);
         if (Array.isArray(parsed.outlineList)) setOutlineList(parsed.outlineList);
         if (typeof parsed.outlineVersion === 'number') setOutlineVersion(parsed.outlineVersion);
         if (typeof parsed.showOutlineList === 'boolean') setShowOutlineList(parsed.showOutlineList);
@@ -154,6 +156,7 @@ export default function OneStopStudioPage() {
       genre,
       protagonist,
       ifVariable,
+      outlineIntent,
       outlineList,
       outlineVersion,
       showOutlineList,
@@ -172,6 +175,7 @@ export default function OneStopStudioPage() {
     genre,
     protagonist,
     ifVariable,
+    outlineIntent,
     outlineList,
     outlineVersion,
     showOutlineList,
@@ -240,6 +244,10 @@ export default function OneStopStudioPage() {
 
     setIsOutlineLoading(true);
     try {
+      const writtenChaptersCount = novelContent.trim().length > 0 ? currentChapter : 0;
+      const existingNovelContext =
+        novelContent.trim().length > 0 ? novelContent.trim().slice(-1800) : '';
+
       const data = await requestApi(
         'OUTLINE',
         {
@@ -247,7 +255,10 @@ export default function OneStopStudioPage() {
           protagonistSetting: protagonist,
           ifEvent: ifVariable,
           totalChapters: TOTAL_CHAPTERS,
+          writtenChaptersCount,
+          existingNovelContext,
           previousOutline: isRegenerate ? outlineList : [],
+          changeIntent: outlineIntent.trim(),
         },
         tierToUse
       );
@@ -316,6 +327,16 @@ export default function OneStopStudioPage() {
       const chapterOutline =
         outlineList.find((item) => item.chapter === targetChapter) || null;
 
+      const fullOutlineSummary =
+        outlineList.length > 0
+          ? outlineList
+              .map((o) => {
+                const marker = o.chapter === targetChapter ? ' [★현재 집필 장]' : '';
+                return `${o.chapter}장${marker} "${o.title}": ${o.summary}`;
+              })
+              .join('\n')
+          : '';
+
       const data = await requestApi(
         'NOVEL',
         {
@@ -326,20 +347,26 @@ export default function OneStopStudioPage() {
           totalChapters: TOTAL_CHAPTERS,
           previousContent,
           chapterOutline,
-          fullOutlineSummary: outlineList
-            .slice(0, 10)
-            .map((o) => `${o.chapter}장: ${o.title} - ${o.summary}`)
-            .join('\n'),
+          fullOutlineSummary,
         },
         tierToUse
       );
 
       setCurrentChapter(targetChapter);
       setChapterVersion(nextVer);
-      const titleSuffix = chapterOutline?.title ? ` · ${chapterOutline.title}` : '';
-      setNovelContent(
-        `[제${targetChapter}장${titleSuffix} - 버전 v1.${nextVer}]\n` + data.content
-      );
+
+      const cleanedTitle = chapterOutline?.title
+        ? chapterOutline.title.replace(/^제?\d+장\s*[-·:.]?\s*/g, '').trim()
+        : '';
+      const chapterHeader = cleanedTitle
+        ? `[제${targetChapter}장 - ${cleanedTitle}]`
+        : `[제${targetChapter}장]`;
+
+      const cleanedBody = String(data.content || '')
+        .replace(/^\[?제?\d+장[^\n]*\]?\s*\n?/i, '')
+        .trim();
+
+      setNovelContent(`${chapterHeader}\n\n${cleanedBody}`);
     } catch (e: any) {
       openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
         handleGenerateNovel(mode, nextTier)
@@ -641,38 +668,34 @@ export default function OneStopStudioPage() {
             </div>
 
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              1장 집필 전에 전체 30장의 제목과 한 줄 소개를 먼저 잡아 이야기 흐름을 탄탄하게 만듭니다.
+              전체 30장의 제목과 한 줄 소개를 미리 세워 이야기 흐름을 단단하게 잡습니다. 이미 진행한 장이 있으면 앞 흐름과 이어지게 설계합니다.
             </p>
 
-            <div className="flex space-x-2">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleGenerateOutline(false);
-                }}
-                disabled={isOutlineLoading || isNovelLoading}
-                className="flex-1 bg-cyan-700 hover:bg-cyan-600 text-white font-semibold py-2 rounded transition disabled:opacity-40"
-              >
-                {isOutlineLoading
-                  ? '30장 뼈대 설계 중...'
-                  : outlineList.length > 0
-                  ? '30장 설계도 다시 생성'
-                  : '1~30장 제목·소개 먼저 생성'}
-              </button>
+            <input
+              value={outlineIntent}
+              onChange={(e) => setOutlineIntent(e.target.value)}
+              placeholder="원하는 전개/반전/분위기 의도 입력 (예: 중반 배신 반전 강화, 사이다 전개 위주)"
+              className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 placeholder:text-slate-500"
+            />
 
-              {outlineList.length > 0 && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleGenerateOutline(true);
-                  }}
-                  disabled={isOutlineLoading || isNovelLoading}
-                  className="bg-indigo-700 hover:bg-indigo-600 text-white font-semibold px-3 py-2 rounded transition disabled:opacity-40 shrink-0"
-                >
-                  변경생성
-                </button>
-              )}
-            </div>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                handleGenerateOutline(outlineList.length > 0);
+              }}
+              disabled={isOutlineLoading || isNovelLoading}
+              className={`w-full ${
+                outlineList.length > 0
+                  ? 'bg-indigo-700 hover:bg-indigo-600'
+                  : 'bg-cyan-700 hover:bg-cyan-600'
+              } text-white font-semibold py-2 rounded transition disabled:opacity-40`}
+            >
+              {isOutlineLoading
+                ? '30장 뼈대 설계 중...'
+                : outlineList.length > 0
+                ? '다른 흐름으로 변경생성'
+                : '1~30장 제목·소개 생성'}
+            </button>
 
             {isOutlineLoading && (
               <div className="bg-slate-900/90 border border-cyan-900/50 rounded p-3 text-center space-y-1">
