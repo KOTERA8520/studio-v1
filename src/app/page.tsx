@@ -443,19 +443,24 @@ export default function OneStopStudioPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="border-b border-slate-800 bg-slate-900 px-6 py-3 flex flex-col gap-2">
+      <header className="border-b border-slate-800 bg-[#121824] px-6 py-3 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center space-x-3">
-            <span className="font-bold text-lg text-emerald-400">STUDIO v1.1</span>
-            <button
-              onClick={handleResetWorkspace}
-              className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1 rounded transition"
-            >
-              작업 초기화
-            </button>
+            <img
+              src="/nstudio_logo.jpg"
+              alt="N스튜디오"
+              className="h-14 w-auto object-contain rounded-lg"
+            />
           </div>
 
           <div className="flex items-center space-x-3 text-xs flex-wrap gap-y-2">
+            <button
+              onClick={handleResetWorkspace}
+              className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1.5 rounded transition"
+            >
+              작업 초기화
+            </button>
+
             <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded">
               {(['FLASH', 'PRO', 'ULTRA'] as ModelTier[]).map((tier) => (
                 <button
