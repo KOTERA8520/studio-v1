@@ -3,5 +3,17 @@
   "name": "studio-v1",
   "main": ".vercel/output/static/_worker.js/index.js",
   "compatibility_date": "2024-09-23",
-  "compatibility_flags": ["nodejs_compat"]
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".vercel/output/static",
+    "binding": "ASSETS"
+  },
+  "find_additional_modules": true,
+  "rules": [
+    {
+      "type": "ESModule",
+      "globs": ["**/*.js", "**/*.mjs"],
+      "fallthrough": true
+    }
+  ]
 }
