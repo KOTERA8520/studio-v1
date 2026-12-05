@@ -29,6 +29,13 @@ const COVER_STYLES: CoverStyleOption[] = [
   '유화',
 ];
 
+const HOOK_FALLBACK_TITLES = [
+  '피 묻은 수트의 회귀자',
+  '금단의 비급을 삼킨 밤',
+  '배신당한 검선의 복수',
+  '심연의 지배자 30부작',
+];
+
 interface ChapterOutlineItem {
   chapter: number;
   title: string;
@@ -435,7 +442,7 @@ export default function OneStopStudioPage() {
           protagonistSetting: protagonist,
           ifEvent: ifVariable,
           outlineSummary: outlinesSnapshot
-            .slice(0, 8)
+            .slice(0, 10)
             .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
             .join('\n'),
         },
@@ -448,7 +455,7 @@ export default function OneStopStudioPage() {
 
       if (candidates.length > 0) {
         setSeriesTitleCandidates(candidates);
-        if (!selectedSeriesTitle) {
+        if (!selectedSeriesTitle || HOOK_FALLBACK_TITLES.includes(selectedSeriesTitle)) {
           setSelectedSeriesTitle(candidates[0]);
         }
         setIsCustomTitleMode(false);
@@ -473,7 +480,11 @@ export default function OneStopStudioPage() {
     try {
       const leadOutline = outlinesSnapshot[0];
       const climaxOutline = outlinesSnapshot[14] || outlinesSnapshot[outlinesSnapshot.length - 1];
-      const effectiveSeriesTitle = (titleToRender || selectedSeriesTitle || genre).trim();
+      const effectiveSeriesTitle = (
+        titleToRender ||
+        selectedSeriesTitle ||
+        HOOK_FALLBACK_TITLES[0]
+      ).trim();
 
       const data = await requestApi(
         'COVER_IMAGE',
@@ -492,8 +503,9 @@ export default function OneStopStudioPage() {
         setCoverImageUrl(data.imageUrl);
         setCoverStatusNote(
           data?.isAiGenerated
-            ? `AI 표지 생성 완료 (${data?.usedModel || styleToUse})`
-            : `${styleToUse} 표지 시안 표시 중 (모델 호출 대기 시 시안 자동 렌더링)`
+            ? `AI 이미지 생성 완료 (${data?.usedModel || styleToUse})`
+            : data?.diagnosticReason ||
+                `${styleToUse} 표지 시안 표시 중 (이미지 모델 미응답 시 시안 자동 표시)`
         );
       }
     } catch (e: any) {
@@ -573,7 +585,7 @@ export default function OneStopStudioPage() {
       await handleRecommendSeriesTitles(outlineList);
     }
     if (!titleForCover) {
-      titleForCover = `${genre} 30부작`;
+      titleForCover = HOOK_FALLBACK_TITLES[0];
       setSelectedSeriesTitle(titleForCover);
     }
 
@@ -604,7 +616,7 @@ export default function OneStopStudioPage() {
       await handleGenerateCoverImage(
         nextStyle,
         outlineList,
-        selectedSeriesTitle || `${genre} 30부작`
+        selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]
       );
     }
   };
@@ -912,10 +924,6 @@ export default function OneStopStudioPage() {
     outlineList.find((item) => item.chapter === currentChapter) || null;
   const currentSceneNumber = storyboards[selectedSceneIdx]?.sceneNumber || 1;
   const currentClips = videoClipsByScene[currentSceneNumber] || [];
-  const savedChapterNumbers = Object.keys(chapterArchive)
-    .map(Number)
-    .filter((num) => chapterArchive[num]?.content?.trim())
-    .sort((a, b) => a - b);
 
   const isStageVisible = (stage: ActiveStage): boolean => {
     if (viewLayout === 'SINGLE') {
@@ -1092,11 +1100,7 @@ export default function OneStopStudioPage() {
                 1단계: 웹소설 집필 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
                 {selectedSeriesTitle ? ` · 《${selectedSeriesTitle}》` : ''}
               </h2>
-              <span className="text-xs text-slate-400">
-                {savedChapterNumbers.length > 0
-                  ? `저장된 회차: ${savedChapterNumbers.join(', ')}장`
-                  : `버전: v1.${chapterVersion}`}
-              </span>
+              <span className="text-xs text-slate-400">버전: v1.{chapterVersion}</span>
             </div>
 
             <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2 flex-wrap">
@@ -1295,7 +1299,6 @@ export default function OneStopStudioPage() {
                 </div>
               ) : (
                 <div className="space-y-3 pt-1">
-                  {/* 상단: 좌측 책표지 액자 + 우측 소설 전체 제목 선택 패널 */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
                     {/* 좌측: 책표지 액자 1개 */}
                     <div className="md:col-span-5 bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-2.5">
@@ -1369,7 +1372,7 @@ export default function OneStopStudioPage() {
                             handleGenerateCoverImage(
                               coverStyle,
                               outlineList,
-                              selectedSeriesTitle || `${genre} 30부작`
+                              selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]
                             );
                           }}
                           disabled={isCoverLoading}
@@ -1394,11 +1397,11 @@ export default function OneStopStudioPage() {
                       </div>
                     </div>
 
-                    {/* 우측: 소설 전체 제목 선택 창 (세로 3~4개 후보 + 추천 + 직접입력하기 + 확정) */}
+                    {/* 우측: 소설/웹툰/숏폼 전체 제목 선택 창 */}
                     <div className="md:col-span-7 bg-slate-900/85 border border-slate-800 rounded-lg p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-1.5">
                         <span className="font-semibold text-emerald-300 text-[11px]">
-                          📚 소설 전체 제목 선택
+                          🔥 후킹 타이틀 선택 (소설·웹툰·숏폼)
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1432,7 +1435,7 @@ export default function OneStopStudioPage() {
 
                       {selectedSeriesTitle && (
                         <div className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
-                          <span className="text-slate-400">선택된 전체 제목:</span>
+                          <span className="text-slate-400">선택 타이틀:</span>
                           <span className="font-bold text-white truncate">
                             《{selectedSeriesTitle}》
                           </span>
@@ -1452,7 +1455,7 @@ export default function OneStopStudioPage() {
                               setIsSeriesTitleConfirmed(false);
                             }}
                             onClick={(e) => e.stopPropagation()}
-                            placeholder="소설 전체 제목을 직접 입력하세요"
+                            placeholder="작품 전체 제목을 직접 입력하세요"
                             className="w-full bg-slate-950 border border-amber-500/70 rounded px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500"
                           />
                         </div>
@@ -1460,12 +1463,7 @@ export default function OneStopStudioPage() {
                         <div className="flex flex-col gap-1.5">
                           {(seriesTitleCandidates.length > 0
                             ? seriesTitleCandidates.slice(0, 4)
-                            : [
-                                `${genre} · 검은 도포의 회귀자`,
-                                `비급을 품은 20대 검사`,
-                                `심연의 검선 30부작`,
-                                `운명을 거스른 무협 연대기`,
-                              ]
+                            : HOOK_FALLBACK_TITLES
                           ).map((titleCand, idx) => {
                             const isPicked = selectedSeriesTitle === titleCand;
                             return (
@@ -1476,10 +1474,10 @@ export default function OneStopStudioPage() {
                                   setSelectedSeriesTitle(titleCand);
                                   setIsSeriesTitleConfirmed(false);
                                 }}
-                                className={`w-full text-left px-2.5 py-1.5 rounded border text-[11px] font-medium transition ${
+                                className={`w-full text-left px-2.5 py-1.5 rounded border text-[11px] font-semibold transition ${
                                   isPicked
                                     ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
-                                    : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
+                                    : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-200'
                                 }`}
                               >
                                 {idx + 1}. {titleCand}
