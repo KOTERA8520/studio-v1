@@ -14,48 +14,55 @@ export interface ResolvedApiConfig {
   keySource: 'USER_BYOK' | 'CF_ENV' | 'PROCESS_ENV' | 'NONE';
 }
 
-function readEnvSecret(keyName: string): string {
+function getCfEnvObject(): Record<string, unknown> | undefined {
   try {
     const ctx = getRequestContext();
-    const cfEnv = ctx?.env as Record<string, unknown> | undefined;
-    const cfVal = cfEnv?.[keyName];
-    if (typeof cfVal === 'string' && cfVal.trim().length > 0) {
-      return cfVal.trim();
-    }
+    return ctx?.env as Record<string, unknown> | undefined;
   } catch {
-    // Cloudflare 요청 컨텍스트 외부(로컬/빌드 등)에서는 무시하고 process.env로 진행
+    return undefined;
   }
-
-  const procVal = process.env?.[keyName];
-  if (typeof procVal === 'string' && procVal.trim().length > 0) {
-    return procVal.trim();
-  }
-
-  return '';
 }
 
-function getServiceMasterKey(): { key: string; source: 'CF_ENV' | 'PROCESS_ENV' | 'NONE' } {
-  try {
-    const ctx = getRequestContext();
-    const cfEnv = ctx?.env as Record<string, unknown> | undefined;
-    const cfPrimary =
-      typeof cfEnv?.SERVICE_MASTER_API_KEY === 'string' ? cfEnv.SERVICE_MASTER_API_KEY.trim() : '';
-    if (cfPrimary) return { key: cfPrimary, source: 'CF_ENV' };
-
-    const cfFallback =
-      typeof cfEnv?.GEMINI_API_KEY === 'string' ? cfEnv.GEMINI_API_KEY.trim() : '';
-    if (cfFallback) return { key: cfFallback, source: 'CF_ENV' };
-  } catch {
-    // 무시
+function getServiceMasterKey(): {
+  key: string;
+  source: 'CF_ENV' | 'PROCESS_ENV' | 'NONE';
+  debugInfo: string;
+} {
+  const cfEnv = getCfEnvObject();
+  const cfMaster =
+    typeof cfEnv?.SERVICE_MASTER_API_KEY === 'string'
+      ? cfEnv.SERVICE_MASTER_API_KEY.trim()
+      : '';
+  if (cfMaster) {
+    return { key: cfMaster, source: 'CF_ENV', debugInfo: 'cf:SERVICE_MASTER_API_KEY' };
   }
 
-  const procPrimary = readEnvSecret('SERVICE_MASTER_API_KEY');
-  if (procPrimary) return { key: procPrimary, source: 'PROCESS_ENV' };
+  const cfGemini =
+    typeof cfEnv?.GEMINI_API_KEY === 'string' ? cfEnv.GEMINI_API_KEY.trim() : '';
+  if (cfGemini) {
+    return { key: cfGemini, source: 'CF_ENV', debugInfo: 'cf:GEMINI_API_KEY' };
+  }
 
-  const procFallback = readEnvSecret('GEMINI_API_KEY');
-  if (procFallback) return { key: procFallback, source: 'PROCESS_ENV' };
+  const procMaster = (process.env?.SERVICE_MASTER_API_KEY || '').trim();
+  if (procMaster) {
+    return {
+      key: procMaster,
+      source: 'PROCESS_ENV',
+      debugInfo: 'proc:SERVICE_MASTER_API_KEY',
+    };
+  }
 
-  return { key: '', source: 'NONE' };
+  const procGemini = (process.env?.GEMINI_API_KEY || '').trim();
+  if (procGemini) {
+    return { key: procGemini, source: 'PROCESS_ENV', debugInfo: 'proc:GEMINI_API_KEY' };
+  }
+
+  const cfKeys = cfEnv ? Object.keys(cfEnv).join(',') || 'empty' : 'no-ctx';
+  return {
+    key: '',
+    source: 'NONE',
+    debugInfo: `cfEnvKeys=[${cfKeys}], hasProcMaster=${Boolean(process.env?.SERVICE_MASTER_API_KEY)}`,
+  };
 }
 
 export function resolveApiEndpointAndKey(
@@ -82,7 +89,7 @@ export function resolveApiEndpointAndKey(
   const serviceKey = getServiceMasterKey();
   if (!serviceKey.key) {
     throw new Error(
-      'Google AI Studio API 키가 설정되지 않았습니다. 환경변수 또는 사용자 키를 확인하세요.'
+      `Google AI Studio API 키가 설정되지 않았습니다. 환경변수 또는 사용자 키를 확인하세요. (mode=${keyConfig?.mode ?? 'undefined'}, ${serviceKey.debugInfo})`
     );
   }
 
