@@ -283,7 +283,7 @@ export default function OneStopStudioPage() {
       <main className="flex-1 grid grid-cols-12 gap-4 p-4 overflow-hidden">
         <section className="col-span-4 bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3">
           <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-            <h2 className="font-bold text-emerald-400">1단계: 웹소설 집필 (1장 / 총 10장)</h2>
+            <h2 className="font-bold text-emerald-400">1단계: 웹소설 집필 (1장 / 총 30장)</h2>
             <span className="text-xs text-slate-400">버전: v1.{chapterVersion}</span>
           </div>
 
