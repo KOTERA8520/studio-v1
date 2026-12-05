@@ -8,7 +8,7 @@ export const runtime = 'edge';
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
-    if (!body) {
+    if (!body || typeof body !== 'object') {
       return NextResponse.json(
         { success: false, error: '요청 본문(JSON)이 비어 있거나 올바르지 않습니다.' },
         { status: 400 }
@@ -17,12 +17,16 @@ export async function POST(request: Request) {
 
     const step: PipelineStep = body.step || 'NOVEL';
     const tier: ModelTier = body.tier || 'FLASH';
-    const payload = body.payload || {};
-    const keyConfig: ApiKeyConfig = body.keyConfig || { mode: 'SERVICE', userProvidedKey: '' };
+    const payload: Record<string, any> = body.payload && typeof body.payload === 'object' ? body.payload : {};
+    const keyConfig: ApiKeyConfig =
+      body.keyConfig && typeof body.keyConfig === 'object'
+        ? body.keyConfig
+        : { mode: 'SERVICE', userProvidedKey: '' };
 
     const currentUserId = 'ADMIN_USER_01';
     const ledgerResult = await deductPointsOrThrow(currentUserId, step, tier, true);
-    const { targetModel } = resolveApiEndpointAndKey(step, tier, keyConfig);
+    const resolved = resolveApiEndpointAndKey(step, tier, keyConfig);
+    const targetModel = resolved?.targetModel || 'unknown-model';
 
     let resultData: Record<string, unknown> = {};
 
@@ -42,7 +46,8 @@ export async function POST(request: Request) {
         storyboards: Array.from({ length: 10 }, (_, idx) => ({
           id: `sb-${Date.now()}-${idx + 1}`,
           sceneNumber: idx + 1,
-          cameraAngle: idx % 2 === 0 ? 'Low Angle, Medium Shot (9:16 Vertical)' : 'Extreme Close-up, Dynamic Tracking',
+          cameraAngle:
+            idx % 2 === 0 ? 'Low Angle, Medium Shot (9:16 Vertical)' : 'Extreme Close-up, Dynamic Tracking',
           narrationOrDialogue: `장면 #${idx + 1}: "${ifEvent}" 변수에 따른 긴박한 대사 및 내레이션`,
           visualPrompt: `Vertical 9:16 aspect ratio, cinematic lighting, ${protagonistSetting}, scene ${idx + 1} action pose, photorealistic, 8k`,
           referenceImageUrl: '',
@@ -67,6 +72,11 @@ export async function POST(request: Request) {
         videoUrl: `https://www.w3schools.com/html/mov_bbb.mp4#t=${clipIdx}`,
         usedModel: targetModel,
       };
+    } else {
+      return NextResponse.json(
+        { success: false, error: `지원하지 않는 단계(step)입니다: ${String(step)}` },
+        { status: 400 }
+      );
     }
 
     return NextResponse.json({
@@ -77,6 +87,13 @@ export async function POST(request: Request) {
     });
   } catch (error: any) {
     const message = error?.message || '알 수 없는 서버 오류가 발생했습니다.';
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json(
+      {
+        success: false,
+        error: message,
+        stack: error?.stack || null,
+      },
+      { status: 500 }
+    );
   }
 }
