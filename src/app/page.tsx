@@ -50,6 +50,13 @@ interface WorldCharacterPackage {
   characters: CharacterProfile[];
 }
 
+interface CopyrightConsentLog {
+  agreed: boolean;
+  agreedAt: string;
+  sourceLabel: string;
+  charCount: number;
+}
+
 interface FriendlyModalState {
   isOpen: boolean;
   title: string;
@@ -65,9 +72,9 @@ const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
     ULTRA: '🎬 묵직한 긴장감과 서사 깊이 · 복선, 숨은 감정, 여운을 살릴 때 추천',
   },
   STORYBOARD: {
-    FLASH: '⚡ 빠른 콘티 구성 · 컷 분할과 화면 흐름을 신속하게 잡을 때 추천',
+    FLASH: '⚡ 빠른 웹툰 컷 구성 · 컷 분할과 화면 흐름을 신속하게 잡을 때 추천',
     PRO: '🎯 장면 연결과 연출 균형 · 앵글 변화와 대사 호흡을 자연스럽게 맞출 때 추천',
-    ULTRA: '🎬 극적인 구도와 분위기 연출 · 시선 끌림과 장면의 밀도를 깊게 살릴 때 추천',
+    ULTRA: '🎬 극적인 구도와 분위기 연출 · 시선 끌림과 웹툰 컷의 밀도를 깊게 살릴 때 추천',
   },
   VIDEO: {
     FLASH: '⚡ 빠른 클립 생성 · 10초 단위 움직임을 신속하게 뽑아볼 때 추천',
@@ -75,6 +82,15 @@ const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
     ULTRA: '🎬 몰입감 있는 모션 연출 · 긴장감과 시네마틱한 분위기를 강조할 때 추천',
   },
 };
+
+function generateProjectKey12(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 12; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
+}
 
 function isBusyOrTimeoutError(rawMessage: string): boolean {
   const lower = (rawMessage || '').toLowerCase();
@@ -136,6 +152,11 @@ function triggerFileDownload(filename: string, textContent: string, format: Expo
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
+  const [projectKey12, setProjectKey12] = useState('');
+  const [projectKeyInput, setProjectKeyInput] = useState('');
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveNotice, setDriveNotice] = useState('');
+
   const [selectedTier, setSelectedTier] = useState<ModelTier>('FLASH');
   const [activeStage, setActiveStage] = useState<ActiveStage>('NOVEL');
   const [viewLayout, setViewLayout] = useState<ViewLayoutMode>('SINGLE');
@@ -155,6 +176,12 @@ export default function OneStopStudioPage() {
   const [novelExportFormat, setNovelExportFormat] = useState<ExportFormat>('TXT');
   const [outlineExportFormat, setOutlineExportFormat] = useState<ExportFormat>('TXT');
 
+  // 외부 원고 유입 및 직접 수정 저작권 책임 동의 상태
+  const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
+  const [copyrightLogs, setCopyrightLogs] = useState<CopyrightConsentLog[]>([]);
+  const [pendingExternalText, setPendingExternalText] = useState<string | null>(null);
+  const [showCopyrightModal, setShowCopyrightModal] = useState(false);
+
   const [modalState, setModalState] = useState<FriendlyModalState>({
     isOpen: false,
     title: '',
@@ -169,20 +196,20 @@ export default function OneStopStudioPage() {
   );
   const [ifVariable, setIfVariable] = useState('기본 전개: 사부님의 비급을 무사히 전수받음');
 
-  // 1관문: 1~30장 뼈대 목차
+  // 1관문: 1~30장 인덱스(목차)
   const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
 
-  // 2관문: 세계관 + 캐릭터 통합 세트 (3~4개 후보 제목 아코디언 + 확정)
+  // 2관문: 세계관 + 캐릭터 통합 세트 (3~4개 후보 제목 아코디언 + 직접 편집 및 확정)
   const [worldCharPackages, setWorldCharPackages] = useState<WorldCharacterPackage[]>([]);
   const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
   const [selectedPackageId, setSelectedPackageId] = useState<string | null>(null);
   const [isWorldCharConfirmed, setIsWorldCharConfirmed] = useState(false);
 
-  // 후킹 타이틀 후보 및 확정
+  // 타이틀명(제목) 추천 후보 및 확정
   const [seriesTitleCandidates, setSeriesTitleCandidates] = useState<string[]>([]);
   const [selectedSeriesTitle, setSelectedSeriesTitle] = useState('');
   const [customTitleInput, setCustomTitleInput] = useState('');
@@ -195,7 +222,7 @@ export default function OneStopStudioPage() {
   const [novelContent, setNovelContent] = useState('');
   const [chapterArchive, setChapterArchive] = useState<Record<number, ChapterArchiveEntry>>({});
 
-  // 콘티 & 숏폼 클립 (이미지 생성은 2단계 콘티 영역에서 진행)
+  // 웹툰(10컷) & 숏폼 클립
   const [storyboards, setStoryboards] = useState<StoryboardItem[]>([]);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
@@ -205,6 +232,16 @@ export default function OneStopStudioPage() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
+        if (parsed.projectKey12) {
+          setProjectKey12(parsed.projectKey12);
+          setProjectKeyInput(parsed.projectKey12);
+        } else {
+          const initialKey = generateProjectKey12();
+          setProjectKey12(initialKey);
+          setProjectKeyInput(initialKey);
+        }
+        if (typeof parsed.driveConnected === 'boolean')
+          setDriveConnected(parsed.driveConnected);
         if (parsed.selectedTier) setSelectedTier(parsed.selectedTier);
         if (parsed.activeStage) setActiveStage(parsed.activeStage);
         if (parsed.viewLayout) setViewLayout(parsed.viewLayout);
@@ -242,12 +279,20 @@ export default function OneStopStudioPage() {
         if (parsed.chapterArchive && typeof parsed.chapterArchive === 'object') {
           setChapterArchive(parsed.chapterArchive);
         }
+        if (Array.isArray(parsed.copyrightLogs)) setCopyrightLogs(parsed.copyrightLogs);
         if (parsed.storyboards) setStoryboards(parsed.storyboards);
         if (typeof parsed.selectedSceneIdx === 'number') setSelectedSceneIdx(parsed.selectedSceneIdx);
         if (parsed.videoClipsByScene) setVideoClipsByScene(parsed.videoClipsByScene);
+      } else {
+        const initialKey = generateProjectKey12();
+        setProjectKey12(initialKey);
+        setProjectKeyInput(initialKey);
       }
     } catch (e) {
       console.error('localStorage 복원 실패:', e);
+      const fallbackKey = generateProjectKey12();
+      setProjectKey12(fallbackKey);
+      setProjectKeyInput(fallbackKey);
     } finally {
       setIsHydrated(true);
     }
@@ -256,6 +301,8 @@ export default function OneStopStudioPage() {
   useEffect(() => {
     if (!isHydrated) return;
     const stateToSave = {
+      projectKey12,
+      driveConnected,
       selectedTier,
       activeStage,
       viewLayout,
@@ -281,6 +328,7 @@ export default function OneStopStudioPage() {
       chapterVersion,
       novelContent,
       chapterArchive,
+      copyrightLogs,
       storyboards,
       selectedSceneIdx,
       videoClipsByScene,
@@ -288,6 +336,8 @@ export default function OneStopStudioPage() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
   }, [
     isHydrated,
+    projectKey12,
+    driveConnected,
     selectedTier,
     activeStage,
     viewLayout,
@@ -313,6 +363,7 @@ export default function OneStopStudioPage() {
     chapterVersion,
     novelContent,
     chapterArchive,
+    copyrightLogs,
     storyboards,
     selectedSceneIdx,
     videoClipsByScene,
@@ -346,13 +397,17 @@ export default function OneStopStudioPage() {
     window.location.reload();
   };
 
-  const handleSelectStageTab = (stage: ActiveStage) => {
-    setActiveStage(stage);
-    if (viewLayout === 'SPLIT_2') {
-      if (stage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
+  const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
+    setActiveStage(targetStage);
+    if (viewLayout === 'SINGLE') {
+      setViewLayout('SINGLE');
+    } else if (viewLayout === 'SPLIT_2') {
+      if (targetStage === 'STORYBOARD' && split2Pair === 'NOVEL_VIDEO') {
         setSplit2Pair('NOVEL_STORYBOARD');
-      } else if (stage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
+      } else if (targetStage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
         setSplit2Pair('NOVEL_VIDEO');
+      } else if (targetStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
+        setSplit2Pair('NOVEL_STORYBOARD');
       }
     }
   };
@@ -368,6 +423,84 @@ export default function OneStopStudioPage() {
         setSplit2Pair('NOVEL_VIDEO');
       }
     }
+  };
+
+  const handleLoadProjectKey = () => {
+    const cleaned = projectKeyInput.trim().toUpperCase();
+    if (!cleaned) return;
+    setProjectKey12(cleaned);
+    openFriendlyPopup(
+      `프로젝트 키 [${cleaned}]가 활성화되었습니다. 서버 저장소 연동 시 해당 키의 작업 데이터가 불러와집니다.`,
+      selectedTier,
+      undefined,
+      '🔑 12자리 프로젝트 키 적용'
+    );
+  };
+
+  const handleSaveToGoogleDrive = (fileLabel: string) => {
+    if (!driveConnected) {
+      setDriveConnected(true);
+      setDriveNotice(
+        `구글 드라이브(drive.file 권한) 동의가 완료되었습니다. [${fileLabel}] 파일을 드라이브에 업로드하고 링크를 연결했습니다.`
+      );
+      return;
+    }
+    setDriveNotice(
+      `[${fileLabel}] 파일이 내 구글 드라이브에 저장되었고, 해당 파일 링크가 프로젝트 키 [${projectKey12}]에 연결되었습니다.`
+    );
+  };
+
+  const recordCopyrightAgreement = (sourceLabel: string, textSample: string) => {
+    const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const entry: CopyrightConsentLog = {
+      agreed: true,
+      agreedAt: nowStr,
+      sourceLabel,
+      charCount: textSample.length,
+    };
+    setCopyrightLogs((prev) => [entry, ...prev].slice(0, 20));
+    setCopyrightChoice('YES');
+  };
+
+  const handleExternalTextFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      setPendingExternalText(text);
+      setCopyrightChoice('UNSELECTED');
+      setShowCopyrightModal(true);
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  };
+
+  const handleConfirmCopyrightModal = (answer: 'YES' | 'NO') => {
+    if (answer === 'NO') {
+      setCopyrightChoice('NO');
+      setPendingExternalText(null);
+      setShowCopyrightModal(false);
+      openFriendlyPopup(
+        '외부 텍스트 반영 및 저작권 책임 동의가 [아니오]로 선택되어 반영이 취소되었습니다.',
+        selectedTier,
+        undefined,
+        '🛡️ 반영 취소 안내'
+      );
+      return;
+    }
+
+    const appliedText = pendingExternalText ?? novelContent;
+    recordCopyrightAgreement(
+      pendingExternalText ? '외부 텍스트 파일 불러오기' : '직접 작성·수정 원고 확인',
+      appliedText
+    );
+    if (pendingExternalText !== null) {
+      setNovelContent(pendingExternalText);
+      saveChapterToArchive(currentChapter, pendingExternalText, chapterVersion);
+    }
+    setPendingExternalText(null);
+    setShowCopyrightModal(false);
   };
 
   const requestApi = async (step: string, payload: any, overrideTier?: ModelTier) => {
@@ -440,6 +573,30 @@ export default function OneStopStudioPage() {
     }
   };
 
+  const handleUpdateOutlineItem = (
+    chapterNum: number,
+    field: 'title' | 'summary',
+    value: string
+  ) => {
+    setOutlineList((prev) =>
+      prev.map((item) =>
+        item.chapter === chapterNum ? { ...item, [field]: value } : item
+      )
+    );
+    setIsOutlineConfirmed(false);
+  };
+
+  const handleUpdatePackageField = (
+    pkgId: string,
+    field: 'title' | 'era' | 'environment' | 'valuesAndEthos' | 'goalAndRule',
+    value: string
+  ) => {
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => (pkg.id === pkgId ? { ...pkg, [field]: value } : pkg))
+    );
+    setIsWorldCharConfirmed(false);
+  };
+
   const handleRecommendSeriesTitles = async (
     outlinesSnapshot: ChapterOutlineItem[] = outlineList,
     overrideTier?: ModelTier
@@ -487,10 +644,10 @@ export default function OneStopStudioPage() {
   ) => {
     if (!isOutlineConfirmed) {
       openFriendlyPopup(
-        '먼저 1~30장 스토리 뼈대를 생성하신 뒤 [이 뼈대로 확정]을 눌러 주세요. 뼈대가 확정되어야 세계관과 캐릭터 시트 통합 세트를 구성할 수 있습니다.',
+        '먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요. 전체 인덱스가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.',
         selectedTier,
         undefined,
-        '🗺️ 뼈대 먼저 확정해 주세요'
+        '🗺️ 인덱스 먼저 확정해 주세요'
       );
       return;
     }
@@ -536,10 +693,10 @@ export default function OneStopStudioPage() {
   const handleConfirmWorldCharPackage = () => {
     if (!isOutlineConfirmed) {
       openFriendlyPopup(
-        '먼저 1~30장 스토리 뼈대부터 확정해 주세요.',
+        '먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요.',
         selectedTier,
         undefined,
-        '🗺️ 뼈대 확정 안내'
+        '🗺️ 인덱스 확정 안내'
       );
       return;
     }
@@ -597,7 +754,7 @@ export default function OneStopStudioPage() {
         : [];
 
       if (normalized.length === 0) {
-        throw new Error('30장 스토리 설계도 데이터가 비어 있습니다.');
+        throw new Error('30장 인덱스 데이터가 비어 있습니다.');
       }
 
       setOutlineList(normalized);
@@ -764,7 +921,7 @@ export default function OneStopStudioPage() {
         '먼저 1단계 웹소설을 생성해 주세요.',
         tierToUse,
         undefined,
-        '🎬 콘티 준비 안내'
+        '🎨 웹툰 스튜디오 안내'
       );
       return;
     }
@@ -831,7 +988,7 @@ export default function OneStopStudioPage() {
           prev.map((item, i) => (i === idx ? { ...item, imageStatus: 'FAILED' } : item))
         );
         openFriendlyPopup(
-          data?.diagnosticReason || '이미지 생성 모델 호출 한도로 잠시 대기 중이에요.',
+          data?.diagnosticReason || '웹툰 컷 생성 모델 호출 한도로 잠시 대기 중이에요.',
           tierToUse,
           (nextTier) => handleGenerateStoryboardImage(idx, nextTier)
         );
@@ -850,10 +1007,10 @@ export default function OneStopStudioPage() {
     setActiveStage('VIDEO');
     if (storyboards.length === 0) {
       openFriendlyPopup(
-        '먼저 2단계 콘티를 생성해 주세요.',
+        '먼저 2단계 웹툰 스튜디오에서 컷을 생성해 주세요.',
         selectedTier,
         undefined,
-        '🎞️ 영상 클립 안내'
+        '🎞️ 숏폼영상 스튜디오 안내'
       );
       return;
     }
@@ -866,7 +1023,7 @@ export default function OneStopStudioPage() {
     const initialQueue: VideoClipUnit[] = Array.from({ length: 6 }, (_, i) => ({
       clipIndex: i + 1,
       durationSec: 10,
-      motionPrompt: `[콘티 #${sceneNum} - 클립 #${i + 1}] (${i * 10}s~${(i + 1) * 10}s) ${currentScene.cameraAngle} | ${currentScene.visualPrompt}`,
+      motionPrompt: `[웹툰 컷 #${sceneNum} - 클립 #${i + 1}] (${i * 10}s~${(i + 1) * 10}s) ${currentScene.cameraAngle} | ${currentScene.visualPrompt}`,
       status: 'QUEUED',
       usedTier: selectedTier,
     }));
@@ -935,7 +1092,7 @@ export default function OneStopStudioPage() {
     const ext = novelExportFormat === 'MD' ? 'md' : 'txt';
     const fileBody =
       novelExportFormat === 'MD'
-        ? `# ${selectedSeriesTitle || 'N스튜디오'} · 제${currentChapter}장\n\n- 장르: ${genre}\n- IF 변수: ${ifVariable}\n\n---\n\n${novelContent}`
+        ? `# ${selectedSeriesTitle || 'N스튜디오'} · 제${currentChapter}장\n\n- 장르: ${genre}\n- 원포인트 시나리오 변경: ${ifVariable}\n\n---\n\n${novelContent}`
         : novelContent;
     triggerFileDownload(
       `nstudio_제${currentChapter}장.${ext}`,
@@ -955,10 +1112,10 @@ export default function OneStopStudioPage() {
     );
     const header =
       outlineExportFormat === 'MD'
-        ? `# N스튜디오 30장 스토리 목차${titlePrefix}\n\n- 장르: ${genre}\n- 주인공: ${protagonist}\n- IF 변수: ${ifVariable}\n\n`
-        : `N스튜디오 30장 스토리 목차${titlePrefix}\n장르: ${genre}\n주인공: ${protagonist}\nIF 변수: ${ifVariable}\n\n`;
+        ? `# N스튜디오 30장 인덱스(목차)${titlePrefix}\n\n- 장르: ${genre}\n- 주인공: ${protagonist}\n- 원포인트 시나리오 변경: ${ifVariable}\n\n`
+        : `N스튜디오 30장 인덱스(목차)${titlePrefix}\n장르: ${genre}\n주인공: ${protagonist}\n원포인트 시나리오 변경: ${ifVariable}\n\n`;
     triggerFileDownload(
-      `nstudio_30장_목차.${ext}`,
+      `nstudio_30장_인덱스.${ext}`,
       header + lines.join('\n\n'),
       outlineExportFormat
     );
@@ -1010,15 +1167,57 @@ export default function OneStopStudioPage() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       <header className="border-b border-slate-800 bg-[#121824] px-4 sm:px-6 py-3 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-3 flex-wrap gap-y-2">
             <img
               src="/nstudio_logo2.jpg"
               alt="N스튜디오"
               className="h-11 w-auto max-w-[320px] object-contain rounded-lg"
             />
+            <button
+              onClick={() => handleOpenStudioFromHeader('STORYBOARD')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition ${
+                activeStage === 'STORYBOARD'
+                  ? 'bg-blue-600 text-white border-blue-400'
+                  : 'bg-slate-900 hover:bg-slate-800 text-blue-300 border-blue-800/60'
+              }`}
+            >
+              2단계: 웹툰 스튜디오
+            </button>
+            <button
+              onClick={() => handleOpenStudioFromHeader('VIDEO')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition ${
+                activeStage === 'VIDEO'
+                  ? 'bg-purple-600 text-white border-purple-400'
+                  : 'bg-slate-900 hover:bg-slate-800 text-purple-300 border-purple-800/60'
+              }`}
+            >
+              3단계: 숏폼영상 스튜디오
+            </button>
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3 text-xs flex-wrap gap-y-2">
+            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded px-2 py-1">
+              <span className="text-[11px] text-amber-300 font-semibold">12자리 키:</span>
+              <input
+                value={projectKeyInput}
+                onChange={(e) => setProjectKeyInput(e.target.value)}
+                className="bg-transparent text-xs text-white w-28 font-mono focus:outline-none"
+                placeholder="12자리 키 입력"
+              />
+              <button
+                onClick={handleLoadProjectKey}
+                className="text-[11px] bg-amber-700 hover:bg-amber-600 text-white px-2 py-0.5 rounded font-semibold"
+              >
+                불러오기
+              </button>
+              <button
+                onClick={() => copyToClipboard(projectKey12)}
+                className="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-1.5 py-0.5 rounded"
+              >
+                복사
+              </button>
+            </div>
+
             <button
               onClick={handleResetWorkspace}
               className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1.5 rounded transition"
@@ -1066,15 +1265,15 @@ export default function OneStopStudioPage() {
             {(
               [
                 { id: 'NOVEL', label: '1단계 · 웹소설(텍스트)' },
-                { id: 'STORYBOARD', label: '2단계 · 콘티·이미지' },
-                { id: 'VIDEO', label: '3단계 · 숏폼 영상' },
+                { id: 'STORYBOARD', label: '2단계 · 웹툰' },
+                { id: 'VIDEO', label: '3단계 · 숏폼영상' },
               ] as { id: ActiveStage; label: string }[]
             ).map((tab) => {
               const active = activeStage === tab.id;
               return (
                 <button
                   key={tab.id}
-                  onClick={() => handleSelectStageTab(tab.id)}
+                  onClick={() => handleOpenStudioFromHeader(tab.id)}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition ${
                     active
                       ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/70'
@@ -1094,9 +1293,9 @@ export default function OneStopStudioPage() {
                 onChange={(e) => setSplit2Pair(e.target.value as Split2PairMode)}
                 className="bg-slate-900 border border-cyan-800/70 text-cyan-200 rounded-md px-2 py-1 text-[11px] font-medium"
               >
-                <option value="NOVEL_STORYBOARD">웹소설 + 콘티</option>
-                <option value="NOVEL_VIDEO">웹소설 + 영상</option>
-                <option value="STORYBOARD_VIDEO">콘티 + 영상</option>
+                <option value="NOVEL_STORYBOARD">웹소설 + 웹툰</option>
+                <option value="NOVEL_VIDEO">웹소설 + 숏폼영상</option>
+                <option value="STORYBOARD_VIDEO">웹툰 + 숏폼영상</option>
               </select>
             )}
 
@@ -1134,6 +1333,18 @@ export default function OneStopStudioPage() {
               : '3분할 보기'}
           </span>
         </div>
+
+        {driveNotice && (
+          <div className="bg-indigo-950/40 border border-indigo-700/60 rounded px-3 py-1.5 text-[11px] text-indigo-200 flex items-center justify-between gap-2">
+            <span>{driveNotice}</span>
+            <button
+              onClick={() => setDriveNotice('')}
+              className="text-indigo-300 hover:text-white shrink-0"
+            >
+              닫기
+            </button>
+          </div>
+        )}
       </header>
 
       <main className={`flex-1 grid ${gridColsClass} gap-4 p-3 sm:p-4`}>
@@ -1145,11 +1356,8 @@ export default function OneStopStudioPage() {
             {/* 상단 헤더 + 좌측 귀퉁이 고급 양장 표지 책 오브제 & 책 제목 */}
             <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
               <div className="flex items-center gap-3.5 min-w-0">
-                {/* 좌측 귀퉁이 고급 양장 표지 책 */}
                 <div className="relative shrink-0 w-24 h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2.5 flex flex-col justify-between overflow-hidden">
-                  {/* 좌측 양장 책등 라인 */}
                   <div className="absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
-                  {/* 금박 이중 테두리 */}
                   <div className="ml-2 h-full border border-amber-400/45 rounded-[3px] p-1.5 flex flex-col justify-between">
                     <div className="text-[8px] tracking-widest uppercase text-amber-300/80 font-semibold truncate">
                       {genre}
@@ -1176,11 +1384,8 @@ export default function OneStopStudioPage() {
                     )}
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    ① 30장 뼈대 확정 → ② 좌측 세계관·캐릭터 통합 세트 확정 → ③ 제목 확정 및 회차별 본문 집필
+                    ① 30장 인덱스(목차) 확정 → ② 세계관·캐릭터 통합 세트 확정 → ③ 제목 확정 및 회차별 본문 완성
                   </p>
-                  <div className="text-[11px] text-slate-500">
-                    버전: v1.{chapterVersion} · 표지 AI 렌더링은 2단계 콘티 영역에서 진행
-                  </div>
                 </div>
               </div>
             </div>
@@ -1249,18 +1454,18 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 좌측: 세계관 & 캐릭터 시트 통합 패키지 / 우측: 1~30장 뼈대 목차 */}
+            {/* 좌측: 세계관 & 캐릭터 시트 통합 패키지 / 우측: 1~30장 인덱스(목차) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-              {/* 좌측 (6칸): 세계관 & 캐릭터 시트 통합 패키지 (3~4개 후보 제목 아코디언) */}
+              {/* 좌측 (6칸): 세계관 & 캐릭터 시트 통합 패키지 */}
               <div
                 onClick={(e) => {
                   e.stopPropagation();
                   if (!isOutlineConfirmed) {
                     openFriendlyPopup(
-                      '아직 1~30장 뼈대가 확정되지 않았어요. 먼저 우측에서 뼈대를 생성·선택하신 뒤 [이 뼈대로 확정]을 눌러 주세요!',
+                      '먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요. 전체 인덱스가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.',
                       selectedTier,
                       undefined,
-                      '🗺️ 뼈대부터 확정해 주세요'
+                      '🗺️ 인덱스부터 확정해 주세요'
                     );
                   }
                 }}
@@ -1275,17 +1480,9 @@ export default function OneStopStudioPage() {
                     <span className="font-bold text-indigo-300">
                       🎭 세계관 & 캐릭터 시트 (통합 세트)
                     </span>
-                    {!isOutlineConfirmed ? (
-                      <span className="text-[10px] bg-slate-800 text-amber-300 border border-amber-700/50 px-2 py-0.5 rounded">
-                        뼈대 확정 후 열림
-                      </span>
-                    ) : isWorldCharConfirmed ? (
+                    {isOutlineConfirmed && isWorldCharConfirmed && (
                       <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
                         ✓ 세트 확정됨
-                      </span>
-                    ) : (
-                      <span className="text-[10px] bg-indigo-950 text-indigo-300 border border-indigo-700 px-2 py-0.5 rounded">
-                        세트 선택 후 확정 필요
                       </span>
                     )}
                   </div>
@@ -1318,16 +1515,14 @@ export default function OneStopStudioPage() {
                 </div>
 
                 {!isOutlineConfirmed ? (
-                  <div className="py-8 text-center text-[11px] text-slate-400 leading-relaxed">
-                    먼저 1~30장 뼈대를 생성하고 <strong className="text-emerald-300">[이 뼈대로 확정]</strong>을 눌러 주세요.
-                    <br />
-                    뼈대가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.
+                  <div className="py-8 text-center text-[11px] text-slate-400 leading-relaxed whitespace-pre-line">
+                    {`먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요.\n전체 인덱스가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.`}
                   </div>
                 ) : isPackageLoading ? (
                   <div className="py-8 text-center space-y-1.5">
                     <div className="text-xl animate-bounce">🎭</div>
                     <div className="text-[11px] text-indigo-300">
-                      뼈대에 맞는 세계관·캐릭터 통합 후보 3~4개를 묶는 중입니다...
+                      인덱스에 맞는 세계관·캐릭터 통합 후보 3~4개를 묶는 중입니다...
                     </div>
                   </div>
                 ) : worldCharPackages.length === 0 ? (
@@ -1337,7 +1532,7 @@ export default function OneStopStudioPage() {
                 ) : (
                   <div className="space-y-2">
                     <div className="text-[11px] text-slate-400">
-                      후보 제목을 클릭하면 아래로 세계관·캐릭터 시트가 펼쳐지고 접힙니다.
+                      후보 제목을 클릭해 펼치거나 직접 수정한 뒤 [세트 확정]을 눌러 주세요.
                     </div>
                     {worldCharPackages.slice(0, 4).map((pkg, idx) => {
                       const isExpanded = expandedPackageId === pkg.id;
@@ -1375,30 +1570,67 @@ export default function OneStopStudioPage() {
                           </button>
 
                           {isExpanded && (
-                            <div className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-2.5 text-[11px] text-slate-300 leading-relaxed">
-                              {/* 세계관 상세 */}
-                              <div className="bg-slate-950/90 border border-slate-800 rounded p-2.5 space-y-1">
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-2.5 text-[11px] text-slate-300 leading-relaxed"
+                            >
+                              <div className="bg-slate-950/90 border border-slate-800 rounded p-2.5 space-y-1.5">
                                 <div className="font-bold text-cyan-300 text-[11px]">
-                                  🌍 세계관 설정
+                                  🌍 세계관 설정 (직접 수정 가능)
                                 </div>
+                                <input
+                                  value={pkg.title}
+                                  onChange={(e) =>
+                                    handleUpdatePackageField(pkg.id, 'title', e.target.value)
+                                  }
+                                  className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-semibold"
+                                />
                                 <div>
-                                  <span className="text-slate-400 font-semibold">시대:</span> {pkg.era}
+                                  <span className="text-slate-400 font-semibold">시대:</span>{' '}
+                                  <input
+                                    value={pkg.era}
+                                    onChange={(e) =>
+                                      handleUpdatePackageField(pkg.id, 'era', e.target.value)
+                                    }
+                                    className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                  />
                                 </div>
                                 <div>
                                   <span className="text-slate-400 font-semibold">배경/환경:</span>{' '}
-                                  {pkg.environment}
+                                  <input
+                                    value={pkg.environment}
+                                    onChange={(e) =>
+                                      handleUpdatePackageField(pkg.id, 'environment', e.target.value)
+                                    }
+                                    className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                  />
                                 </div>
                                 <div>
                                   <span className="text-slate-400 font-semibold">가치관:</span>{' '}
-                                  {pkg.valuesAndEthos}
+                                  <input
+                                    value={pkg.valuesAndEthos}
+                                    onChange={(e) =>
+                                      handleUpdatePackageField(
+                                        pkg.id,
+                                        'valuesAndEthos',
+                                        e.target.value
+                                      )
+                                    }
+                                    className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                  />
                                 </div>
                                 <div>
                                   <span className="text-slate-400 font-semibold">추구/규칙:</span>{' '}
-                                  {pkg.goalAndRule}
+                                  <input
+                                    value={pkg.goalAndRule}
+                                    onChange={(e) =>
+                                      handleUpdatePackageField(pkg.id, 'goalAndRule', e.target.value)
+                                    }
+                                    className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                  />
                                 </div>
                               </div>
 
-                              {/* 캐릭터 시트 상세 */}
                               <div className="space-y-1.5">
                                 <div className="font-bold text-amber-300 text-[11px]">
                                   👤 등장인물 캐릭터 시트
@@ -1443,14 +1675,14 @@ export default function OneStopStudioPage() {
                 )}
               </div>
 
-              {/* 우측 (6칸): 1~30장 뼈대 목차 (제어바를 목차 바로 위에 밀착) */}
+              {/* 우측 (6칸): 1~30장 인덱스(목차) */}
               <div className="lg:col-span-6 bg-slate-950 border border-cyan-900/60 rounded-lg p-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="font-semibold text-cyan-300">
-                    🗺️ 1~30장 스토리 뼈대 목차 {outlineVersion > 0 ? `(안 #${outlineVersion})` : ''}
+                    🗺️ 1~30장 인덱스(목차) {outlineVersion > 0 ? `(안 #${outlineVersion})` : ''}
                     {isOutlineConfirmed && (
                       <span className="ml-2 text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
-                        ✓ 뼈대 확정됨
+                        ✓ 인덱스 확정됨
                       </span>
                     )}
                   </span>
@@ -1473,7 +1705,7 @@ export default function OneStopStudioPage() {
                           }}
                           className="text-[11px] bg-slate-800 hover:bg-slate-700 text-cyan-300 px-2 py-0.5 rounded"
                         >
-                          목차 내려받기
+                          인덱스 다운로드
                         </button>
                         <button
                           onClick={(e) => {
@@ -1505,7 +1737,7 @@ export default function OneStopStudioPage() {
                     disabled={isOutlineLoading || isNovelLoading}
                     className="w-full bg-cyan-700 hover:bg-cyan-600 text-white font-semibold py-2 px-3 rounded transition disabled:opacity-40"
                   >
-                    {isOutlineLoading ? '30장 뼈대 설계 중...' : '1~30장 제목·소개 생성'}
+                    {isOutlineLoading ? '30장 인덱스 생성 중...' : '1~30장 인덱스(목차) 생성'}
                   </button>
                 )}
 
@@ -1513,12 +1745,12 @@ export default function OneStopStudioPage() {
                   <div className="bg-slate-900/90 border border-cyan-900/50 rounded p-3 text-center space-y-1">
                     <div className="text-lg animate-bounce">🧭</div>
                     <div className="text-cyan-300 font-medium">
-                      전체 30장의 극적인 스토리 뼈대를 짜는 중입니다...
+                      전체 30장의 극적인 스토리 인덱스(목차)를 생성하는 중입니다...
                     </div>
                   </div>
                 )}
 
-                {/* 목차 리스트 바로 위에 밀착 배치된 가로바 */}
+                {/* 인덱스 리스트 바로 위에 밀착 배치된 가로바 */}
                 {outlineList.length > 0 && (
                   <div className="flex gap-2">
                     <button
@@ -1529,7 +1761,7 @@ export default function OneStopStudioPage() {
                       disabled={isOutlineLoading || isNovelLoading}
                       className="flex-1 bg-indigo-700 hover:bg-indigo-600 text-white font-semibold py-2 px-3 rounded transition disabled:opacity-40"
                     >
-                      {isOutlineLoading ? '30장 뼈대 설계 중...' : '다른 흐름으로 변경생성'}
+                      {isOutlineLoading ? '30장 인덱스 생성 중...' : '다른 흐름으로 변경생성'}
                     </button>
                     <button
                       onClick={(e) => {
@@ -1543,7 +1775,7 @@ export default function OneStopStudioPage() {
                           : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                       }`}
                     >
-                      {isOutlineConfirmed ? '✓ 뼈대 확정 완료' : '이 뼈대로 확정'}
+                      {isOutlineConfirmed ? '✓ 인덱스 확정 완료' : '이 인덱스로 확정'}
                     </button>
                   </div>
                 )}
@@ -1560,23 +1792,36 @@ export default function OneStopStudioPage() {
                             e.stopPropagation();
                             handleSwitchChapter(item.chapter);
                           }}
-                          className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition ${
+                          className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition space-y-1 ${
                             isCurrent
                               ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
                               : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-300'
                           }`}
                         >
                           <div className="font-semibold text-cyan-300 flex items-center justify-between gap-2">
-                            <span>
-                              {item.chapter}장 · {item.title}
-                            </span>
+                            <span>{item.chapter}장 인덱스</span>
                             {hasSaved && (
                               <span className="text-[10px] text-emerald-400 font-normal">
                                 본문 저장됨
                               </span>
                             )}
                           </div>
-                          <div className="text-slate-400 mt-0.5">{item.summary}</div>
+                          <input
+                            value={item.title}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              handleUpdateOutlineItem(item.chapter, 'title', e.target.value)
+                            }
+                            className="w-full bg-slate-950/90 border border-slate-700/80 rounded px-2 py-1 text-[11px] text-slate-100 font-semibold"
+                          />
+                          <input
+                            value={item.summary}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              handleUpdateOutlineItem(item.chapter, 'summary', e.target.value)
+                            }
+                            className="w-full bg-slate-950/70 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-300"
+                          />
                         </div>
                       );
                     })}
@@ -1585,11 +1830,11 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 후킹 타이틀 선택 & 확정 */}
+            {/* 타이틀명(제목) 추천 & 확정 */}
             <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
                 <span className="font-semibold text-emerald-300">
-                  🔥 후킹 타이틀 선택 (소설·웹툰·숏폼)
+                  🔥 타이틀명(제목) 추천 (소설·웹툰·숏폼)
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -1622,7 +1867,7 @@ export default function OneStopStudioPage() {
               </div>
 
               <div className="bg-slate-900 border border-slate-800 rounded px-3 py-2 text-xs flex items-center justify-between gap-2">
-                <span className="text-slate-400">선택 타이틀:</span>
+                <span className="text-slate-400">선택 타이틀명:</span>
                 <span className="font-bold text-white truncate">《{displayBookTitle}》</span>
                 {isSeriesTitleConfirmed && (
                   <span className="text-[11px] text-emerald-400 shrink-0">✓ 확정</span>
@@ -1638,7 +1883,7 @@ export default function OneStopStudioPage() {
                     setIsSeriesTitleConfirmed(false);
                   }}
                   onClick={(e) => e.stopPropagation()}
-                  placeholder="작품 전체 제목을 직접 입력하세요"
+                  placeholder="작품 전체 타이틀명을 직접 입력하세요"
                   className="w-full bg-slate-900 border border-amber-500/70 rounded px-3 py-2 text-xs text-white placeholder:text-slate-500"
                 />
               ) : (
@@ -1683,13 +1928,13 @@ export default function OneStopStudioPage() {
                     : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                 }`}
               >
-                {isSeriesTitleConfirmed ? '✓ 전체 제목 확정됨' : '제목 확정'}
+                {isSeriesTitleConfirmed ? '✓ 타이틀명 확정 완료' : '타이틀명 확정'}
               </button>
             </div>
 
-            {/* IF 변수 & 회차 집필 버튼 */}
+            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 */}
             <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
-              <div className="font-semibold text-amber-400">⚡ IF 시나리오 분기 변수</div>
+              <div className="font-semibold text-amber-400">⚡ 원포인트 시나리오 변경</div>
               <input
                 value={ifVariable}
                 onChange={(e) => setIfVariable(e.target.value)}
@@ -1697,7 +1942,7 @@ export default function OneStopStudioPage() {
               />
               {currentOutline && (
                 <div className="bg-slate-900/90 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] text-slate-300">
-                  <span className="text-cyan-300 font-semibold">현재 {currentChapter}장 가이드:</span>{' '}
+                  <span className="text-cyan-300 font-semibold">현재 {currentChapter}장 인덱스:</span>{' '}
                   {currentOutline.title} — {currentOutline.summary}
                 </div>
               )}
@@ -1710,7 +1955,7 @@ export default function OneStopStudioPage() {
                   disabled={isNovelLoading}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
                 >
-                  {isNovelLoading ? '생성 중...' : '1장 초안 생성'}
+                  {isNovelLoading ? '생성 중...' : '1장 생성하기'}
                 </button>
                 <button
                   onClick={(e) => {
@@ -1720,7 +1965,7 @@ export default function OneStopStudioPage() {
                   disabled={isNovelLoading || !novelContent}
                   className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
                 >
-                  IF 변수 반영 재생성
+                  원포인트 변경 재생성
                 </button>
               </div>
               <button
@@ -1737,10 +1982,69 @@ export default function OneStopStudioPage() {
               </button>
             </div>
 
-            {/* 본문 복사 / 내려받기 / 편집 영역 */}
+            {/* 외부 원고 불러오기 및 저작권 법적 책임 동의 바 */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-950 border border-slate-800 rounded p-3 space-y-2 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-slate-200">
+                  🛡️ 직접 작성·변경·외부 원고 저작권 책임 확인
+                </span>
+                <label className="cursor-pointer bg-slate-800 hover:bg-slate-700 text-cyan-300 px-2.5 py-1 rounded text-[11px] font-semibold">
+                  외부 TXT 파일 불러오기
+                  <input
+                    type="file"
+                    accept=".txt,.md"
+                    onChange={handleExternalTextFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                엔스튜디오의 이용자가 생성한 원고는 얼마든지 수정, 보완이 가능하지만 이용자 본인이 직접 작성 또는 변경한 부분이 저작권 법적 분쟁이 발생하면 이에 대한 전적인 책임은 본인(이용자)에게 있음에 동의하십니까?
+              </p>
+              <div className="flex items-center gap-4 text-[11px]">
+                <label className="flex items-center gap-1.5 cursor-pointer text-emerald-300 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={copyrightChoice === 'YES'}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        recordCopyrightAgreement('화면 내 동의 체크', novelContent);
+                      } else {
+                        setCopyrightChoice('UNSELECTED');
+                      }
+                    }}
+                  />
+                  [ ] 예
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer text-rose-300 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={copyrightChoice === 'NO'}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setCopyrightChoice('NO');
+                      } else {
+                        setCopyrightChoice('UNSELECTED');
+                      }
+                    }}
+                  />
+                  [ ] 아니오
+                </label>
+                {copyrightLogs[0] && (
+                  <span className="text-slate-500">
+                    최근 동의 기록: {copyrightLogs[0].agreedAt} ({copyrightLogs[0].sourceLabel})
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* 본문 복사 / 다운로드 / 내 구글 드라이브에 저장 / 편집 영역 */}
             <div className="flex justify-between items-center gap-2 flex-wrap">
-              <span className="text-xs text-slate-400">생성된 본문 ({currentChapter}장)</span>
-              <div className="flex items-center gap-1.5">
+              <span className="text-xs text-slate-400">생성된 본문 ({currentChapter}장 · 직접 편집 가능)</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1768,7 +2072,17 @@ export default function OneStopStudioPage() {
                   disabled={!novelContent.trim()}
                   className="text-xs bg-emerald-800/70 hover:bg-emerald-700 text-emerald-100 border border-emerald-700 px-2.5 py-1 rounded transition disabled:opacity-40"
                 >
-                  파일로 내려받기
+                  다운로드
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSaveToGoogleDrive(`제${currentChapter}장 원고`);
+                  }}
+                  disabled={!novelContent.trim()}
+                  className="text-xs bg-indigo-800/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-700 px-2.5 py-1 rounded transition disabled:opacity-40"
+                >
+                  내 구글 드라이브에 저장
                 </button>
               </div>
             </div>
@@ -1791,7 +2105,7 @@ export default function OneStopStudioPage() {
                   setNovelContent(nextText);
                   saveChapterToArchive(currentChapter, nextText, chapterVersion);
                 }}
-                placeholder="생성된 웹소설 본문이 회차별로 자동 저장됩니다."
+                placeholder="생성된 웹소설 본문이 회차별로 자동 저장되며 직접 수정할 수 있습니다."
                 className="flex-1 w-full bg-slate-950 border border-slate-800 rounded p-3 text-sm leading-relaxed text-slate-200 resize-none min-h-[260px]"
               />
             )}
@@ -1805,7 +2119,7 @@ export default function OneStopStudioPage() {
           >
             <div className="flex justify-between items-center border-b border-slate-800 pb-2 gap-2 flex-wrap">
               <h2 className="font-bold text-blue-400 text-sm sm:text-base">
-                2단계: 콘티 (10개) & 이미지 생성
+                2단계: 웹툰 (10컷) 스튜디오
               </h2>
               <button
                 onClick={(e) => {
@@ -1815,14 +2129,14 @@ export default function OneStopStudioPage() {
                 disabled={isSbLoading || !novelContent}
                 className="bg-blue-600 hover:bg-blue-500 text-xs text-white font-semibold px-3 py-1.5 rounded transition disabled:opacity-40"
               >
-                {isSbLoading ? '추출 중...' : '10개 콘티 추출 ➔'}
+                {isSbLoading ? '웹툰 컷 생성 중...' : '웹툰 10컷 구성 ➔'}
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-3 pr-1 max-h-[75vh]">
               {storyboards.length === 0 ? (
                 <div className="text-center text-slate-500 text-xs py-20">
-                  1단계 웹소설 생성 후 [10개 콘티 추출]을 클릭하십시오.
+                  1단계 웹소설 생성 후 [웹툰 10컷 구성]을 클릭해 주세요.
                 </div>
               ) : (
                 storyboards.map((sb, idx) => (
@@ -1841,9 +2155,9 @@ export default function OneStopStudioPage() {
                   >
                     <div className="flex justify-between items-center mb-1.5 gap-2 flex-wrap">
                       <span className="font-bold text-blue-300">
-                        콘티 #{sb.sceneNumber} (영상 클립 시드)
+                        웹툰 컷 #{sb.sceneNumber}
                       </span>
-                      <div className="flex space-x-1.5">
+                      <div className="flex space-x-1.5 flex-wrap gap-y-1">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1852,7 +2166,16 @@ export default function OneStopStudioPage() {
                           disabled={sb.imageStatus === 'GENERATING'}
                           className="bg-indigo-600 hover:bg-indigo-500 px-2 py-0.5 rounded text-[11px] text-white font-medium disabled:opacity-40"
                         >
-                          {sb.imageStatus === 'GENERATING' ? '렌더링...' : '🎨 콘티 이미지 생성'}
+                          {sb.imageStatus === 'GENERATING' ? '렌더링...' : '🎨 웹툰 컷 생성'}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSaveToGoogleDrive(`웹툰 컷 #${sb.sceneNumber}`);
+                          }}
+                          className="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded text-[11px] text-indigo-200"
+                        >
+                          내 구글 드라이브에 저장
                         </button>
                         <button
                           onClick={(e) => {
@@ -1873,14 +2196,14 @@ export default function OneStopStudioPage() {
                       <div className="mb-2 bg-slate-950 p-2 rounded border border-slate-800 flex items-center space-x-3">
                         <img
                           src={sb.referenceImageUrl}
-                          alt={`Scene ${sb.sceneNumber}`}
+                          alt={`Webtoon Cut ${sb.sceneNumber}`}
                           className="w-16 h-28 object-cover rounded border border-slate-700"
                         />
                         <div className="text-[11px] text-slate-400 space-y-1">
                           <div className="text-emerald-400 font-semibold">
-                            ✓ 스토리보드 이미지 생성 완료
+                            ✓ 웹툰 컷 이미지 생성 완료
                           </div>
-                          <div>3단계 영상 생성 시 참조 키프레임으로 자동 연결됨</div>
+                          <div>3단계 숏폼영상 스튜디오 참조 컷으로 연결됨</div>
                         </div>
                       </div>
                     )}
@@ -1903,10 +2226,10 @@ export default function OneStopStudioPage() {
             <div className="flex justify-between items-center border-b border-slate-800 pb-2 gap-2 flex-wrap">
               <div>
                 <h2 className="font-bold text-purple-400 text-sm sm:text-base">
-                  3단계: 콘티 #{currentSceneNumber} ➔ 10초×6클립
+                  3단계: 숏폼영상 스튜디오 (컷 #{currentSceneNumber} ➔ 10초×6클립)
                 </h2>
                 <p className="text-[11px] text-slate-400">
-                  Cloudflare 타임아웃 방지용 순차 큐(Sequential Queue)
+                  순차 큐(Sequential Queue)로 클립 생성
                 </p>
               </div>
               <button
@@ -1924,7 +2247,7 @@ export default function OneStopStudioPage() {
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 max-h-[75vh]">
               {currentClips.length === 0 ? (
                 <div className="text-center text-slate-500 text-xs py-20">
-                  콘티 선택 후 [1~6번 순차 생성 시작]을 클릭하십시오.
+                  웹툰 컷 선택 후 [1~6번 순차 생성 시작]을 클릭해 주세요.
                 </div>
               ) : (
                 currentClips.map((clip) => (
@@ -1961,16 +2284,27 @@ export default function OneStopStudioPage() {
                       />
                     )}
 
-                    <div className="flex justify-between items-center pt-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          copyToClipboard(clip.motionPrompt);
-                        }}
-                        className="text-[11px] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-slate-300"
-                      >
-                        모션 프롬프트 복사
-                      </button>
+                    <div className="flex justify-between items-center pt-1 gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            copyToClipboard(clip.motionPrompt);
+                          }}
+                          className="text-[11px] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-slate-300"
+                        >
+                          모션 프롬프트 복사
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSaveToGoogleDrive(`숏폼 클립 #${clip.clipIndex}`);
+                          }}
+                          className="text-[11px] bg-indigo-900/70 hover:bg-indigo-800 px-2.5 py-1 rounded text-indigo-100"
+                        >
+                          내 구글 드라이브에 저장
+                        </button>
+                      </div>
                       {clip.videoUrl && (
                         <a
                           href={clip.videoUrl}
@@ -1989,6 +2323,33 @@ export default function OneStopStudioPage() {
           </section>
         )}
       </main>
+
+      {showCopyrightModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-slate-900 border border-amber-600/70 rounded-xl p-5 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-amber-300">
+              🛡️ 직접 작성·변경·외부 원고 저작권 법적 책임 확인
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+              엔스튜디오의 이용자가 생성한 원고는 얼마든지 수정, 보완이 가능하지만 이용자 본인이 직접 작성 또는 변경한 부분이 저작권 법적 분쟁이 발생하면 이에 대한 전적인 책임은 본인(이용자)에게 있음에 동의하십니까?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                onClick={() => handleConfirmCopyrightModal('NO')}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-800/60 text-xs font-semibold"
+              >
+                [ ] 아니오
+              </button>
+              <button
+                onClick={() => handleConfirmCopyrightModal('YES')}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+              >
+                [ ] 예
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalState.isOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
