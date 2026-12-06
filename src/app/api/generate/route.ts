@@ -246,7 +246,7 @@ async function tryGenerateStoryboardImageDataUrl(params: {
     return {
       dataUrl: null,
       modelUsed: null,
-      reason: 'API 키가 설정되지 않아 이미지 생성을 호출할 수 없습니다.',
+      reason: 'API 키가 설정되지 않아 웹툰 컷 생성을 호출할 수 없습니다.',
     };
   }
 
@@ -304,7 +304,7 @@ async function tryGenerateStoryboardImageDataUrl(params: {
   return {
     dataUrl: null,
     modelUsed: null,
-    reason: '이미지 생성 모델 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
+    reason: '웹툰 컷 생성 모델 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
   };
 }
 
@@ -370,10 +370,9 @@ export async function POST(request: Request) {
       const changeIntent =
         typeof payload.changeIntent === 'string' ? payload.changeIntent.trim() : '';
 
-      const systemInstruction = `당신은 한국 상업 웹소설 시리즈 총괄 스토리 아키텍트입니다.
-장면 나열이 아니라 기승전결, 위기 고조, 반전, 카타르시스, 복선 회수가 살아 있는 1장~${totalChapters}장(각 장 약 3분 영상 분량) 전체 스토리 설계도를 만드세요.
+      const systemInstruction = `당신은 한국 상업 웹소설 시리즈 총괄 스토리 인덱스 아키텍트입니다.
+장면 나열이 아니라 기승전결, 위기 고조, 반전, 카타르시스, 복선 회수가 살아 있는 1장~${totalChapters}장(각 장 약 3분 영상 분량) 전체 스토리 인덱스(목차)를 만드세요.
 각 장마다 시청자/독자의 흥미를 끄는 제목(장 번호 없이 순수 제목만)과 1~2문장의 간결한 소개 멘트를 작성하세요.
-이미 집필된 장이 있다면 해당 장까지의 흐름을 기정사실로 존중하고, 그 뒷장부터 ${totalChapters}장까지 앞 사건과 자연스럽게 이어지게 구성하세요.
 반드시 순수 JSON 배열만 출력하세요. 마크다운 코드블록이나 설명 문장은 절대 포함하지 마세요.
 출력 형식 예시:
 [{"chapter":1,"title":"장 제목","summary":"핵심 사건과 갈등 한 줄 소개"}]`;
@@ -393,7 +392,7 @@ export async function POST(request: Request) {
 
       const regenerateNote =
         previousOutline.length > 0
-          ? `\n[이전 설계도 참고(기존 흐름을 답습하지 말고 새로운 사건·전개·반전 방향으로 구성할 것)]:\n${previousOutline
+          ? `\n[이전 인덱스 참고(기존 흐름을 답습하지 말고 새로운 사건·전개·반전 방향으로 구성할 것)]:\n${previousOutline
               .slice(0, 15)
               .map((o: any) => `${o.chapter}장 ${o.title}: ${o.summary}`)
               .join('\n')}`
@@ -401,10 +400,10 @@ export async function POST(request: Request) {
 
       const userPrompt = `[장르]: ${genre}
 [주인공 설정]: ${protagonistSetting}
-[IF 시나리오 변수]: ${ifEvent}
+[원포인트 시나리오 변경]: ${ifEvent}
 [총 분량]: 1장~${totalChapters}장 (1장 = 약 3분 영상 분량)${writtenNote}${intentNote}${regenerateNote}
 
-위 설정과 IF 변수, 그리고 지정된 전개 의도를 중심으로 1장부터 ${totalChapters}장까지 이야기 흐름이 드라마틱하게 이어지는 제목과 소개 멘트를 JSON 배열로 생성해 주세요.`;
+위 설정과 원포인트 시나리오 변경, 지정된 전개 의도를 중심으로 1장부터 ${totalChapters}장까지 이야기 흐름이 드라마틱하게 이어지는 인덱스 제목과 소개 멘트를 JSON 배열로 생성해 주세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
@@ -421,21 +420,17 @@ export async function POST(request: Request) {
       const ifEvent = payload.ifEvent ?? '미지정';
       const outlineSummary = payload.outlineSummary ?? '';
 
-      const systemInstruction = `당신은 한국 탑티어 웹소설·웹툰·숏폼 드라마 제목 기획자입니다.
-스크롤을 멈추게 만드는 강력한 후킹 타이틀 4개를 뽑아주세요.
-작성 규칙:
-- 4~12자 내외의 짧고 강렬한 명사구/서사형 타이틀 위주로 작성하세요.
-- 밋밋한 설명문이나 "~연대기", "~이야기", "~30부작" 같은 상투적 표현은 피하세요.
-- 금기, 반전, 몰락, 회귀, 각성, 배신, 비밀, 계급 전복 등 숏폼 썸네일·웹툰 표지·웹소설 첫인상에 꽂히는 단어를 살리세요.
-- 반드시 순수 JSON 문자열 배열만 출력하세요. 예: ["제목1","제목2","제목3","제목4"]`;
+      const systemInstruction = `당신은 한국 탑티어 웹소설·웹툰·숏폼 타이틀명 기획자입니다.
+스크롤을 멈추게 만드는 강력한 타이틀명 4개를 뽑아주세요.
+반드시 순수 JSON 문자열 배열만 출력하세요. 예: ["제목1","제목2","제목3","제목4"]`;
 
       const userPrompt = `[장르]: ${genre}
 [주인공 설정]: ${protagonistSetting}
-[IF 시나리오 변수]: ${ifEvent}
-[스토리 흐름]:
+[원포인트 시나리오 변경]: ${ifEvent}
+[인덱스 흐름]:
 ${outlineSummary}
 
-위 설정과 서사를 바탕으로 웹소설·웹툰·숏폼 드라마에서 클릭을 부르는 초강력 후킹 타이틀 4개를 JSON 배열로만 출력해 주세요.`;
+위 설정과 인덱스를 바탕으로 웹소설·웹툰·숏폼에서 클릭을 부르는 타이틀명 4개를 JSON 배열로만 출력해 주세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
@@ -454,26 +449,18 @@ ${outlineSummary}
       const ifEvent = payload.ifEvent ?? '미지정';
       const outlineSummary = payload.outlineSummary ?? '';
 
-      const systemInstruction = `당신은 한국 웹소설·웹툰·숏폼 드라마의 세계관 및 캐릭터 시트 통합 설계자입니다.
-확정된 30장 뼈대에 맞춰 '세계관 + 등장인물 캐릭터 시트'를 한 세트로 묶은 후보 3~4개를 생성하세요.
-배경과 인물이 서로 자연스럽게 맞물리도록 구성하세요.
-각 패키지에는 다음 필드를 포함하세요:
-- title: 한눈에 구도가 잡히는 세트 제목(예: "몰락한 명문가와 피의 회귀자 세트")
-- era: 시대
-- environment: 배경/환경
-- valuesAndEthos: 가치관
-- goalAndRule: 추구하는 바와 세계관 규칙
-- characters: 등장인물 배열 (각 인물마다 name, role, ageGender, job, appearanceAndExpression, personality, tasteAndDesire)
+      const systemInstruction = `당신은 한국 웹소설·웹툰·숏폼의 세계관 및 캐릭터 시트 통합 설계자입니다.
+확정된 30장 인덱스에 맞춰 '세계관 + 등장인물 캐릭터 시트'를 한 세트로 묶은 후보 3~4개를 생성하세요.
 반드시 순수 JSON 객체만 출력하세요. 형식: {"packages":[...]}`;
 
       const userPrompt = `[장르]: ${genre}
-[작품 제목]: ${seriesTitle}
+[작품 타이틀명]: ${seriesTitle}
 [주인공 기본 설정]: ${protagonistSetting}
-[IF 변수]: ${ifEvent}
-[1~30장 뼈대 요약]:
+[원포인트 시나리오 변경]: ${ifEvent}
+[1~30장 인덱스 요약]:
 ${outlineSummary}
 
-위 뼈대와 설정에 어울리는 세계관·캐릭터 통합 후보 3~4개를 JSON으로 생성해 주세요.`;
+위 인덱스와 설정에 어울리는 세계관·캐릭터 통합 후보 3~4개를 JSON으로 생성해 주세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
@@ -514,7 +501,7 @@ ${outlineSummary}
       const isContinuation = chapterNumber > 1 && previousContent.length > 0;
 
       const seriesTitleBlock = seriesTitle
-        ? `[작품 전체 제목]: 《${seriesTitle}》`
+        ? `[작품 전체 타이틀명]: 《${seriesTitle}》`
         : '';
       const worldviewBlock = worldviewContext
         ? `[확정 세계관]: ${worldviewContext}`
@@ -523,18 +510,15 @@ ${outlineSummary}
         ? `[확정 캐릭터 시트]:\n${characterContext}`
         : '';
       const outlineBlock = chapterOutline
-        ? `[이번 장 설계 가이드]: ${chapterOutline.chapter}장 "${chapterOutline.title}" — ${chapterOutline.summary}`
+        ? `[이번 장 인덱스]: ${chapterOutline.chapter}장 "${chapterOutline.title}" — ${chapterOutline.summary}`
         : '';
       const seriesContextBlock = fullOutlineSummary
-        ? `[전체 30장 스토리 뼈대]:\n${fullOutlineSummary}`
+        ? `[전체 30장 인덱스]:\n${fullOutlineSummary}`
         : '';
 
       const systemInstruction = `당신은 한국 상업 웹소설 작가이자 3분 숏폼/미드폼 영상 스토리텔러입니다.
-각 장은 영상 변환 기준으로 약 3분 분량(총 ${totalChapters}장 · 약 ${totalChapters * 3}분 구성 중 제${chapterNumber}장)에 맞춰 장면 전환, 대사, 긴장감, 다음 장으로 이어지는 훅을 속도감 있고 밀도 있게 집필하세요.
-확정된 세계관과 캐릭터 시트, 직전 장 맥락, 전체 30장 스토리 뼈대를 일관되게 유지하세요.
-절대 지켜야 할 출력 규칙:
-- 오직 소설 본문만 출력하세요.
-- 머리말, 장 제목, 요약, 작가의 말, 글자 수 계산, 설정 점검 메모, 구분선(---) 등 본문 외의 모든 텍스트는 절대 출력하지 마세요.`;
+각 장은 약 3분 분량(총 ${totalChapters}장 중 제${chapterNumber}장)에 맞춰 장면 전환, 대사, 긴장감, 다음 장으로 이어지는 훅을 속도감 있고 밀도 있게 집필하세요.
+오직 소설 본문만 출력하세요.`;
 
       const userPrompt = isContinuation
         ? `${seriesTitleBlock}
@@ -542,7 +526,7 @@ ${outlineSummary}
 ${worldviewBlock}
 ${characterBlock}
 [주인공 설정]: ${protagonistSetting}
-[적용된 IF 변수]: ${ifEvent}
+[원포인트 시나리오 변경]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
 ${outlineBlock}
 ${seriesContextBlock}
@@ -550,18 +534,18 @@ ${seriesContextBlock}
 [직전 장 내용]:
 ${previousContent}
 
-위 직전 장의 마지막 상황과 세계관·캐릭터 시트·IF 변수·이번 장 설계 가이드를 반영하여 제${chapterNumber}장 분량(약 3분 영상 분량)을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`
+위 직전 장의 마지막 상황과 세계관·캐릭터 시트·원포인트 시나리오 변경·이번 장 인덱스를 반영하여 제${chapterNumber}장 본문을 집필해 주세요.`
         : `${seriesTitleBlock}
 [장르]: ${genre}
 ${worldviewBlock}
 ${characterBlock}
 [주인공 설정]: ${protagonistSetting}
-[적용된 IF 변수]: ${ifEvent}
+[원포인트 시나리오 변경]: ${ifEvent}
 [현재 진행]: 제${chapterNumber}장 / 총 ${totalChapters}장 (1장 = 약 3분 영상 분량)
 ${outlineBlock}
 ${seriesContextBlock}
 
-위 설정과 세계관·캐릭터 시트·IF 변수·이번 장 설계 가이드·전체 30장 스토리 뼈대를 반영하여 제${chapterNumber}장 분량(약 3분 영상 분량)의 본문을 생생하게 집필해 주세요. 사족 없이 소설 본문만 바로 출력하세요.`;
+위 설정과 세계관·캐릭터 시트·원포인트 시나리오 변경·이번 장 인덱스·전체 30장 인덱스를 반영하여 제${chapterNumber}장 본문을 집필해 주세요.`;
 
       const generatedText = await generateWithGemini(
         targetModel,
@@ -583,8 +567,8 @@ ${seriesContextBlock}
           sceneNumber: idx + 1,
           cameraAngle:
             idx % 2 === 0 ? 'Low Angle, Medium Shot (9:16 Vertical)' : 'Extreme Close-up, Dynamic Tracking',
-          narrationOrDialogue: `장면 #${idx + 1}: "${ifEvent}" 변수에 따른 긴박한 대사 및 내레이션`,
-          visualPrompt: `Vertical 9:16 aspect ratio, cinematic lighting, ${protagonistSetting}, scene ${idx + 1} action pose, photorealistic, 8k`,
+          narrationOrDialogue: `웹툰 컷 #${idx + 1}: "${ifEvent}" 반영 대사 및 내레이션`,
+          visualPrompt: `Vertical 9:16 webtoon cut, cinematic lighting, ${protagonistSetting}, scene ${idx + 1} action pose, detailed manhwa art`,
           referenceImageUrl: '',
           imageStatus: 'IDLE',
           usedTier: tier,
@@ -597,7 +581,7 @@ ${seriesContextBlock}
       const aiResult = await tryGenerateStoryboardImageDataUrl({
         apiKey: resolved?.apiKey,
         tier,
-        promptText: `${visualPrompt}. Vertical 9:16 storyboard keyframe.`,
+        promptText: `${visualPrompt}. Vertical 9:16 webtoon cut illustration.`,
         aspectRatio: '9:16',
       });
 
