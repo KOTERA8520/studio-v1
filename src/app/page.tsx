@@ -274,9 +274,6 @@ function parseBulkWorldviewText(
   return patch;
 }
 
-/**
- * 목차, 저장된 회차 본문, 주인공 설정에서 인물을 파악해 캐릭터 시트를 구성합니다.
- */
 function extractCharactersFromContext(params: {
   protagonistSetting: string;
   genre: string;
@@ -327,7 +324,10 @@ function extractCharactersFromContext(params: {
   ]);
 
   const foundNames: string[] = [];
-  const nameMatches = combinedText.match(/[가-힣]{2,4}(?=(?:은|는|이|가|을|를|의|와|과|에게|한테|께|씨|님|형|누나|오빠|언니|동생|회장|검사|사부|제자)?(?:\s|[.,!?"'”’)\]]|$))/g) || [];
+  const nameMatches =
+    combinedText.match(
+      /[가-힣]{2,4}(?=(?:은|는|이|가|을|를|의|와|과|에게|한테|께|씨|님|형|누나|오빠|언니|동생|회장|검사|사부|제자)?(?:\s|[.,!?"'”’)\]]|$))/g
+    ) || [];
 
   for (const rawName of nameMatches) {
     const cleaned = rawName.trim();
@@ -411,7 +411,6 @@ export default function OneStopStudioPage() {
   const [showBulkWorldBox, setShowBulkWorldBox] = useState<Record<string, boolean>>({});
   const [bulkWorldText, setBulkWorldText] = useState<Record<string, string>>({});
 
-  // 외부 원고 유입 및 직접 수정 저작권 책임 동의 상태
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
   const [copyrightLogs, setCopyrightLogs] = useState<CopyrightConsentLog[]>([]);
   const [pendingExternalText, setPendingExternalText] = useState<string | null>(null);
@@ -429,7 +428,6 @@ export default function OneStopStudioPage() {
   const [protagonist, setProtagonist] = useState(
     '검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터'
   );
-  // 1) 새로고침 시 기본 문구 없이 공란으로 비워둠
   const [ifVariable, setIfVariable] = useState('');
 
   // 1관문: 1~30장 인덱스(목차)
@@ -610,7 +608,6 @@ export default function OneStopStudioPage() {
     videoClipsByScene,
   ]);
 
-  // 3) 목차·저장된 회차·주인공 정보를 바탕으로 캐릭터 시트가 비지 않도록 자동 현출/보완
   useEffect(() => {
     if (!isHydrated) return;
     const hasStoryContext =
@@ -1506,8 +1503,8 @@ export default function OneStopStudioPage() {
     const titlePrefix = selectedSeriesTitle ? ` (${selectedSeriesTitle})` : '';
     const lines = outlineList.map((item) =>
       outlineExportFormat === 'MD'
-        ? `### ${item.chapter}장 · ${item.title}\n${item.summary}`
-        : `[${item.chapter}장] ${item.title} - ${item.summary}`
+        ? `### 제${item.chapter}장 · ${item.title}\n${item.summary}`
+        : `[제${item.chapter}장] ${item.title} - ${item.summary}`
     );
     const header =
       outlineExportFormat === 'MD'
@@ -1726,9 +1723,9 @@ export default function OneStopStudioPage() {
             onClick={() => setActiveStage('NOVEL')}
             className={`${getSectionSpanClass('NOVEL')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
           >
-            {/* 5) 상단 헤더 + 좌측 양장 책 표지 + 우측 2단계·3단계 스튜디오 버튼 배치 */}
-            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3 flex-wrap">
-              <div className="flex items-center gap-3.5 min-w-0">
+            {/* 1) 좌측 고급 양장 책 표지(h-32)와 우측 박스형 스튜디오 버튼 높이/구도 대비 */}
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3 flex-wrap">
+              <div className="flex items-center gap-3.5 min-w-0 flex-1">
                 <div className="relative shrink-0 w-24 h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2.5 flex flex-col justify-between overflow-hidden">
                   <div className="absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
                   <div className="ml-2 h-full border border-amber-400/45 rounded-[3px] p-1.5 flex flex-col justify-between">
@@ -1762,32 +1759,34 @@ export default function OneStopStudioPage() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     handleOpenStudioFromHeader('STORYBOARD');
                   }}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold border transition ${
+                  className={`h-32 w-28 sm:w-32 px-3 rounded-xl text-xs font-bold border flex flex-col items-center justify-center text-center gap-1.5 shadow-lg transition ${
                     activeStage === 'STORYBOARD'
-                      ? 'bg-blue-600 text-white border-blue-400'
-                      : 'bg-slate-950 hover:bg-slate-800 text-blue-300 border-blue-700/70'
+                      ? 'bg-blue-600 text-white border-blue-300'
+                      : 'bg-slate-950 hover:bg-slate-900 text-blue-300 border-blue-700/70'
                   }`}
                 >
-                  2단계: 웹툰 스튜디오
+                  <span className="text-[11px] opacity-80">2단계</span>
+                  <span className="text-sm font-extrabold leading-snug">웹툰<br />스튜디오</span>
                 </button>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     handleOpenStudioFromHeader('VIDEO');
                   }}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold border transition ${
+                  className={`h-32 w-28 sm:w-32 px-3 rounded-xl text-xs font-bold border flex flex-col items-center justify-center text-center gap-1.5 shadow-lg transition ${
                     activeStage === 'VIDEO'
-                      ? 'bg-purple-600 text-white border-purple-400'
-                      : 'bg-slate-950 hover:bg-slate-800 text-purple-300 border-purple-700/70'
+                      ? 'bg-purple-600 text-white border-purple-300'
+                      : 'bg-slate-950 hover:bg-slate-900 text-purple-300 border-purple-700/70'
                   }`}
                 >
-                  3단계: 숏폼영상 스튜디오
+                  <span className="text-[11px] opacity-80">3단계</span>
+                  <span className="text-sm font-extrabold leading-snug">숏폼영상<br />스튜디오</span>
                 </button>
               </div>
             </div>
@@ -1819,7 +1818,7 @@ export default function OneStopStudioPage() {
                 >
                   {Array.from({ length: TOTAL_CHAPTERS }, (_, i) => i + 1).map((num) => (
                     <option key={num} value={num}>
-                      {num}장 {chapterArchive[num]?.confirmed ? '(확정)' : chapterArchive[num]?.content?.trim() ? '(작성됨)' : ''}
+                      제{num}장 {chapterArchive[num]?.confirmed ? '(확정)' : chapterArchive[num]?.content?.trim() ? '(작성됨)' : ''}
                     </option>
                   ))}
                 </select>
@@ -2252,6 +2251,7 @@ export default function OneStopStudioPage() {
                   </div>
                 )}
 
+                {/* 2) '인덱스' 글자 삭제 후 '제1장', '제2장', '제3장' ... 형태로 통일 */}
                 {outlineList.length > 0 && showOutlineList && (
                   <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
                     {outlineList.map((item) => {
@@ -2271,7 +2271,7 @@ export default function OneStopStudioPage() {
                           }`}
                         >
                           <div className="font-semibold text-cyan-300 flex items-center justify-between gap-2">
-                            <span>{item.chapter}장 인덱스</span>
+                            <span>제{item.chapter}장</span>
                             {hasSaved && (
                               <span className="text-[10px] text-emerald-400 font-normal">
                                 본문 저장됨
@@ -2302,7 +2302,7 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 4) 타이틀명(제목) 추천 & 확정 ('추천받기' / '추천명단 작성중') */}
+            {/* 타이틀명(제목) 추천 & 확정 */}
             <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
                 <span className="font-semibold text-emerald-300">
@@ -2404,7 +2404,7 @@ export default function OneStopStudioPage() {
               </button>
             </div>
 
-            {/* 1) & 2) 원포인트 시나리오 변경 (공란 유지 + 버튼 좌·우 2열 배치) */}
+            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 */}
             <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
               <div className="font-semibold text-amber-400">⚡ 원포인트 시나리오 변경</div>
               <input
@@ -2415,7 +2415,7 @@ export default function OneStopStudioPage() {
               />
               {currentOutline && (
                 <div className="bg-slate-900/90 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] text-slate-300">
-                  <span className="text-cyan-300 font-semibold">현재 {currentChapter}장 인덱스:</span>{' '}
+                  <span className="text-cyan-300 font-semibold">제{currentChapter}장:</span>{' '}
                   {currentOutline.title} — {currentOutline.summary}
                 </div>
               )}
