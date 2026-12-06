@@ -638,7 +638,9 @@ export default function OneStopStudioPage() {
     );
   };
 
-  const handleExternalTextFileClickOrChange = (e: React.MouseEvent<HTMLElement> | React.ChangeEvent<HTMLInputElement>) => {
+  const handleExternalTextFileClickOrChange = (
+    e: React.MouseEvent<HTMLElement> | React.ChangeEvent<HTMLInputElement>
+  ) => {
     if (copyrightChoice === 'NO') {
       e.preventDefault();
       e.stopPropagation();
@@ -1046,7 +1048,7 @@ export default function OneStopStudioPage() {
   };
 
   const handleGenerateNovel = async (
-    mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'NEW_FIRST',
+    mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'BRANCH',
     overrideTier?: ModelTier
   ) => {
     setActiveStage('NOVEL');
@@ -1058,7 +1060,7 @@ export default function OneStopStudioPage() {
     setIsNovelLoading(true);
     try {
       let targetChapter = currentChapter;
-      let nextVer = 1;
+      let nextVer = chapterVersion + 1;
       let previousContent = '';
 
       if (mode === 'NEW_FIRST') {
@@ -2251,12 +2253,13 @@ export default function OneStopStudioPage() {
               </button>
             </div>
 
-            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 */}
+            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 (환치 반영) */}
             <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
               <div className="font-semibold text-amber-400">⚡ 원포인트 시나리오 변경</div>
               <input
                 value={ifVariable}
                 onChange={(e) => setIfVariable(e.target.value)}
+                placeholder="원포인트 변경 요소를 입력하세요"
                 className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
               />
               {currentOutline && (
@@ -2265,35 +2268,23 @@ export default function OneStopStudioPage() {
                   {currentOutline.title} — {currentOutline.summary}
                 </div>
               )}
-              <div className="flex space-x-2">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleGenerateNovel('NEW_FIRST');
-                  }}
-                  disabled={isNovelLoading}
-                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
-                >
-                  {isNovelLoading ? '생성 중...' : '1장 생성하기'}
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleGenerateNovel('BRANCH');
-                  }}
-                  disabled={isNovelLoading || !novelContent}
-                  className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
-                >
-                  원포인트 변경 재생성
-                </button>
-              </div>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleGenerateNovel('BRANCH');
+                }}
+                disabled={isNovelLoading}
+                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+              >
+                {isNovelLoading ? '생성 중...' : `${currentChapter}장 다시 생성하기`}
+              </button>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   handleGenerateNovel('NEXT_CHAPTER');
                 }}
                 disabled={isNovelLoading || !novelContent || currentChapter >= TOTAL_CHAPTERS}
-                className="w-full bg-teal-700 hover:bg-teal-600 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+                className="w-full bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
               >
                 {currentChapter >= TOTAL_CHAPTERS
                   ? `총 ${TOTAL_CHAPTERS}장 완료`
