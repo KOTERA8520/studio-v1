@@ -274,6 +274,110 @@ function parseBulkWorldviewText(
   return patch;
 }
 
+/**
+ * 목차, 저장된 회차 본문, 주인공 설정에서 인물을 파악해 캐릭터 시트를 구성합니다.
+ */
+function extractCharactersFromContext(params: {
+  protagonistSetting: string;
+  genre: string;
+  outlines: ChapterOutlineItem[];
+  archive: Record<number, ChapterArchiveEntry>;
+  currentNovel: string;
+}): CharacterProfile[] {
+  const { protagonistSetting, genre, outlines, archive, currentNovel } = params;
+
+  const combinedText = [
+    currentNovel,
+    ...Object.values(archive).map((e) => e?.content || ''),
+    ...outlines.map((o) => `${o.title} ${o.summary}`),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const stopWords = new Set([
+    '주인공',
+    '등장인물',
+    '시나리오',
+    '인덱스',
+    '목차',
+    '장면',
+    '사건',
+    '전개',
+    '결과',
+    '장례식',
+    '지분',
+    '분할',
+    '이방인',
+    '기본',
+    '회귀',
+    '복수',
+    '비밀',
+    '가족',
+    '여동생',
+    '형제',
+    '어머니',
+    '아버지',
+    '회장',
+    '대표',
+    '검사',
+    '무협',
+    '판타지',
+    '느와르',
+    '로맨스',
+  ]);
+
+  const foundNames: string[] = [];
+  const nameMatches = combinedText.match(/[가-힣]{2,4}(?=(?:은|는|이|가|을|를|의|와|과|에게|한테|께|씨|님|형|누나|오빠|언니|동생|회장|검사|사부|제자)?(?:\s|[.,!?"'”’)\]]|$))/g) || [];
+
+  for (const rawName of nameMatches) {
+    const cleaned = rawName.trim();
+    if (
+      cleaned.length >= 2 &&
+      cleaned.length <= 4 &&
+      !stopWords.has(cleaned) &&
+      !foundNames.includes(cleaned)
+    ) {
+      foundNames.push(cleaned);
+    }
+    if (foundNames.length >= 5) break;
+  }
+
+  const protagMatch = protagonistSetting.match(/[가-힣]{2,4}/);
+  const mainName =
+    (protagMatch && !stopWords.has(protagMatch[0]) ? protagMatch[0] : '') ||
+    foundNames[0] ||
+    '주인공';
+
+  const profiles: CharacterProfile[] = [
+    {
+      name: mainName,
+      role: '주인공',
+      ageGender: '주요 인물',
+      job: genre || '핵심 서사 인물',
+      appearanceAndExpression:
+        protagonistSetting.trim() || '상황에 따라 냉철함과 결단력이 교차하는 표정',
+      personality: '목표를 향해 밀어붙이는 집념과 위기 돌파력',
+      tasteAndDesire: '진실 규명과 판도를 뒤집는 주도권 확보',
+    },
+  ];
+
+  for (const name of foundNames) {
+    if (name === mainName) continue;
+    profiles.push({
+      name,
+      role: '주요 등장인물',
+      ageGender: '서사 연관 인물',
+      job: '회차·목차 연계 인물',
+      appearanceAndExpression: `${name}만의 개성과 긴장감이 드러나는 표정`,
+      personality: '주인공의 선택과 갈등에 직접적인 영향을 미치는 성격',
+      tasteAndDesire: '이해관계와 숨겨진 목적 관철',
+    });
+    if (profiles.length >= 4) break;
+  }
+
+  return profiles;
+}
+
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -325,7 +429,8 @@ export default function OneStopStudioPage() {
   const [protagonist, setProtagonist] = useState(
     '검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터'
   );
-  const [ifVariable, setIfVariable] = useState('기본 전개: 사부님의 비급을 무사히 전수받음');
+  // 1) 새로고침 시 기본 문구 없이 공란으로 비워둠
+  const [ifVariable, setIfVariable] = useState('');
 
   // 1관문: 1~30장 인덱스(목차)
   const [outlineIntent, setOutlineIntent] = useState('');
@@ -379,7 +484,7 @@ export default function OneStopStudioPage() {
         if (parsed.split2Pair) setSplit2Pair(parsed.split2Pair);
         if (parsed.genre) setGenre(parsed.genre);
         if (parsed.protagonist) setProtagonist(parsed.protagonist);
-        if (parsed.ifVariable) setIfVariable(parsed.ifVariable);
+        if (typeof parsed.ifVariable === 'string') setIfVariable(parsed.ifVariable);
         if (typeof parsed.outlineIntent === 'string') setOutlineIntent(parsed.outlineIntent);
         if (Array.isArray(parsed.outlineList)) setOutlineList(parsed.outlineList);
         if (typeof parsed.outlineVersion === 'number') setOutlineVersion(parsed.outlineVersion);
@@ -504,6 +609,51 @@ export default function OneStopStudioPage() {
     selectedSceneIdx,
     videoClipsByScene,
   ]);
+
+  // 3) 목차·저장된 회차·주인공 정보를 바탕으로 캐릭터 시트가 비지 않도록 자동 현출/보완
+  useEffect(() => {
+    if (!isHydrated) return;
+    const hasStoryContext =
+      outlineList.length > 0 ||
+      Object.keys(chapterArchive).length > 0 ||
+      novelContent.trim().length > 0;
+    if (!hasStoryContext) return;
+
+    const derivedChars = extractCharactersFromContext({
+      protagonistSetting: protagonist,
+      genre,
+      outlines: outlineList,
+      archive: chapterArchive,
+      currentNovel: novelContent,
+    });
+
+    setWorldCharPackages((prev) => {
+      if (prev.length === 0) {
+        const autoPkg: WorldCharacterPackage = {
+          id: 'auto-derived-pkg',
+          title: `${selectedSeriesTitle || genre} · 주요 인물 시트`,
+          era: '현재 서사 시대',
+          environment: '전체 목차 및 회차 무대',
+          valuesAndEthos: '갈등과 반전이 교차하는 서사 규칙',
+          goalAndRule: '확정된 목차와 회차 전개 기준 준수',
+          characters: derivedChars,
+        };
+        setSelectedPackageId((curr) => curr || autoPkg.id);
+        setExpandedPackageId((curr) => curr || autoPkg.id);
+        return [autoPkg];
+      }
+
+      return prev.map((pkg) => {
+        if (Array.isArray(pkg.characters) && pkg.characters.length > 0) {
+          return pkg;
+        }
+        return {
+          ...pkg,
+          characters: derivedChars,
+        };
+      });
+    });
+  }, [isHydrated, outlineList, chapterArchive, novelContent, protagonist, genre, selectedSeriesTitle]);
 
   const openFriendlyPopup = (
     rawMessage: string,
@@ -891,15 +1041,13 @@ export default function OneStopStudioPage() {
     outlinesSnapshot: ChapterOutlineItem[] = outlineList,
     overrideTier?: ModelTier
   ) => {
-    if (!isOutlineConfirmed) {
-      openFriendlyPopup(
-        '먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요. 전체 인덱스가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.',
-        selectedTier,
-        undefined,
-        '🗺️ 인덱스 먼저 확정해 주세요'
-      );
-      return;
-    }
+    const fallbackChars = extractCharactersFromContext({
+      protagonistSetting: protagonist,
+      genre,
+      outlines: outlinesSnapshot,
+      archive: chapterArchive,
+      currentNovel: novelContent,
+    });
 
     const tierToUse = overrideTier || selectedTier;
     setIsPackageLoading(true);
@@ -920,7 +1068,18 @@ export default function OneStopStudioPage() {
       );
 
       const pkgs: WorldCharacterPackage[] = Array.isArray(data?.packages)
-        ? data.packages.slice(0, 4)
+        ? data.packages.slice(0, 4).map((pkg: any, idx: number) => ({
+            id: String(pkg?.id || `pkg-${idx + 1}`),
+            title: String(pkg?.title || `통합 세트 #${idx + 1}`),
+            era: String(pkg?.era || '현대·전환기'),
+            environment: String(pkg?.environment || '핵심 사건 무대'),
+            valuesAndEthos: String(pkg?.valuesAndEthos || '힘과 이해관계의 대립'),
+            goalAndRule: String(pkg?.goalAndRule || '서사 일관성 유지'),
+            characters:
+              Array.isArray(pkg?.characters) && pkg.characters.length > 0
+                ? pkg.characters
+                : fallbackChars,
+          }))
         : [];
 
       if (pkgs.length > 0) {
@@ -940,15 +1099,6 @@ export default function OneStopStudioPage() {
   };
 
   const handleConfirmWorldCharPackage = () => {
-    if (!isOutlineConfirmed) {
-      openFriendlyPopup(
-        '먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요.',
-        selectedTier,
-        undefined,
-        '🗺️ 인덱스 확정 안내'
-      );
-      return;
-    }
     if (!selectedPackageId) {
       openFriendlyPopup(
         '세계관 & 캐릭터 시트 통합 후보 중 하나를 선택한 뒤 확정해 주세요.',
@@ -1423,26 +1573,6 @@ export default function OneStopStudioPage() {
               alt="N스튜디오"
               className="h-11 w-auto max-w-[320px] object-contain rounded-lg"
             />
-            <button
-              onClick={() => handleOpenStudioFromHeader('STORYBOARD')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition ${
-                activeStage === 'STORYBOARD'
-                  ? 'bg-blue-600 text-white border-blue-400'
-                  : 'bg-slate-900 hover:bg-slate-800 text-blue-300 border-blue-800/60'
-              }`}
-            >
-              2단계: 웹툰 스튜디오
-            </button>
-            <button
-              onClick={() => handleOpenStudioFromHeader('VIDEO')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition ${
-                activeStage === 'VIDEO'
-                  ? 'bg-purple-600 text-white border-purple-400'
-                  : 'bg-slate-900 hover:bg-slate-800 text-purple-300 border-purple-800/60'
-              }`}
-            >
-              3단계: 숏폼영상 스튜디오
-            </button>
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3 text-xs flex-wrap gap-y-2">
@@ -1596,8 +1726,8 @@ export default function OneStopStudioPage() {
             onClick={() => setActiveStage('NOVEL')}
             className={`${getSectionSpanClass('NOVEL')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
           >
-            {/* 상단 헤더 + 좌측 귀퉁이 고급 양장 표지 책 오브제 & 책 제목 */}
-            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+            {/* 5) 상단 헤더 + 좌측 양장 책 표지 + 우측 2단계·3단계 스튜디오 버튼 배치 */}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3 flex-wrap">
               <div className="flex items-center gap-3.5 min-w-0">
                 <div className="relative shrink-0 w-24 h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2.5 flex flex-col justify-between overflow-hidden">
                   <div className="absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
@@ -1630,6 +1760,35 @@ export default function OneStopStudioPage() {
                     ① 30장 인덱스(목차) 확정 → ② 세계관·캐릭터 통합 세트 확정 → ③ 제목 확정 및 회차별 본문 완성
                   </p>
                 </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenStudioFromHeader('STORYBOARD');
+                  }}
+                  className={`px-4 py-2 rounded-lg text-xs font-bold border transition ${
+                    activeStage === 'STORYBOARD'
+                      ? 'bg-blue-600 text-white border-blue-400'
+                      : 'bg-slate-950 hover:bg-slate-800 text-blue-300 border-blue-700/70'
+                  }`}
+                >
+                  2단계: 웹툰 스튜디오
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenStudioFromHeader('VIDEO');
+                  }}
+                  className={`px-4 py-2 rounded-lg text-xs font-bold border transition ${
+                    activeStage === 'VIDEO'
+                      ? 'bg-purple-600 text-white border-purple-400'
+                      : 'bg-slate-950 hover:bg-slate-800 text-purple-300 border-purple-700/70'
+                  }`}
+                >
+                  3단계: 숏폼영상 스튜디오
+                </button>
               </div>
             </div>
 
@@ -1701,29 +1860,15 @@ export default function OneStopStudioPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
               {/* 좌측 (6칸): 세계관 & 캐릭터 시트 통합 패키지 */}
               <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!isOutlineConfirmed) {
-                    openFriendlyPopup(
-                      '먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요. 전체 인덱스가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.',
-                      selectedTier,
-                      undefined,
-                      '🗺️ 인덱스부터 확정해 주세요'
-                    );
-                  }
-                }}
-                className={`lg:col-span-6 border rounded-lg p-3 space-y-2.5 text-xs transition ${
-                  isOutlineConfirmed
-                    ? 'bg-slate-950 border-indigo-800/70'
-                    : 'bg-slate-950/50 border-dashed border-slate-700 cursor-pointer'
-                }`}
+                onClick={(e) => e.stopPropagation()}
+                className="lg:col-span-6 border rounded-lg p-3 space-y-2.5 text-xs bg-slate-950 border-indigo-800/70"
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="font-bold text-indigo-300">
                       🎭 세계관 & 캐릭터 시트 (통합 세트)
                     </span>
-                    {isOutlineConfirmed && isWorldCharConfirmed && (
+                    {isWorldCharConfirmed && (
                       <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
                         ✓ 세트 확정됨
                       </span>
@@ -1757,20 +1902,16 @@ export default function OneStopStudioPage() {
                   </div>
                 </div>
 
-                {!isOutlineConfirmed ? (
-                  <div className="py-8 text-center text-[11px] text-slate-400 leading-relaxed whitespace-pre-line">
-                    {`먼저 1~30장 인덱스(목차)를 생성하고 [이 인덱스로 확정]을 눌러 주세요.\n전체 인덱스가 확정되면 어울리는 세계관과 등장인물 세트를 3~4개 제목으로 추천해 드립니다.`}
-                  </div>
-                ) : isPackageLoading ? (
+                {isPackageLoading ? (
                   <div className="py-8 text-center space-y-1.5">
                     <div className="text-xl animate-bounce">🎭</div>
                     <div className="text-[11px] text-indigo-300">
-                      인덱스에 맞는 세계관·캐릭터 통합 후보 3~4개를 묶는 중입니다...
+                      인덱스와 회차 인물 기준 세계관·캐릭터 통합 후보를 구성하는 중입니다...
                     </div>
                   </div>
                 ) : worldCharPackages.length === 0 ? (
                   <div className="py-6 text-center text-[11px] text-slate-400">
-                    [세트 추천] 버튼을 눌러 세계관과 캐릭터 시트 통합 후보를 생성해 주세요.
+                    [세트 추천] 버튼을 누르거나 목차·회차 원고를 입력하면 주인공 및 등장인물 시트가 구성됩니다.
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -1781,6 +1922,16 @@ export default function OneStopStudioPage() {
                       const isExpanded = expandedPackageId === pkg.id;
                       const isSelected = selectedPackageId === pkg.id;
                       const isBulkOpen = Boolean(showBulkWorldBox[pkg.id]);
+                      const charsToShow =
+                        pkg.characters && pkg.characters.length > 0
+                          ? pkg.characters
+                          : extractCharactersFromContext({
+                              protagonistSetting: protagonist,
+                              genre,
+                              outlines: outlineList,
+                              archive: chapterArchive,
+                              currentNovel: novelContent,
+                            });
 
                       return (
                         <div
@@ -1921,7 +2072,7 @@ export default function OneStopStudioPage() {
                                 <div className="font-bold text-amber-300 text-[11px]">
                                   👤 등장인물 캐릭터 시트
                                 </div>
-                                {(pkg.characters || []).map((ch, cIdx) => (
+                                {charsToShow.map((ch, cIdx) => (
                                   <div
                                     key={`${ch.name}-${cIdx}`}
                                     className="bg-slate-950/90 border border-slate-800 rounded p-2 space-y-0.5"
@@ -2151,7 +2302,7 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 타이틀명(제목) 추천 & 확정 */}
+            {/* 4) 타이틀명(제목) 추천 & 확정 ('추천받기' / '추천명단 작성중') */}
             <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
                 <span className="font-semibold text-emerald-300">
@@ -2166,7 +2317,7 @@ export default function OneStopStudioPage() {
                     disabled={isTitleSuggestLoading}
                     className="px-2.5 py-1 rounded bg-cyan-800/80 hover:bg-cyan-700 text-cyan-100 text-[11px] font-semibold transition disabled:opacity-40"
                   >
-                    {isTitleSuggestLoading ? '추천 중...' : '추천'}
+                    {isTitleSuggestLoading ? '추천명단 작성중' : '추천받기'}
                   </button>
                   <button
                     onClick={(e) => {
@@ -2253,14 +2404,14 @@ export default function OneStopStudioPage() {
               </button>
             </div>
 
-            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 (환치 반영) */}
+            {/* 1) & 2) 원포인트 시나리오 변경 (공란 유지 + 버튼 좌·우 2열 배치) */}
             <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
               <div className="font-semibold text-amber-400">⚡ 원포인트 시나리오 변경</div>
               <input
                 value={ifVariable}
                 onChange={(e) => setIfVariable(e.target.value)}
                 placeholder="원포인트 변경 요소를 입력하세요"
-                className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+                className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 placeholder:text-slate-500"
               />
               {currentOutline && (
                 <div className="bg-slate-900/90 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] text-slate-300">
@@ -2268,28 +2419,30 @@ export default function OneStopStudioPage() {
                   {currentOutline.title} — {currentOutline.summary}
                 </div>
               )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleGenerateNovel('BRANCH');
-                }}
-                disabled={isNovelLoading}
-                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
-              >
-                {isNovelLoading ? '생성 중...' : `${currentChapter}장 다시 생성하기`}
-              </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleGenerateNovel('NEXT_CHAPTER');
-                }}
-                disabled={isNovelLoading || !novelContent || currentChapter >= TOTAL_CHAPTERS}
-                className="w-full bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
-              >
-                {currentChapter >= TOTAL_CHAPTERS
-                  ? `총 ${TOTAL_CHAPTERS}장 완료`
-                  : `다음 장(${currentChapter + 1}장) 이어 쓰기 ➔`}
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleGenerateNovel('BRANCH');
+                  }}
+                  disabled={isNovelLoading}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+                >
+                  {isNovelLoading ? '생성 중...' : `${currentChapter}장 다시 생성하기`}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleGenerateNovel('NEXT_CHAPTER');
+                  }}
+                  disabled={isNovelLoading || !novelContent || currentChapter >= TOTAL_CHAPTERS}
+                  className="w-full bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+                >
+                  {currentChapter >= TOTAL_CHAPTERS
+                    ? `총 ${TOTAL_CHAPTERS}장 완료`
+                    : `다음 장(${currentChapter + 1}장) 이어 쓰기 ➔`}
+                </button>
+              </div>
             </div>
 
             {/* 외부 원고 불러오기 및 저작권 법적 책임 동의 바 */}
