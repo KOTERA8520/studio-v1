@@ -2062,3 +2062,736 @@ export default function OneStopStudioPage() {
                 )}
 
                 {isOutlineLoading && (
+                  <div className="bg-slate-900/90 border border-cyan-900/50 rounded p-3 text-center space-y-1">
+                    <div className="text-lg animate-bounce">🧭</div>
+                    <div className="text-cyan-300 font-medium">
+                      전체 30장의 극적인 스토리 인덱스(목차)를 생성하는 중입니다...
+                    </div>
+                  </div>
+                )}
+
+                {outlineList.length > 0 && (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleGenerateOutline(true);
+                      }}
+                      disabled={isOutlineLoading || isNovelLoading}
+                      className="flex-1 bg-indigo-700 hover:bg-indigo-600 text-white font-semibold py-2 px-3 rounded transition disabled:opacity-40"
+                    >
+                      {isOutlineLoading ? '30장 인덱스 생성 중...' : '다른 흐름으로 변경생성'}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleConfirmOutline();
+                      }}
+                      disabled={isOutlineLoading || isPackageLoading}
+                      className={`flex-1 py-2 px-3 rounded font-semibold transition disabled:opacity-40 ${
+                        isOutlineConfirmed
+                          ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      {isOutlineConfirmed ? '✓ 인덱스 확정 완료' : '이 인덱스로 확정'}
+                    </button>
+                  </div>
+                )}
+
+                {outlineList.length > 0 && showOutlineList && (
+                  <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+                    {outlineList.map((item) => {
+                      const isCurrent = item.chapter === currentChapter;
+                      const hasSaved = Boolean(chapterArchive[item.chapter]?.content?.trim());
+                      return (
+                        <div
+                          key={item.chapter}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSwitchChapter(item.chapter);
+                          }}
+                          className={`p-2 rounded border text-[11px] leading-snug cursor-pointer transition space-y-1 ${
+                            isCurrent
+                              ? 'bg-cyan-950/60 border-cyan-500 text-slate-100'
+                              : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-300'
+                          }`}
+                        >
+                          <div className="font-semibold text-cyan-300 flex items-center justify-between gap-2">
+                            <span>{item.chapter}장 인덱스</span>
+                            {hasSaved && (
+                              <span className="text-[10px] text-emerald-400 font-normal">
+                                본문 저장됨
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            value={item.title}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              handleUpdateOutlineItem(item.chapter, 'title', e.target.value)
+                            }
+                            className="w-full bg-slate-950/90 border border-slate-700/80 rounded px-2 py-1 text-[11px] text-slate-100 font-semibold"
+                          />
+                          <input
+                            value={item.summary}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              handleUpdateOutlineItem(item.chapter, 'summary', e.target.value)
+                            }
+                            className="w-full bg-slate-950/70 border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-300"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 타이틀명(제목) 추천 & 확정 */}
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
+                <span className="font-semibold text-emerald-300">
+                  🔥 타이틀명(제목) 추천 (소설·웹툰·숏폼)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRecommendSeriesTitles(outlineList);
+                    }}
+                    disabled={isTitleSuggestLoading}
+                    className="px-2.5 py-1 rounded bg-cyan-800/80 hover:bg-cyan-700 text-cyan-100 text-[11px] font-semibold transition disabled:opacity-40"
+                  >
+                    {isTitleSuggestLoading ? '추천 중...' : '추천'}
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsCustomTitleMode((prev) => !prev);
+                      if (!customTitleInput && selectedSeriesTitle) {
+                        setCustomTitleInput(selectedSeriesTitle);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded text-[11px] font-semibold transition ${
+                      isCustomTitleMode
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                    }`}
+                  >
+                    직접입력하기
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span className="text-slate-400">선택 타이틀명:</span>
+                <span className="font-bold text-white truncate">《{displayBookTitle}》</span>
+                {isSeriesTitleConfirmed && (
+                  <span className="text-[11px] text-emerald-400 shrink-0">✓ 확정</span>
+                )}
+              </div>
+
+              {isCustomTitleMode ? (
+                <input
+                  value={customTitleInput}
+                  onChange={(e) => {
+                    setCustomTitleInput(e.target.value);
+                    setSelectedSeriesTitle(e.target.value);
+                    setIsSeriesTitleConfirmed(false);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  placeholder="작품 전체 타이틀명을 직접 입력하세요"
+                  className="w-full bg-slate-900 border border-amber-500/70 rounded px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {(seriesTitleCandidates.length > 0
+                    ? seriesTitleCandidates.slice(0, 4)
+                    : HOOK_FALLBACK_TITLES
+                  ).map((titleCand, idx) => {
+                    const isPicked = selectedSeriesTitle === titleCand;
+                    return (
+                      <button
+                        key={`${titleCand}-${idx}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedSeriesTitle(titleCand);
+                          setIsSeriesTitleConfirmed(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded border text-xs font-semibold transition ${
+                          isPicked
+                            ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
+                            : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200'
+                        }`}
+                      >
+                        {idx + 1}. {titleCand}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleConfirmSeriesTitle();
+                }}
+                disabled={
+                  !(isCustomTitleMode ? customTitleInput.trim() : selectedSeriesTitle.trim())
+                }
+                className={`w-full py-2 rounded text-xs font-semibold transition disabled:opacity-40 ${
+                  isSeriesTitleConfirmed
+                    ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+              >
+                {isSeriesTitleConfirmed ? '✓ 타이틀명 확정 완료' : '타이틀명 확정'}
+              </button>
+            </div>
+
+            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 */}
+            <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
+              <div className="font-semibold text-amber-400">⚡ 원포인트 시나리오 변경</div>
+              <input
+                value={ifVariable}
+                onChange={(e) => setIfVariable(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200"
+              />
+              {currentOutline && (
+                <div className="bg-slate-900/90 border border-slate-800 rounded px-2.5 py-1.5 text-[11px] text-slate-300">
+                  <span className="text-cyan-300 font-semibold">현재 {currentChapter}장 인덱스:</span>{' '}
+                  {currentOutline.title} — {currentOutline.summary}
+                </div>
+              )}
+              <div className="flex space-x-2">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleGenerateNovel('NEW_FIRST');
+                  }}
+                  disabled={isNovelLoading}
+                  className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+                >
+                  {isNovelLoading ? '생성 중...' : '1장 생성하기'}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleGenerateNovel('BRANCH');
+                  }}
+                  disabled={isNovelLoading || !novelContent}
+                  className="flex-1 bg-amber-600 hover:bg-amber-500 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+                >
+                  원포인트 변경 재생성
+                </button>
+              </div>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleGenerateNovel('NEXT_CHAPTER');
+                }}
+                disabled={isNovelLoading || !novelContent || currentChapter >= TOTAL_CHAPTERS}
+                className="w-full bg-teal-700 hover:bg-teal-600 text-white font-semibold py-2 rounded transition disabled:opacity-40"
+              >
+                {currentChapter >= TOTAL_CHAPTERS
+                  ? `총 ${TOTAL_CHAPTERS}장 완료`
+                  : `다음 장(${currentChapter + 1}장) 이어 쓰기 ➔`}
+              </button>
+            </div>
+
+            {/* 외부 원고 불러오기 및 저작권 법적 책임 동의 바 */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-950 border border-slate-800 rounded p-3 space-y-2 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-slate-200">
+                  🛡️ 직접 작성·변경·외부 원고 저작권 책임 확인
+                </span>
+                <label
+                  onClick={(e) => {
+                    if (copyrightChoice !== 'YES') {
+                      handleExternalTextFileClickOrChange(e);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                    copyrightChoice === 'NO'
+                      ? 'bg-slate-900 text-slate-500 cursor-not-allowed border border-slate-800'
+                      : 'cursor-pointer bg-slate-800 hover:bg-slate-700 text-cyan-300'
+                  }`}
+                >
+                  외부 TXT 파일 불러오기
+                  <input
+                    type="file"
+                    accept=".txt,.md"
+                    disabled={copyrightChoice === 'NO'}
+                    onClick={(e) => {
+                      if (copyrightChoice !== 'YES') {
+                        handleExternalTextFileClickOrChange(e);
+                      }
+                    }}
+                    onChange={handleExternalTextFileClickOrChange}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                엔스튜디오의 이용자가 생성한 원고는 얼마든지 수정, 보완이 가능하지만 이용자 본인이 직접 작성 또는 변경한 부분이 저작권 법적 분쟁이 발생하면 이에 대한 전적인 책임은 본인(이용자)에게 있음에 동의하십니까?
+              </p>
+              <div className="flex items-center gap-4 text-[11px]">
+                <label className="flex items-center gap-1.5 cursor-pointer text-emerald-300 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={copyrightChoice === 'YES'}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        recordCopyrightAgreement('화면 내 동의 체크', novelContent);
+                      } else {
+                        setCopyrightChoice('UNSELECTED');
+                      }
+                    }}
+                  />
+                  [ ] 예
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer text-rose-300 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={copyrightChoice === 'NO'}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        handleSelectNoCopyright();
+                      } else {
+                        setCopyrightChoice('UNSELECTED');
+                      }
+                    }}
+                  />
+                  [ ] 아니오
+                </label>
+                {copyrightLogs[0] && (
+                  <span className="text-slate-500">
+                    최근 동의 기록: {copyrightLogs[0].agreedAt} ({copyrightLogs[0].sourceLabel})
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* 본문 복사 / 다운로드 / 내 구글 드라이브에 저장 / 편집 영역 */}
+            <div className="flex justify-between items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-400">
+                  생성된 본문 ({currentChapter}장 · 직접 편집 가능)
+                </span>
+                {isCurrentChapterConfirmed && (
+                  <span className="text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
+                    ✓ {currentChapter}장 확정됨
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCopyNovel();
+                  }}
+                  disabled={!novelContent}
+                  className="text-xs bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 px-2.5 py-1 rounded transition disabled:opacity-40"
+                >
+                  {copiedNovel ? '✓ 복사됨' : '본문 전체 복사'}
+                </button>
+                <select
+                  value={novelExportFormat}
+                  onChange={(e) => setNovelExportFormat(e.target.value as ExportFormat)}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-xs bg-slate-800 border border-slate-700 text-slate-200 rounded px-1.5 py-1"
+                >
+                  <option value="TXT">TXT</option>
+                  <option value="MD">MD</option>
+                </select>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDownloadNovelFile();
+                  }}
+                  disabled={!novelContent.trim()}
+                  className="text-xs bg-emerald-800/70 hover:bg-emerald-700 text-emerald-100 border border-emerald-700 px-2.5 py-1 rounded transition disabled:opacity-40"
+                >
+                  다운로드
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSaveToGoogleDrive(`제${currentChapter}장 원고`);
+                  }}
+                  disabled={!novelContent.trim()}
+                  className="text-xs bg-indigo-800/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-700 px-2.5 py-1 rounded transition disabled:opacity-40"
+                >
+                  내 구글 드라이브에 저장
+                </button>
+              </div>
+            </div>
+
+            {isNovelLoading ? (
+              <div className="flex-1 w-full bg-slate-950 border border-emerald-900/50 rounded p-4 flex flex-col items-center justify-center text-center space-y-2 min-h-[240px]">
+                <span className="text-3xl animate-bounce">✍️</span>
+                <p className="text-sm font-medium text-emerald-300">
+                  조금만 기다리시면 이야기가 시작됩니다.
+                </p>
+                <p className="text-xs text-slate-400">
+                  제{currentChapter}장 분량(약 3분 영상 스토리)을 엮어내는 중입니다...
+                </p>
+              </div>
+            ) : (
+              <textarea
+                value={novelContent}
+                onChange={(e) => {
+                  const nextText = e.target.value;
+                  setNovelContent(nextText);
+                  saveChapterToArchive(currentChapter, nextText, chapterVersion, false);
+                }}
+                placeholder="생성된 웹소설 본문이 회차별로 자동 저장되며 직접 수정할 수 있습니다."
+                className="flex-1 w-full bg-slate-950 border border-slate-800 rounded p-3 text-sm leading-relaxed text-slate-200 resize-none min-h-[260px]"
+              />
+            )}
+
+            {/* 맨 아래 각 회차 확정 버튼 */}
+            <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] text-slate-400">
+                {chapterArchive[currentChapter]?.confirmedAt
+                  ? `${currentChapter}장 최종 확정 시각: ${chapterArchive[currentChapter]?.confirmedAt}`
+                  : `${currentChapter}장 내용을 다듬은 뒤 [확정]을 누르면 다음 장 생성 기준에 반영됩니다.`}
+              </span>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleConfirmChapter();
+                }}
+                disabled={copyrightChoice === 'NO'}
+                className={`px-4 py-2 rounded-lg text-xs font-bold transition ${
+                  copyrightChoice === 'NO'
+                    ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                    : isCurrentChapterConfirmed
+                    ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                }`}
+              >
+                {isCurrentChapterConfirmed
+                  ? `✓ ${currentChapter}장 확정 완료`
+                  : `${currentChapter}장 확정`}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {isStageVisible('STORYBOARD') && (
+          <section
+            onClick={() => setActiveStage('STORYBOARD')}
+            className={`${getSectionSpanClass('STORYBOARD')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
+          >
+            <div className="flex justify-between items-center border-b border-slate-800 pb-2 gap-2 flex-wrap">
+              <h2 className="font-bold text-blue-400 text-sm sm:text-base">
+                2단계: 웹툰 (10컷) 스튜디오
+              </h2>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleGenerateStoryboards();
+                }}
+                disabled={isSbLoading || !novelContent}
+                className="bg-blue-600 hover:bg-blue-500 text-xs text-white font-semibold px-3 py-1.5 rounded transition disabled:opacity-40"
+              >
+                {isSbLoading ? '웹툰 컷 생성 중...' : '웹툰 10컷 구성 ➔'}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1 max-h-[75vh]">
+              {storyboards.length === 0 ? (
+                <div className="text-center text-slate-500 text-xs py-20">
+                  1단계 웹소설 생성 후 [웹툰 10컷 구성]을 클릭해 주세요.
+                </div>
+              ) : (
+                storyboards.map((sb, idx) => (
+                  <div
+                    key={sb.id || sb.sceneNumber}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveStage('STORYBOARD');
+                      setSelectedSceneIdx(idx);
+                    }}
+                    className={`p-3 rounded border text-xs cursor-pointer transition ${
+                      selectedSceneIdx === idx
+                        ? 'bg-slate-800/90 border-blue-500'
+                        : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex justify-between items-center mb-1.5 gap-2 flex-wrap">
+                      <span className="font-bold text-blue-300">
+                        웹툰 컷 #{sb.sceneNumber}
+                      </span>
+                      <div className="flex space-x-1.5 flex-wrap gap-y-1">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleGenerateStoryboardImage(idx);
+                          }}
+                          disabled={sb.imageStatus === 'GENERATING'}
+                          className="bg-indigo-600 hover:bg-indigo-500 px-2 py-0.5 rounded text-[11px] text-white font-medium disabled:opacity-40"
+                        >
+                          {sb.imageStatus === 'GENERATING' ? '렌더링...' : '🎨 웹툰 컷 생성'}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSaveToGoogleDrive(`웹툰 컷 #${sb.sceneNumber}`);
+                          }}
+                          className="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded text-[11px] text-indigo-200"
+                        >
+                          내 구글 드라이브에 저장
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            copyToClipboard(sb.visualPrompt);
+                          }}
+                          className="bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded text-[11px] text-slate-200"
+                        >
+                          프롬프트 복사
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-slate-400 mb-1">🎥 {sb.cameraAngle}</div>
+                    <div className="text-slate-200 mb-2">💬 {sb.narrationOrDialogue}</div>
+
+                    {sb.referenceImageUrl && (
+                      <div className="mb-2 bg-slate-950 p-2 rounded border border-slate-800 flex items-center space-x-3">
+                        <img
+                          src={sb.referenceImageUrl}
+                          alt={`Webtoon Cut ${sb.sceneNumber}`}
+                          className="w-16 h-28 object-cover rounded border border-slate-700"
+                        />
+                        <div className="text-[11px] text-slate-400 space-y-1">
+                          <div className="text-emerald-400 font-semibold">
+                            ✓ 웹툰 컷 이미지 생성 완료
+                          </div>
+                          <div>3단계 숏폼영상 스튜디오 참조 컷으로 연결됨</div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="bg-slate-900 p-1.5 rounded text-[11px] text-slate-400 font-mono truncate">
+                      {sb.visualPrompt}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
+
+        {isStageVisible('VIDEO') && (
+          <section
+            onClick={() => setActiveStage('VIDEO')}
+            className={`${getSectionSpanClass('VIDEO')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
+          >
+            <div className="flex justify-between items-center border-b border-slate-800 pb-2 gap-2 flex-wrap">
+              <div>
+                <h2 className="font-bold text-purple-400 text-sm sm:text-base">
+                  3단계: 숏폼영상 스튜디오 (컷 #{currentSceneNumber} ➔ 10초×6클립)
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  순차 큐(Sequential Queue)로 클립 생성
+                </p>
+              </div>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleGenerateVideoQueue();
+                }}
+                disabled={isVideoBatchRunning || storyboards.length === 0}
+                className="bg-purple-600 hover:bg-purple-500 text-xs text-white font-semibold px-3 py-1.5 rounded transition disabled:opacity-40"
+              >
+                {isVideoBatchRunning ? '순차 생성 진행 중...' : '1~6번 순차 생성 시작'}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 max-h-[75vh]">
+              {currentClips.length === 0 ? (
+                <div className="text-center text-slate-500 text-xs py-20">
+                  웹툰 컷 선택 후 [1~6번 순차 생성 시작]을 클릭해 주세요.
+                </div>
+              ) : (
+                currentClips.map((clip) => (
+                  <div
+                    key={clip.clipIndex}
+                    className="bg-slate-950 border border-slate-800 rounded p-3 text-xs space-y-2"
+                  >
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold text-purple-300">
+                        클립 #{clip.clipIndex} ({(clip.clipIndex - 1) * 10}s ~ {clip.clipIndex * 10}s)
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                          clip.status === 'COMPLETED'
+                            ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
+                            : clip.status === 'GENERATING'
+                            ? 'bg-amber-950 text-amber-300 border-amber-700 animate-pulse'
+                            : clip.status === 'QUEUED'
+                            ? 'bg-slate-800 text-slate-400 border-slate-700'
+                            : 'bg-rose-950 text-rose-400 border-rose-800'
+                        }`}
+                      >
+                        {clip.status}
+                      </span>
+                    </div>
+
+                    <p className="text-slate-300 text-[11px] line-clamp-2">{clip.motionPrompt}</p>
+
+                    {clip.status === 'COMPLETED' && clip.videoUrl && (
+                      <video
+                        src={clip.videoUrl}
+                        controls
+                        className="w-full h-28 bg-black rounded border border-slate-800 object-cover"
+                      />
+                    )}
+
+                    <div className="flex justify-between items-center pt-1 gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            copyToClipboard(clip.motionPrompt);
+                          }}
+                          className="text-[11px] bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded text-slate-300"
+                        >
+                          모션 프롬프트 복사
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSaveToGoogleDrive(`숏폼 클립 #${clip.clipIndex}`);
+                          }}
+                          className="text-[11px] bg-indigo-900/70 hover:bg-indigo-800 px-2.5 py-1 rounded text-indigo-100"
+                        >
+                          내 구글 드라이브에 저장
+                        </button>
+                      </div>
+                      {clip.videoUrl && (
+                        <a
+                          href={clip.videoUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] text-purple-400 hover:underline font-medium"
+                        >
+                          MP4 새 창 열기 ➔
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {driveNotice && (
+        <div className="fixed bottom-4 right-4 z-40 max-w-md bg-indigo-950 border border-indigo-500/80 rounded-lg px-4 py-3 text-xs text-indigo-100 shadow-2xl flex items-start justify-between gap-3">
+          <span className="leading-relaxed">{driveNotice}</span>
+          <button
+            onClick={() => setDriveNotice('')}
+            className="text-indigo-300 hover:text-white font-semibold shrink-0"
+          >
+            닫기
+          </button>
+        </div>
+      )}
+
+      {showCopyrightModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-slate-900 border border-amber-600/70 rounded-xl p-5 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-amber-300">
+              🛡️ 직접 작성·변경·외부 원고 저작권 법적 책임 확인
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+              엔스튜디오의 이용자가 생성한 원고는 얼마든지 수정, 보완이 가능하지만 이용자 본인이 직접 작성 또는 변경한 부분이 저작권 법적 분쟁이 발생하면 이에 대한 전적인 책임은 본인(이용자)에게 있음에 동의하십니까?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                onClick={() => handleConfirmCopyrightModal('NO')}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300 border border-rose-800/60 text-xs font-semibold"
+              >
+                [ ] 아니오
+              </button>
+              <button
+                onClick={() => handleConfirmCopyrightModal('YES')}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+              >
+                [ ] 예
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalState.isOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-bold text-emerald-300">{modalState.title}</h3>
+              <button
+                onClick={closeFriendlyPopup}
+                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded"
+              >
+                닫기
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-200 leading-relaxed">{modalState.message}</p>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {modalState.suggestedTiers.map((tierOption) => (
+                <button
+                  key={tierOption}
+                  onClick={async () => {
+                    const action = modalState.retryAction;
+                    closeFriendlyPopup();
+                    if (action) {
+                      await action(tierOption);
+                    }
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+                >
+                  ⚡ {tierOption} 모드로 바로 재시도
+                </button>
+              ))}
+
+              {modalState.retryAction && (
+                <button
+                  onClick={async () => {
+                    const action = modalState.retryAction;
+                    closeFriendlyPopup();
+                    if (action) {
+                      await action();
+                    }
+                  }}
+                  className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+                >
+                  다시 시도
+                </button>
+              )}
+
+              <button
+                onClick={closeFriendlyPopup}
+                className="bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-800 text-xs font-medium px-3 py-2 rounded-lg transition"
+              >
+                확인
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
