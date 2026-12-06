@@ -149,6 +149,142 @@ function triggerFileDownload(filename: string, textContent: string, format: Expo
   URL.revokeObjectURL(url);
 }
 
+/**
+ * 1~30장 인덱스 일괄 텍스트 파서
+ * 지원 예시:
+ * - "1장 | 제목 | 소개 멘트"
+ * - "1장 - 제목 - 소개 멘트"
+ * - "1. 제목: 소개 멘트"
+ * - 줄바꿈으로 30줄(또는 일부 장)을 통째로 넣은 경우
+ */
+function parseBulkOutlineText(
+  rawText: string,
+  existingList: ChapterOutlineItem[],
+  totalChapters: number
+): ChapterOutlineItem[] {
+  const baseMap = new Map<number, ChapterOutlineItem>();
+  for (let ch = 1; ch <= totalChapters; ch++) {
+    const found = existingList.find((item) => item.chapter === ch);
+    baseMap.set(
+      ch,
+      found
+        ? { ...found }
+        : {
+            chapter: ch,
+            title: `제${ch}장`,
+            summary: '',
+          }
+    );
+  }
+
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  let sequentialIdx = 1;
+
+  for (const line of lines) {
+    const chapterMatch = line.match(/^(?:제\s*)?(\d{1,2})\s*(?:장|[.):\]\-–|])\s*(.*)$/);
+    let targetCh = sequentialIdx;
+    let rest = line;
+
+    if (chapterMatch) {
+      const parsedNum = Number(chapterMatch[1]);
+      if (parsedNum >= 1 && parsedNum <= totalChapters) {
+        targetCh = parsedNum;
+        rest = (chapterMatch[2] || '').trim();
+        sequentialIdx = Math.min(totalChapters, parsedNum + 1);
+      } else {
+        sequentialIdx = Math.min(totalChapters, sequentialIdx + 1);
+      }
+    } else {
+      sequentialIdx = Math.min(totalChapters, sequentialIdx + 1);
+    }
+
+    if (targetCh < 1 || targetCh > totalChapters) continue;
+
+    let title = `제${targetCh}장`;
+    let summary = '';
+
+    const delimiterMatch = rest.match(/^(.+?)\s*(?:\||::|—|–| - |:\s*)\s*(.+)$/);
+    if (delimiterMatch) {
+      title = delimiterMatch[1].trim() || `제${targetCh}장`;
+      summary = delimiterMatch[2].trim();
+    } else if (rest.length > 0) {
+      title = rest;
+      summary = baseMap.get(targetCh)?.summary || '';
+    }
+
+    baseMap.set(targetCh, {
+      chapter: targetCh,
+      title,
+      summary,
+    });
+  }
+
+  return Array.from({ length: totalChapters }, (_, idx) => baseMap.get(idx + 1)!);
+}
+
+/**
+ * 세계관 일괄 텍스트 파서
+ * 라벨("시대:", "배경:", "환경:", "가치관:", "추구:", "규칙:")이 있으면 매칭하고,
+ * 라벨이 없으면 줄바꿈 순서대로 era / environment / valuesAndEthos / goalAndRule에 반영합니다.
+ */
+function parseBulkWorldviewText(
+  rawText: string,
+  currentPkg: WorldCharacterPackage
+): Partial<WorldCharacterPackage> {
+  const patch: Partial<WorldCharacterPackage> = {};
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let hasLabeledLine = false;
+  const unlabeledValues: string[] = [];
+
+  for (const line of lines) {
+    const labeled = line.match(
+      /^(세트명|제목|세계관\s*제목|시대|배경\s*\/\s*환경|배경|환경|가치관|추구\s*\/\s*규칙|추구|규칙)\s*[:：\-]\s*(.+)$/i
+    );
+    if (labeled) {
+      hasLabeledLine = true;
+      const key = labeled[1].replace(/\s+/g, '').toLowerCase();
+      const val = labeled[2].trim();
+
+      if (key === '세트명' || key === '제목' || key === '세계관제목') {
+        patch.title = val;
+      } else if (key === '시대') {
+        patch.era = val;
+      } else if (key === '배경/환경' || key === '배경' || key === '환경') {
+        patch.environment = val;
+      } else if (key === '가치관') {
+        patch.valuesAndEthos = val;
+      } else if (key === '추구/규칙' || key === '추구' || key === '규칙') {
+        patch.goalAndRule = val;
+      }
+    } else {
+      unlabeledValues.push(line);
+    }
+  }
+
+  if (!hasLabeledLine && unlabeledValues.length > 0) {
+    if (unlabeledValues[0]) patch.era = unlabeledValues[0];
+    if (unlabeledValues[1]) patch.environment = unlabeledValues[1];
+    if (unlabeledValues[2]) patch.valuesAndEthos = unlabeledValues[2];
+    if (unlabeledValues[3]) {
+      patch.goalAndRule = unlabeledValues.slice(3).join(' / ');
+    }
+  } else if (hasLabeledLine && unlabeledValues.length > 0) {
+    patch.goalAndRule = [currentPkg.goalAndRule, ...unlabeledValues]
+      .filter(Boolean)
+      .join(' / ');
+  }
+
+  return patch;
+}
+
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -156,6 +292,7 @@ export default function OneStopStudioPage() {
   const [projectKeyInput, setProjectKeyInput] = useState('');
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveNotice, setDriveNotice] = useState('');
+  const [lastDriveSavedLabel, setLastDriveSavedLabel] = useState('');
 
   const [selectedTier, setSelectedTier] = useState<ModelTier>('FLASH');
   const [activeStage, setActiveStage] = useState<ActiveStage>('NOVEL');
@@ -175,6 +312,12 @@ export default function OneStopStudioPage() {
   const [copiedNovel, setCopiedNovel] = useState(false);
   const [novelExportFormat, setNovelExportFormat] = useState<ExportFormat>('TXT');
   const [outlineExportFormat, setOutlineExportFormat] = useState<ExportFormat>('TXT');
+
+  // 일괄 붙여넣기 상태 (30장 인덱스 & 세계관)
+  const [showBulkOutlineBox, setShowBulkOutlineBox] = useState(false);
+  const [bulkOutlineText, setBulkOutlineText] = useState('');
+  const [showBulkWorldBox, setShowBulkWorldBox] = useState<Record<string, boolean>>({});
+  const [bulkWorldText, setBulkWorldText] = useState<Record<string, string>>({});
 
   // 외부 원고 유입 및 직접 수정 저작권 책임 동의 상태
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
@@ -203,7 +346,7 @@ export default function OneStopStudioPage() {
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
 
-  // 2관문: 세계관 + 캐릭터 통합 세트 (3~4개 후보 제목 아코디언 + 직접 편집 및 확정)
+  // 2관문: 세계관 + 캐릭터 통합 세트
   const [worldCharPackages, setWorldCharPackages] = useState<WorldCharacterPackage[]>([]);
   const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
   const [selectedPackageId, setSelectedPackageId] = useState<string | null>(null);
@@ -438,16 +581,51 @@ export default function OneStopStudioPage() {
   };
 
   const handleSaveToGoogleDrive = (fileLabel: string) => {
+    const nowTime = new Date().toLocaleTimeString('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setLastDriveSavedLabel(`${fileLabel} (${nowTime})`);
+
     if (!driveConnected) {
       setDriveConnected(true);
       setDriveNotice(
-        `구글 드라이브(drive.file 권한) 동의가 완료되었습니다. [${fileLabel}] 파일을 드라이브에 업로드하고 링크를 연결했습니다.`
+        `구글 드라이브(drive.file 권한) 동의가 완료되었습니다. [${fileLabel}] 항목의 드라이브 저장·링크 연결이 기록되었습니다. (${nowTime})`
       );
       return;
     }
     setDriveNotice(
-      `[${fileLabel}] 파일이 내 구글 드라이브에 저장되었고, 해당 파일 링크가 프로젝트 키 [${projectKey12}]에 연결되었습니다.`
+      `[${fileLabel}] 항목이 내 구글 드라이브 저장 대상으로 기록되었고, 프로젝트 키 [${projectKey12}]에 연결되었습니다. (${nowTime})`
     );
+  };
+
+  const handleApplyBulkOutline = () => {
+    if (!bulkOutlineText.trim()) return;
+    const merged = parseBulkOutlineText(bulkOutlineText, outlineList, TOTAL_CHAPTERS);
+    setOutlineList(merged);
+    setOutlineVersion((prev) => prev + 1);
+    setShowOutlineList(true);
+    setIsOutlineConfirmed(false);
+    setIsWorldCharConfirmed(false);
+    setShowBulkOutlineBox(false);
+    setDriveNotice('30장 인덱스(목차) 일괄 붙여넣기 내용이 1~30장에 반영되었습니다.');
+  };
+
+  const handleApplyBulkWorldview = (pkgId: string) => {
+    const raw = (bulkWorldText[pkgId] || '').trim();
+    if (!raw) return;
+
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== pkgId) return pkg;
+        const patch = parseBulkWorldviewText(raw, pkg);
+        return { ...pkg, ...patch };
+      })
+    );
+    setIsWorldCharConfirmed(false);
+    setShowBulkWorldBox((prev) => ({ ...prev, [pkgId]: false }));
+    setDriveNotice('세계관 일괄 붙여넣기 내용이 해당 세트 필드에 반영되었습니다.');
   };
 
   const recordCopyrightAgreement = (sourceLabel: string, textSample: string) => {
@@ -1323,28 +1501,21 @@ export default function OneStopStudioPage() {
           </div>
         </div>
 
-        <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-1.5 text-xs text-slate-300 flex items-center justify-between gap-2">
+        <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-1.5 text-xs text-slate-300 flex items-center justify-between gap-2 flex-wrap">
           <span>{STAGE_MODE_GUIDES[activeStage][selectedTier]}</span>
-          <span className="text-[11px] text-slate-500 shrink-0">
-            {viewLayout === 'SINGLE'
-              ? '집중·모바일 보기'
-              : viewLayout === 'SPLIT_2'
-              ? '2분할 보기'
-              : '3분할 보기'}
-          </span>
-        </div>
-
-        {driveNotice && (
-          <div className="bg-indigo-950/40 border border-indigo-700/60 rounded px-3 py-1.5 text-[11px] text-indigo-200 flex items-center justify-between gap-2">
-            <span>{driveNotice}</span>
-            <button
-              onClick={() => setDriveNotice('')}
-              className="text-indigo-300 hover:text-white shrink-0"
-            >
-              닫기
-            </button>
+          <div className="flex items-center gap-3 text-[11px] text-slate-400">
+            {lastDriveSavedLabel && (
+              <span className="text-indigo-300">드라이브 최근 저장: {lastDriveSavedLabel}</span>
+            )}
+            <span>
+              {viewLayout === 'SINGLE'
+                ? '집중·모바일 보기'
+                : viewLayout === 'SPLIT_2'
+                ? '2분할 보기'
+                : '3분할 보기'}
+            </span>
           </div>
-        )}
+        </div>
       </header>
 
       <main className={`flex-1 grid ${gridColsClass} gap-4 p-3 sm:p-4`}>
@@ -1532,11 +1703,13 @@ export default function OneStopStudioPage() {
                 ) : (
                   <div className="space-y-2">
                     <div className="text-[11px] text-slate-400">
-                      후보 제목을 클릭해 펼치거나 직접 수정한 뒤 [세트 확정]을 눌러 주세요.
+                      후보 제목을 클릭해 펼치거나 직접 수정·일괄 붙여넣기한 뒤 [세트 확정]을 눌러 주세요.
                     </div>
                     {worldCharPackages.slice(0, 4).map((pkg, idx) => {
                       const isExpanded = expandedPackageId === pkg.id;
                       const isSelected = selectedPackageId === pkg.id;
+                      const isBulkOpen = Boolean(showBulkWorldBox[pkg.id]);
+
                       return (
                         <div
                           key={pkg.id || idx}
@@ -1575,9 +1748,50 @@ export default function OneStopStudioPage() {
                               className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-2.5 text-[11px] text-slate-300 leading-relaxed"
                             >
                               <div className="bg-slate-950/90 border border-slate-800 rounded p-2.5 space-y-1.5">
-                                <div className="font-bold text-cyan-300 text-[11px]">
-                                  🌍 세계관 설정 (직접 수정 가능)
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="font-bold text-cyan-300 text-[11px]">
+                                    🌍 세계관 설정 (직접 수정 · 일괄 붙여넣기 가능)
+                                  </span>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setShowBulkWorldBox((prev) => ({
+                                        ...prev,
+                                        [pkg.id]: !prev[pkg.id],
+                                      }));
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 text-[10px] font-semibold"
+                                  >
+                                    {isBulkOpen ? '일괄 입력 닫기' : '세계관 일괄 붙여넣기'}
+                                  </button>
                                 </div>
+
+                                {isBulkOpen && (
+                                  <div className="bg-slate-900 border border-cyan-800/60 rounded p-2 space-y-1.5">
+                                    <textarea
+                                      value={bulkWorldText[pkg.id] || ''}
+                                      onChange={(e) =>
+                                        setBulkWorldText((prev) => ({
+                                          ...prev,
+                                          [pkg.id]: e.target.value,
+                                        }))
+                                      }
+                                      rows={4}
+                                      placeholder={`시대: 혼돈과 각성이 교차하는 전환기\n배경/환경: 폐쇄된 문파와 도심의 어두운 이면\n가치관: 힘과 정보의 독점이 계급을 가르는 세계\n추구/규칙: 금기를 깨는 순간 대가를 치름`}
+                                      className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
+                                    />
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleApplyBulkWorldview(pkg.id);
+                                      }}
+                                      className="w-full py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold"
+                                    >
+                                      세계관 한 번에 반영
+                                    </button>
+                                  </div>
+                                )}
+
                                 <input
                                   value={pkg.title}
                                   onChange={(e) =>
@@ -1686,7 +1900,16 @@ export default function OneStopStudioPage() {
                       </span>
                     )}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowBulkOutlineBox((prev) => !prev);
+                      }}
+                      className="text-[11px] bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 px-2 py-0.5 rounded font-semibold"
+                    >
+                      {showBulkOutlineBox ? '일괄 입력 닫기' : '30장 일괄 붙여넣기'}
+                    </button>
                     {outlineList.length > 0 && (
                       <>
                         <select
@@ -1721,6 +1944,33 @@ export default function OneStopStudioPage() {
                   </div>
                 </div>
 
+                {showBulkOutlineBox && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="bg-slate-900 border border-cyan-700/70 rounded p-2.5 space-y-2"
+                  >
+                    <div className="text-[11px] text-cyan-200 font-semibold">
+                      30개 목차 제목·설명 멘트 일괄 붙여넣기 (줄바꿈 또는 `1장 | 제목 | 설명` 형식)
+                    </div>
+                    <textarea
+                      value={bulkOutlineText}
+                      onChange={(e) => setBulkOutlineText(e.target.value)}
+                      rows={5}
+                      placeholder={`1장 | 회귀의 밤 | 죽음 직전 과거로 돌아온 주인공의 첫 결단\n2장 | 금단의 비급 | 사부의 방에서 숨겨진 비급을 발견하다\n3장 | 배신자의 그림자 | 믿었던 동료의 칼끝이 향한다`}
+                      className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
+                    />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleApplyBulkOutline();
+                      }}
+                      className="w-full py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold"
+                    >
+                      1~30장 인덱스에 한 번에 반영
+                    </button>
+                  </div>
+                )}
+
                 <input
                   value={outlineIntent}
                   onChange={(e) => setOutlineIntent(e.target.value)}
@@ -1750,7 +2000,6 @@ export default function OneStopStudioPage() {
                   </div>
                 )}
 
-                {/* 인덱스 리스트 바로 위에 밀착 배치된 가로바 */}
                 {outlineList.length > 0 && (
                   <div className="flex gap-2">
                     <button
@@ -2323,6 +2572,18 @@ export default function OneStopStudioPage() {
           </section>
         )}
       </main>
+
+      {driveNotice && (
+        <div className="fixed bottom-4 right-4 z-40 max-w-md bg-indigo-950 border border-indigo-500/80 rounded-lg px-4 py-3 text-xs text-indigo-100 shadow-2xl flex items-start justify-between gap-3">
+          <span className="leading-relaxed">{driveNotice}</span>
+          <button
+            onClick={() => setDriveNotice('')}
+            className="text-indigo-300 hover:text-white font-semibold shrink-0"
+          >
+            닫기
+          </button>
+        </div>
+      )}
 
       {showCopyrightModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
