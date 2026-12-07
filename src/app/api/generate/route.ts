@@ -146,14 +146,12 @@ async function callGeminiTextWithPool(params: {
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 55000);
+    const endpoint =
+      '[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)' +
+      safeModel +
+      ':generateContent';
 
     try {
-      const endpoint =
-        '[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)' +
-        safeModel +
-        ':generateContent';
-
-      // URL 유효성 사전 검증
       new URL(endpoint);
 
       const res = await fetch(endpoint, {
@@ -209,7 +207,10 @@ async function callGeminiTextWithPool(params: {
 
       return text;
     } catch (err: any) {
-      const cleanedErr = new Error(sanitizeErrorText(err?.message || err));
+      const baseMsg = sanitizeErrorText(err?.message || err);
+      const detailedMsg =
+        baseMsg + ' [url=' + endpoint + ', keyLen=' + key.length + ']';
+      const cleanedErr = new Error(detailedMsg);
       cleanedErr.name = err?.name || 'Error';
       lastError = cleanedErr;
       const isLast = idx === orderedKeys.length - 1;
