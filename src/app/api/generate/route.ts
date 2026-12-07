@@ -16,16 +16,58 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
   ULTRA: 8192,
 };
 
-function resolveGeminiApiKey(keyConfig: any): string | null {
-  if (keyConfig?.mode === 'BYOK' && typeof keyConfig?.userProvidedKey === 'string') {
-    const trimmed = keyConfig.userProvidedKey.trim();
-    if (trimmed) return trimmed;
+let roundRobinCursor = 0;
+
+function collectServerApiKeys(): string[] {
+  const candidates: string[] = [];
+
+  const pushKey = (raw?: string) => {
+    if (!raw) return;
+    const parts = raw
+      .split(/[\s,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const p of parts) {
+      if (!candidates.includes(p)) {
+        candidates.push(p);
+      }
+    }
+  };
+
+  pushKey(process.env.GEMINI_API_KEY);
+  pushKey(process.env.GOOGLE_GENERATIVE_AI_API_KEY);
+  pushKey(process.env.NEXT_PUBLIC_GEMINI_API_KEY);
+  pushKey(process.env.GEMINI_API_KEYS);
+
+  for (let i = 1; i <= 20; i++) {
+    pushKey(process.env[`GEMINI_API_KEY_${i}`]);
+    pushKey(process.env[`GOOGLE_API_KEY_${i}`]);
   }
+
+  return candidates;
+}
+
+function getOrderedApiKeys(apiKeys: string[]): string[] {
+  if (apiKeys.length <= 1) return apiKeys;
+  const start = roundRobinCursor % apiKeys.length;
+  roundRobinCursor = (roundRobinCursor + 1) % apiKeys.length;
+  return [...apiKeys.slice(start), ...apiKeys.slice(0, start)];
+}
+
+function isRetryableKeyError(status: number, message: string): boolean {
+  const lower = (message || '').toLowerCase();
   return (
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
-    null
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('overloaded') ||
+    lower.includes('unavailable')
   );
 }
 
@@ -47,59 +89,88 @@ function parseJsonSafe(raw: string): any {
   return JSON.parse(cleaned);
 }
 
-async function callGeminiText(params: {
-  apiKey: string;
+async function callGeminiTextWithPool(params: {
+  apiKeys: string[];
   model: string;
   systemPrompt: string;
   userPrompt: string;
   maxOutputTokens: number;
   jsonMode?: boolean;
 }) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 55000);
+  const orderedKeys = getOrderedApiKeys(params.apiKeys);
+  let lastError: Error | null = null;
 
-  try {
-    const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
-      params.model
-    )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+  for (let idx = 0; idx < orderedKeys.length; idx++) {
+    const key = orderedKeys[idx];
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 55000);
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: params.systemPrompt }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: params.userPrompt }],
+    try {
+      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+        params.model
+      )}:generateContent?key=${encodeURIComponent(key)}`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: params.systemPrompt }],
           },
-        ],
-        generationConfig: {
-          temperature: 0.85,
-          maxOutputTokens: params.maxOutputTokens,
-          ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
-        },
-      }),
-    });
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: params.userPrompt }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.85,
+            maxOutputTokens: params.maxOutputTokens,
+            ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
+          },
+        }),
+      });
 
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const apiErrMsg =
-        data?.error?.message || `Gemini API 오류 (HTTP ${res.status}, 모델: ${params.model})`;
-      throw new Error(apiErrMsg);
-    }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const apiErrMsg =
+          data?.error?.message ||
+          `Gemini API 오류 (HTTP ${res.status}, 모델: ${params.model})`;
+        const err = new Error(apiErrMsg);
+        lastError = err;
 
-    const text = extractTextFromGeminiResponse(data);
-    if (!text) {
-      throw new Error(`모델(${params.model})에서 빈 응답이 반환되었습니다.`);
+        if (idx < orderedKeys.length - 1 && isRetryableKeyError(res.status, apiErrMsg)) {
+          continue;
+        }
+        throw err;
+      }
+
+      const text = extractTextFromGeminiResponse(data);
+      if (!text) {
+        const emptyErr = new Error(
+          `모델(${params.model})에서 빈 응답이 반환되었습니다.`
+        );
+        lastError = emptyErr;
+        if (idx < orderedKeys.length - 1) {
+          continue;
+        }
+        throw emptyErr;
+      }
+
+      return text;
+    } catch (err: any) {
+      lastError = err;
+      const isLast = idx === orderedKeys.length - 1;
+      if (isLast) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timeoutId);
     }
-    return text;
-  } finally {
-    clearTimeout(timeoutId);
   }
+
+  throw lastError || new Error('사용 가능한 Gemini API 키가 없습니다.');
 }
 
 export async function POST(req: NextRequest) {
@@ -114,15 +185,16 @@ export async function POST(req: NextRequest) {
     modelUsed = TIER_MODEL_MAP[tier];
     const maxTokens = TIER_TOKEN_LIMITS[tier];
     const payload = body?.payload || {};
-    const apiKey = resolveGeminiApiKey(body?.keyConfig);
+    const apiKeys = collectServerApiKeys();
 
-    if (!apiKey) {
+    if (apiKeys.length === 0) {
       return NextResponse.json(
         {
           success: false,
           tier,
           modelUsed,
-          error: '서버 또는 BYOK Gemini API 키가 설정되지 않았습니다.',
+          error:
+            '서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (GEMINI_API_KEY 또는 GEMINI_API_KEY_1~N 확인)',
         },
         { status: 400 }
       );
@@ -130,8 +202,8 @@ export async function POST(req: NextRequest) {
 
     if (step === 'OUTLINE') {
       const totalChapters = Number(payload.totalChapters || 30);
-      const raw = await callGeminiText({
-        apiKey,
+      const raw = await callGeminiTextWithPool({
+        apiKeys,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: true,
@@ -161,8 +233,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (step === 'WORLD_CHAR_PACKAGES') {
-      const raw = await callGeminiText({
-        apiKey,
+      const raw = await callGeminiTextWithPool({
+        apiKeys,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: true,
@@ -190,8 +262,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (step === 'SERIES_TITLES') {
-      const raw = await callGeminiText({
-        apiKey,
+      const raw = await callGeminiTextWithPool({
+        apiKeys,
         model: modelUsed,
         maxOutputTokens: 1024,
         jsonMode: true,
@@ -219,8 +291,8 @@ export async function POST(req: NextRequest) {
 
     if (step === 'NOVEL') {
       const chNum = Number(payload.chapterNumber || 1);
-      const text = await callGeminiText({
-        apiKey,
+      const text = await callGeminiTextWithPool({
+        apiKeys,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: false,
@@ -255,8 +327,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (step === 'STORYBOARD') {
-      const raw = await callGeminiText({
-        apiKey,
+      const raw = await callGeminiTextWithPool({
+        apiKeys,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: true,
