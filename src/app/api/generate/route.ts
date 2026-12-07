@@ -261,4 +261,146 @@ export async function POST(req: NextRequest) {
       const raw = await callGeminiTextWithPool({
         apiKeys,
         model: modelUsed,
-        maxOutput
+        maxOutputTokens: maxTokens,
+        jsonMode: true,
+        systemPrompt:
+          '당신은 세계관 및 캐릭터 설계 전문가입니다. 반드시 {"packages":[{"id":"pkg-1","title":"...","era":"...","environment":"...","valuesAndEthos":"...","goalAndRule":"...","characters":[{"name":"...","role":"...","ageGender":"...","job":"...","appearanceAndExpression":"...","personality":"...","tasteAndDesire":"..."}]}]} JSON 형태로만 답하세요.',
+        userPrompt: [
+          '장르: ' + (payload.genre || '미지정'),
+          payload.seriesTitle ? '작품명: ' + payload.seriesTitle : '',
+          '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+          payload.outlineSummary ? '목차 요약:\n' + payload.outlineSummary : '',
+          '통합 세트 후보 3개를 제안하고, 각 세트에 주요 등장인물 3~4명을 포함하세요.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+
+      const parsed = parseJsonSafe(raw);
+      return NextResponse.json({
+        success: true,
+        tier,
+        modelUsed,
+        data: { packages: Array.isArray(parsed?.packages) ? parsed.packages : [] },
+      });
+    }
+
+    if (step === 'SERIES_TITLES') {
+      const raw = await callGeminiTextWithPool({
+        apiKeys,
+        model: modelUsed,
+        maxOutputTokens: 1024,
+        jsonMode: true,
+        systemPrompt:
+          '당신은 웹소설·웹툰·숏폼 타이틀 카피라이터입니다. 반드시 {"titles":["제목1","제목2","제목3","제목4"]} JSON 형태로만 답하세요.',
+        userPrompt: [
+          '장르: ' + (payload.genre || '미지정'),
+          '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+          payload.outlineSummary ? '목차 요약:\n' + payload.outlineSummary : '',
+          '클릭을 부르는 매력적인 제목 후보 4개를 추천하세요.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+
+      const parsed = parseJsonSafe(raw);
+      return NextResponse.json({
+        success: true,
+        tier,
+        modelUsed,
+        data: { titles: Array.isArray(parsed?.titles) ? parsed.titles : [] },
+      });
+    }
+
+    if (step === 'NOVEL') {
+      const chNum = Number(payload.chapterNumber || 1);
+      const text = await callGeminiTextWithPool({
+        apiKeys,
+        model: modelUsed,
+        maxOutputTokens: maxTokens,
+        jsonMode: false,
+        systemPrompt:
+          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요.',
+        userPrompt: [
+          '작품명: ' + (payload.seriesTitle || '무제'),
+          '장르: ' + (payload.genre || '미지정'),
+          '현재 회차: 제' + chNum + '장 / 총 ' + (payload.totalChapters || 30) + '장',
+          payload.worldviewContext ? '세계관 설정: ' + payload.worldviewContext : '',
+          payload.characterContext ? '등장인물 설정:\n' + payload.characterContext : '',
+          payload.protagonistSetting ? '주인공 마스터 설정: ' + payload.protagonistSetting : '',
+          payload.chapterOutline
+            ? '이번 장 인덱스: ' + payload.chapterOutline.title + ' - ' + payload.chapterOutline.summary
+            : '',
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+          payload.previousContent
+            ? '직전 장 요약/맥락:\n' + String(payload.previousContent).slice(-1200)
+            : '',
+          '자연스럽고 흡입력 있는 제' + chNum + '장 본문을 작성해 주세요.',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      });
+
+      return NextResponse.json({
+        success: true,
+        tier,
+        modelUsed,
+        data: { content: text },
+      });
+    }
+
+    if (step === 'STORYBOARD') {
+      const raw = await callGeminiTextWithPool({
+        apiKeys,
+        model: modelUsed,
+        maxOutputTokens: maxTokens,
+        jsonMode: true,
+        systemPrompt:
+          '당신은 웹툰 콘티 연출가입니다. 반드시 {"storyboards":[{"id":"sb-1","sceneNumber":1,"cameraAngle":"...","narrationOrDialogue":"...","visualPrompt":"...","imageStatus":"IDLE"}]} JSON 형태로 10컷을 구성하세요.',
+        userPrompt: [
+          '제' + (payload.chapterNumber || 1) + '장 본문:\n' + String(payload.novelContent || '').slice(0, 3500),
+          payload.protagonistSetting ? '주인공 외형: ' + payload.protagonistSetting : '',
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      });
+
+      const parsed = parseJsonSafe(raw);
+      return NextResponse.json({
+        success: true,
+        tier,
+        modelUsed,
+        data: { storyboards: Array.isArray(parsed?.storyboards) ? parsed.storyboards : [] },
+      });
+    }
+
+    return NextResponse.json(
+      {
+        success: false,
+        tier,
+        modelUsed,
+        error: '지원하지 않는 단계(' + step + ')입니다.',
+      },
+      { status: 400 }
+    );
+  } catch (err: any) {
+    const isAbort = err?.name === 'AbortError';
+    const message = isAbort
+      ? tier + '(' + modelUsed + ') 응답 대기 시간이 초과되었습니다.'
+      : err?.message || tier + '(' + modelUsed + ') 생성 처리 중 오류가 발생했습니다.';
+
+    return NextResponse.json(
+      {
+        success: false,
+        tier,
+        modelUsed,
+        error: message,
+        detail: 'tier=' + tier + ', model=' + modelUsed,
+      },
+      { status: isAbort ? 504 : 500 }
+    );
+  }
+}
