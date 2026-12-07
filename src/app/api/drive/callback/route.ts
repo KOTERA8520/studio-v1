@@ -2,22 +2,33 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
-function readEnv(req: NextRequest, key: string): string | undefined {
-  if (typeof process !== 'undefined' && process.env && process.env[key]) {
-    return String(process.env[key]).trim();
-  }
+function readEnv(req: NextRequest, keys: string[]): string | undefined {
+  for (const key of keys) {
+    if (typeof process !== 'undefined' && process.env && process.env[key]) {
+      const val = String(process.env[key]).trim();
+      if (val) return val;
+    }
 
-  const g = globalThis as any;
-  if (g?.[key]) return String(g[key]).trim();
-  if (g?.__env__?.[key]) return String(g.__env__[key]).trim();
-  if (g?.process?.env?.[key]) return String(g.process.env[key]).trim();
+    const g = globalThis as any;
+    for (const candidate of [
+      g?.[key],
+      g?.__env__?.[key],
+      g?.process?.env?.[key],
+    ]) {
+      if (candidate !== undefined && candidate !== null && String(candidate).trim()) {
+        return String(candidate).trim();
+      }
+    }
 
-  const reqAny = req as any;
-  for (const sym of Object.getOwnPropertySymbols(reqAny)) {
-    const val = reqAny[sym];
-    if (val && typeof val === 'object') {
-      if (val.env?.[key]) return String(val.env[key]).trim();
-      if (val[key]) return String(val[key]).trim();
+    const reqAny = req as any;
+    for (const sym of Object.getOwnPropertySymbols(reqAny)) {
+      const val = reqAny[sym];
+      if (val && typeof val === 'object') {
+        const bound = val.env?.[key] ?? val[key];
+        if (bound !== undefined && bound !== null && String(bound).trim()) {
+          return String(bound).trim();
+        }
+      }
     }
   }
 
@@ -50,15 +61,22 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const clientId = readEnv(req, 'GOOGLE_CLIENT_ID');
-  const clientSecret = readEnv(req, 'GOOGLE_CLIENT_SECRET');
+  const clientId = readEnv(req, ['GOOGLE_CLIENT_ID', 'GDRIVE_CLIENT_ID']);
+  const clientSecret = readEnv(req, [
+    'GOOGLE_CLIENT_SECRET',
+    'GDRIVE_CLIENT_SECRET',
+    'GOOGLE_OAUTH_SECRET',
+  ]);
   const redirectUri =
-    readEnv(req, 'GOOGLE_REDIRECT_URI') || `${origin}/api/drive/callback`;
+    readEnv(req, ['GOOGLE_REDIRECT_URI', 'GDRIVE_REDIRECT_URI']) ||
+    `${origin}/api/drive/callback`;
 
   const envKeysFound =
     typeof process !== 'undefined' && process.env
       ? Object.keys(process.env).filter((k) =>
-          ['GOOGLE_', 'SERVICE_', 'NEXT_', 'CF_'].some((p) => k.startsWith(p))
+          ['GOOGLE_', 'GDRIVE_', 'SERVICE_', 'NEXT_', 'CF_'].some((p) =>
+            k.startsWith(p)
+          )
         )
       : [];
 
