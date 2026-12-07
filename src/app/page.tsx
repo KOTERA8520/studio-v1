@@ -71,47 +71,138 @@ function generateProjectKey12(): string {
   return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
 }
 
-function isBusyOrTimeoutError(rawMessage: string): boolean {
-  const lower = (rawMessage || '').toLowerCase();
-  return (
-    lower.includes('524') ||
-    lower.includes('504') ||
-    lower.includes('503') ||
-    lower.includes('502') ||
-    lower.includes('429') ||
-    lower.includes('quota') ||
-    lower.includes('rate limit') ||
-    lower.includes('timeout') ||
-    lower.includes('timed out') ||
-    lower.includes('overloaded') ||
-    lower.includes('high demand') ||
-    lower.includes('unavailable') ||
-    lower.includes('resource_exhausted') ||
-    lower.includes('network') ||
-    lower.includes('fetch') ||
-    lower.includes('비어 있습니다') ||
-    lower.includes('max_tokens')
-  );
+function createInitialOutlines(): ChapterOutlineItem[] {
+  return Array.from({ length: TOTAL_CHAPTERS }, (_, idx) => {
+    const ch = idx + 1;
+    return {
+      chapter: ch,
+      title: `제${ch}장`,
+      summary: '',
+    };
+  });
 }
 
-function getSuggestedTiersForError(tier: ModelTier): ModelTier[] {
-  if (tier === 'ULTRA') return ['PRO', 'FLASH'];
-  if (tier === 'PRO') return ['FLASH'];
-  return [];
+function parseBulkOutlineText(
+  rawText: string,
+  existingList: ChapterOutlineItem[],
+  totalChapters: number
+): ChapterOutlineItem[] {
+  const baseMap = new Map<number, ChapterOutlineItem>();
+  for (let ch = 1; ch <= totalChapters; ch++) {
+    const found = existingList.find((item) => item.chapter === ch);
+    baseMap.set(
+      ch,
+      found
+        ? { ...found }
+        : {
+            chapter: ch,
+            title: `제${ch}장`,
+            summary: '',
+          }
+    );
+  }
+
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  let sequentialIdx = 1;
+
+  for (const line of lines) {
+    const chapterMatch = line.match(/^(?:제\s*)?(\d{1,2})\s*(?:장|[.):\]\-–|])\s*(.*)$/);
+    let targetCh = sequentialIdx;
+    let rest = line;
+
+    if (chapterMatch) {
+      const parsedNum = Number(chapterMatch[1]);
+      if (parsedNum >= 1 && parsedNum <= totalChapters) {
+        targetCh = parsedNum;
+        rest = (chapterMatch[2] || '').trim();
+        sequentialIdx = Math.min(totalChapters, parsedNum + 1);
+      } else {
+        sequentialIdx = Math.min(totalChapters, sequentialIdx + 1);
+      }
+    } else {
+      sequentialIdx = Math.min(totalChapters, sequentialIdx + 1);
+    }
+
+    if (targetCh < 1 || targetCh > totalChapters) continue;
+
+    let title = `제${targetCh}장`;
+    let summary = '';
+
+    const delimiterMatch = rest.match(/^(.+?)\s*(?:\||::|—|–| - |:\s*)\s*(.+)$/);
+    if (delimiterMatch) {
+      title = delimiterMatch[1].trim() || `제${targetCh}장`;
+      summary = delimiterMatch[2].trim();
+    } else if (rest.length > 0) {
+      title = rest;
+      summary = baseMap.get(targetCh)?.summary || '';
+    }
+
+    baseMap.set(targetCh, {
+      chapter: targetCh,
+      title,
+      summary,
+    });
+  }
+
+  return Array.from({ length: totalChapters }, (_, idx) => baseMap.get(idx + 1)!);
 }
 
-function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string {
-  if (!isBusyOrTimeoutError(rawMessage)) {
-    return rawMessage || '요청 처리 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+function parseBulkWorldviewText(
+  rawText: string,
+  currentPkg: WorldCharacterPackage
+): Partial<WorldCharacterPackage> {
+  const patch: Partial<WorldCharacterPackage> = {};
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let hasLabeledLine = false;
+  const unlabeledValues: string[] = [];
+
+  for (const line of lines) {
+    const labeled = line.match(
+      /^(세트명|제목|세계관\s*제목|시대|배경\s*\/\s*환경|배경|환경|가치관|추구\s*\/\s*규칙|추구|규칙)\s*[:：\-]\s*(.+)$/i
+    );
+    if (labeled) {
+      hasLabeledLine = true;
+      const key = labeled[1].replace(/\s+/g, '').toLowerCase();
+      const val = labeled[2].trim();
+
+      if (key === '세트명' || key === '제목' || key === '세계관제목') {
+        patch.title = val;
+      } else if (key === '시대') {
+        patch.era = val;
+      } else if (key === '배경/환경' || key === '배경' || key === '환경') {
+        patch.environment = val;
+      } else if (key === '가치관') {
+        patch.valuesAndEthos = val;
+      } else if (key === '추구/규칙' || key === '추구' || key === '규칙') {
+        patch.goalAndRule = val;
+      }
+    } else {
+      unlabeledValues.push(line);
+    }
   }
 
-  if (tier === 'ULTRA') {
-    return '지금은 AI 요청 한도 또는 접속이 몰려 잠시 대기 중이에요. 잠시 뒤 다시 시도하거나 PRO·FLASH 모드로 전환해 보세요.';
+  if (!hasLabeledLine && unlabeledValues.length > 0) {
+    if (unlabeledValues[0]) patch.era = unlabeledValues[0];
+    if (unlabeledValues[1]) patch.environment = unlabeledValues[1];
+    if (unlabeledValues[2]) patch.valuesAndEthos = unlabeledValues[2];
+    if (unlabeledValues[3]) {
+      patch.goalAndRule = unlabeledValues.slice(3).join(' / ');
+    }
+  } else if (hasLabeledLine && unlabeledValues.length > 0) {
+    patch.goalAndRule = [currentPkg.goalAndRule, ...unlabeledValues]
+      .filter(Boolean)
+      .join(' / ');
   }
-  if (tier === 'PRO') {
-    return '지금은 AI 요청 한도 또는 접속이 몰려 잠시 대기 중이에요. 잠시 뒤 다시 시도하거나 FLASH 모드로 전환해 보세요.';
-  }
-  return '지금은 AI 요청 한도 또는 사용자가 많아 잠시 후 다시 시도해 주세요.';
+
+  return patch;
 }
 
 function triggerFileDownload(filename: string, textContent: string, format: ExportFormat) {
@@ -126,110 +217,6 @@ function triggerFileDownload(filename: string, textContent: string, format: Expo
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-}
-
-function extractCharactersFromContext(params: {
-  protagonistSetting: string;
-  genre: string;
-  outlines: ChapterOutlineItem[];
-  archive: Record<number, ChapterArchiveEntry>;
-  currentNovel: string;
-}): CharacterProfile[] {
-  const { protagonistSetting, genre, outlines, archive, currentNovel } = params;
-
-  const combinedText = [
-    currentNovel,
-    ...Object.values(archive).map((e) => e?.content || ''),
-    ...outlines.map((o) => `${o.title} ${o.summary}`),
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const stopWords = new Set([
-    '주인공',
-    '등장인물',
-    '시나리오',
-    '인덱스',
-    '목차',
-    '장면',
-    '사건',
-    '전개',
-    '결과',
-    '장례식',
-    '지분',
-    '분할',
-    '이방인',
-    '기본',
-    '회귀',
-    '복수',
-    '비밀',
-    '가족',
-    '여동생',
-    '형제',
-    '어머니',
-    '아버지',
-    '회장',
-    '대표',
-    '검사',
-    '무협',
-    '판타지',
-    '느와르',
-    '로맨스',
-  ]);
-
-  const foundNames: string[] = [];
-  const nameMatches =
-    combinedText.match(
-      /[가-힣]{2,4}(?=(?:은|는|이|가|을|를|의|와|과|에게|한테|께|씨|님|형|누나|오빠|언니|동생|회장|검사|사부|제자)?(?:\s|[.,!?"'”’)\]]|$))/g
-    ) || [];
-
-  for (const rawName of nameMatches) {
-    const cleaned = rawName.trim();
-    if (
-      cleaned.length >= 2 &&
-      cleaned.length <= 4 &&
-      !stopWords.has(cleaned) &&
-      !foundNames.includes(cleaned)
-    ) {
-      foundNames.push(cleaned);
-    }
-    if (foundNames.length >= 5) break;
-  }
-
-  const protagMatch = protagonistSetting.match(/[가-힣]{2,4}/);
-  const mainName =
-    (protagMatch && !stopWords.has(protagMatch[0]) ? protagMatch[0] : '') ||
-    foundNames[0] ||
-    '주인공';
-
-  const profiles: CharacterProfile[] = [
-    {
-      name: mainName,
-      role: '주인공',
-      ageGender: '주요 인물',
-      job: genre || '핵심 서사 인물',
-      appearanceAndExpression:
-        protagonistSetting.trim() || '상황에 따라 냉철함과 결단력이 교차하는 표정',
-      personality: '목표를 향해 밀어붙이는 집념과 위기 돌파력',
-      tasteAndDesire: '진실 규명과 판도를 뒤집는 주도권 확보',
-    },
-  ];
-
-  for (const name of foundNames) {
-    if (name === mainName) continue;
-    profiles.push({
-      name,
-      role: '주요 등장인물',
-      ageGender: '서사 연관 인물',
-      job: '회차·목차 연계 인물',
-      appearanceAndExpression: `${name}만의 개성과 긴장감이 드러나는 표정`,
-      personality: '주인공의 선택과 갈등에 직접적인 영향을 미치는 성격',
-      tasteAndDesire: '이해관계와 숨겨진 목적 관철',
-    });
-    if (profiles.length >= 4) break;
-  }
-
-  return profiles;
 }
 
 export default function OneStopStudioPage() {
@@ -247,6 +234,12 @@ export default function OneStopStudioPage() {
 
   const [copiedNovel, setCopiedNovel] = useState(false);
   const [novelExportFormat, setNovelExportFormat] = useState<ExportFormat>('TXT');
+  const [outlineExportFormat, setOutlineExportFormat] = useState<ExportFormat>('TXT');
+
+  const [showBulkOutlineBox, setShowBulkOutlineBox] = useState(false);
+  const [bulkOutlineText, setBulkOutlineText] = useState('');
+  const [showBulkWorldBox, setShowBulkWorldBox] = useState<Record<string, boolean>>({});
+  const [bulkWorldText, setBulkWorldText] = useState<Record<string, string>>({});
 
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
   const [copyrightLogs, setCopyrightLogs] = useState<CopyrightConsentLog[]>([]);
@@ -267,14 +260,34 @@ export default function OneStopStudioPage() {
   const [ifVariable, setIfVariable] = useState('');
 
   const [outlineIntent, setOutlineIntent] = useState('');
-  const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
+  const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>(createInitialOutlines);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
 
-  const [worldCharPackages, setWorldCharPackages] = useState<WorldCharacterPackage[]>([]);
-  const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
-  const [selectedPackageId, setSelectedPackageId] = useState<string | null>(null);
+  const [worldCharPackages, setWorldCharPackages] = useState<WorldCharacterPackage[]>([
+    {
+      id: 'pkg-default-1',
+      title: '기본 세계관 & 인물 세트 #1',
+      era: '근현대 / 회귀 시점',
+      environment: '권력·재계·무림의 이면이 교차하는 무대',
+      valuesAndEthos: '약육강식과 생존 본능, 계산된 복수',
+      goalAndRule: '약점을 쥐고 주도권을 빼앗을 것, 감정보다 판세를 앞세울 것',
+      characters: [
+        {
+          name: '주인공',
+          role: '주인공',
+          ageGender: '20대 중반 / 남성',
+          job: '판세를 뒤집는 전략가',
+          appearanceAndExpression: '단정한 수트 또는 검은 도포, 흔들림 없는 눈빛',
+          personality: '냉철하고 집요하며 결정적 순간에 과감함',
+          tasteAndDesire: '진실 규명과 완전한 주도권 확보',
+        },
+      ],
+    },
+  ]);
+  const [expandedPackageId, setExpandedPackageId] = useState<string | null>('pkg-default-1');
+  const [selectedPackageId, setSelectedPackageId] = useState<string | null>('pkg-default-1');
   const [isWorldCharConfirmed, setIsWorldCharConfirmed] = useState(false);
 
   const [seriesTitleCandidates, setSeriesTitleCandidates] = useState<string[]>([]);
@@ -333,7 +346,7 @@ export default function OneStopStudioPage() {
       if (typeof parsed.protagonist === 'string') setProtagonist(parsed.protagonist);
       if (typeof parsed.ifVariable === 'string') setIfVariable(parsed.ifVariable);
       if (typeof parsed.outlineIntent === 'string') setOutlineIntent(parsed.outlineIntent);
-      if (Array.isArray(parsed.outlineList)) {
+      if (Array.isArray(parsed.outlineList) && parsed.outlineList.length > 0) {
         setOutlineList(parsed.outlineList as ChapterOutlineItem[]);
       }
       if (typeof parsed.outlineVersion === 'number') setOutlineVersion(parsed.outlineVersion);
@@ -341,7 +354,7 @@ export default function OneStopStudioPage() {
       if (typeof parsed.isOutlineConfirmed === 'boolean') {
         setIsOutlineConfirmed(parsed.isOutlineConfirmed);
       }
-      if (Array.isArray(parsed.worldCharPackages)) {
+      if (Array.isArray(parsed.worldCharPackages) && parsed.worldCharPackages.length > 0) {
         setWorldCharPackages(parsed.worldCharPackages as WorldCharacterPackage[]);
       }
       if (typeof parsed.expandedPackageId === 'string' || parsed.expandedPackageId === null) {
@@ -393,20 +406,21 @@ export default function OneStopStudioPage() {
     []
   );
 
+  // 구글 드라이브 프로젝트키 전체 일괄 불러오기 (현재 보고 있는 장 유지)
   const handleBatchLoadedFromDrive = useCallback(
     (loaded: ProjectBatchBundle, keepChapter: number) => {
       if (typeof loaded.genre === 'string') setGenre(loaded.genre);
       if (typeof loaded.protagonist === 'string') setProtagonist(loaded.protagonist);
       if (typeof loaded.ifVariable === 'string') setIfVariable(loaded.ifVariable);
       if (typeof loaded.outlineIntent === 'string') setOutlineIntent(loaded.outlineIntent);
-      if (Array.isArray(loaded.outlineList)) {
+      if (Array.isArray(loaded.outlineList) && loaded.outlineList.length > 0) {
         setOutlineList(loaded.outlineList as ChapterOutlineItem[]);
       }
       if (typeof loaded.outlineVersion === 'number') setOutlineVersion(loaded.outlineVersion);
       if (typeof loaded.isOutlineConfirmed === 'boolean') {
         setIsOutlineConfirmed(loaded.isOutlineConfirmed);
       }
-      if (Array.isArray(loaded.worldCharPackages)) {
+      if (Array.isArray(loaded.worldCharPackages) && loaded.worldCharPackages.length > 0) {
         setWorldCharPackages(loaded.worldCharPackages as WorldCharacterPackage[]);
       }
       if (typeof loaded.selectedPackageId === 'string' || loaded.selectedPackageId === null) {
@@ -576,66 +590,17 @@ export default function OneStopStudioPage() {
     videoClipsByScene,
   ]);
 
-  useEffect(() => {
-    if (!isHydrated) return;
-    const hasStoryContext =
-      outlineList.length > 0 ||
-      Object.keys(chapterArchive).length > 0 ||
-      novelContent.trim().length > 0;
-    if (!hasStoryContext) return;
-
-    const derivedChars = extractCharactersFromContext({
-      protagonistSetting: protagonist,
-      genre,
-      outlines: outlineList,
-      archive: chapterArchive,
-      currentNovel: novelContent,
-    });
-
-    setWorldCharPackages((prev) => {
-      if (prev.length === 0) {
-        const autoPkg: WorldCharacterPackage = {
-          id: 'auto-derived-pkg',
-          title: `${selectedSeriesTitle || genre} · 주요 인물 시트`,
-          era: '현재 서사 시대',
-          environment: '전체 목차 및 회차 무대',
-          valuesAndEthos: '갈등과 반전이 교차하는 서사 규칙',
-          goalAndRule: '확정된 목차와 회차 전개 기준 준수',
-          characters: derivedChars,
-        };
-        setSelectedPackageId((curr) => curr || autoPkg.id);
-        setExpandedPackageId((curr) => curr || autoPkg.id);
-        return [autoPkg];
-      }
-
-      return prev.map((pkg) => {
-        if (Array.isArray(pkg.characters) && pkg.characters.length > 0) {
-          return pkg;
-        }
-        return {
-          ...pkg,
-          characters: derivedChars,
-        };
-      });
-    });
-  }, [isHydrated, outlineList, chapterArchive, novelContent, protagonist, genre, selectedSeriesTitle]);
-
   const openFriendlyPopup = (
-    rawMessage: string,
-    tierAtError: ModelTier,
-    retryAction?: (overrideTier?: ModelTier) => Promise<void> | void,
-    customTitle?: string,
+    message: string,
+    customTitle = '💬 안내해 드릴 말씀이 있어요',
     authUrl?: string | null
   ) => {
-    const busy = isBusyOrTimeoutError(rawMessage);
     setModalState({
       isOpen: true,
-      title:
-        customTitle ||
-        (busy ? '✨ 창작 엔진이 요청 한도·속도를 조절 중이에요' : '💬 안내해 드릴 말씀이 있어요'),
-      message: formatFriendlyErrorMessage(rawMessage, tierAtError),
-      suggestedTiers: busy ? getSuggestedTiersForError(tierAtError) : [],
-      retryAction: retryAction || null,
+      title: customTitle,
+      message,
+      suggestedTiers: [],
+      retryAction: null,
       authUrl: authUrl || null,
     });
   };
@@ -646,15 +611,6 @@ export default function OneStopStudioPage() {
 
   const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
     setActiveStage(targetStage);
-    if (viewLayout === 'SPLIT_2') {
-      if (targetStage === 'STORYBOARD' && split2Pair === 'NOVEL_VIDEO') {
-        setSplit2Pair('NOVEL_STORYBOARD');
-      } else if (targetStage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
-        setSplit2Pair('NOVEL_VIDEO');
-      } else if (targetStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
-        setSplit2Pair('NOVEL_STORYBOARD');
-      }
-    }
   };
 
   const handleApplyProjectKey = () => {
@@ -675,6 +631,92 @@ export default function OneStopStudioPage() {
   const handleConnectGoogleDrive = () => {
     const keyState = encodeURIComponent(projectKey12 || 'STUDIO');
     window.location.href = `/api/drive/auth?state=${keyState}`;
+  };
+
+  const handleOutlineItemChange = (
+    chNum: number,
+    field: 'title' | 'summary',
+    value: string
+  ) => {
+    setOutlineList((prev) =>
+      prev.map((item) => (item.chapter === chNum ? { ...item, [field]: value } : item))
+    );
+    setIsOutlineConfirmed(false);
+  };
+
+  const handleApplyBulkOutline = () => {
+    if (!bulkOutlineText.trim()) return;
+    const merged = parseBulkOutlineText(bulkOutlineText, outlineList, TOTAL_CHAPTERS);
+    setOutlineList(merged);
+    setOutlineVersion((prev) => prev + 1);
+    setShowOutlineList(true);
+    setIsOutlineConfirmed(false);
+    setShowBulkOutlineBox(false);
+    setDriveNotice('1~30장 목차 일괄 붙여넣기가 반영되었습니다.');
+  };
+
+  const handleDownloadOutline = () => {
+    const ext = outlineExportFormat === 'MD' ? 'md' : 'txt';
+    const content = outlineList
+      .map((item) =>
+        outlineExportFormat === 'MD'
+          ? `### 제${item.chapter}장 ${item.title}\n${item.summary || ''}`
+          : `제${item.chapter}장 | ${item.title} | ${item.summary || ''}`
+      )
+      .join('\n\n');
+    triggerFileDownload(`30장_인덱스_목차.${ext}`, content, outlineExportFormat);
+  };
+
+  const handleAddWorldPackage = () => {
+    const nextNum = worldCharPackages.length + 1;
+    const newId = `pkg-${Date.now()}`;
+    const nextPkg: WorldCharacterPackage = {
+      id: newId,
+      title: `세계관 & 인물 세트 #${nextNum}`,
+      era: '',
+      environment: '',
+      valuesAndEthos: '',
+      goalAndRule: '',
+      characters: [
+        {
+          name: `인물 ${nextNum}`,
+          role: '주요 인물',
+          ageGender: '',
+          job: '',
+          appearanceAndExpression: '',
+          personality: '',
+          tasteAndDesire: '',
+        },
+      ],
+    };
+    setWorldCharPackages((prev) => [...prev, nextPkg]);
+    setExpandedPackageId(newId);
+    setSelectedPackageId(newId);
+    setIsWorldCharConfirmed(false);
+  };
+
+  const handleUpdateWorldPackage = (
+    pkgId: string,
+    field: keyof WorldCharacterPackage,
+    value: string
+  ) => {
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => (pkg.id === pkgId ? { ...pkg, [field]: value } : pkg))
+    );
+    setIsWorldCharConfirmed(false);
+  };
+
+  const handleApplyBulkWorldview = (pkgId: string) => {
+    const raw = (bulkWorldText[pkgId] || '').trim();
+    if (!raw) return;
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) =>
+        pkg.id === pkgId ? { ...pkg, ...parseBulkWorldviewText(raw, pkg) } : pkg
+      )
+    );
+    setShowBulkWorldBox((prev) => ({ ...prev, [pkgId]: false }));
+    setIsWorldCharConfirmed(false);
+    setDriveNotice('세계관 일괄 붙여넣기가 반영되었습니다.');
   };
 
   const handleSelectChapter = (targetCh: number) => {
@@ -702,33 +744,24 @@ export default function OneStopStudioPage() {
     if (copyrightChoice === 'NO') {
       openFriendlyPopup(
         "직접 작성·변경·외부 원고 저작권 책임 확인에 '아니오'를 체크하시면 서비스를 이용에 제한이 있습니다",
-        selectedTier,
-        undefined,
         '🚫 서비스 이용 제한 안내'
       );
       return;
     }
-
     if (copyrightChoice !== 'YES') {
       openFriendlyPopup(
         '아직 직접 작성·변경·외부 원고 저작권 책임 확인을 체크하지 않으셨으니 체크 먼저 부탁드립니다',
-        selectedTier,
-        undefined,
         '🛡️ 저작권 책임 확인 필요'
       );
       return;
     }
-
     if (!novelContent.trim()) {
       openFriendlyPopup(
         `${currentChapter}장 본문이 비어 있습니다. 원고를 작성하거나 불러온 뒤 확정해 주세요.`,
-        selectedTier,
-        undefined,
         '📝 본문 확인 필요'
       );
       return;
     }
-
     saveChapterToArchive(currentChapter, novelContent, chapterVersion, true);
     setDriveNotice(`제${currentChapter}장 원고가 확정되었습니다.`);
   };
@@ -736,8 +769,7 @@ export default function OneStopStudioPage() {
   const handleDownloadChapter = () => {
     const titlePart = selectedSeriesTitle ? `${selectedSeriesTitle}_` : '';
     const ext = novelExportFormat === 'MD' ? 'md' : 'txt';
-    const fileName = `${titlePart}제${currentChapter}장.${ext}`;
-    triggerFileDownload(fileName, novelContent, novelExportFormat);
+    triggerFileDownload(`${titlePart}제${currentChapter}장.${ext}`, novelContent, novelExportFormat);
   };
 
   const handleCopyChapter = async () => {
@@ -753,271 +785,3 @@ export default function OneStopStudioPage() {
   const batchBundle: ProjectBatchBundle = {
     genre,
     protagonist,
-    ifVariable,
-    outlineIntent,
-    outlineList,
-    outlineVersion,
-    showOutlineList,
-    isOutlineConfirmed,
-    worldCharPackages,
-    expandedPackageId,
-    selectedPackageId,
-    isWorldCharConfirmed,
-    seriesTitleCandidates,
-    selectedSeriesTitle,
-    customTitleInput,
-    isCustomTitleMode,
-    isSeriesTitleConfirmed,
-    novelContent,
-    chapterArchive,
-    storyboards,
-    selectedSceneIdx,
-    videoClipsByScene,
-  };
-
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
-      <div className="mx-auto max-w-6xl space-y-4">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <div>
-            <h1 className="text-xl font-bold text-white">엔스튜디오 (STUDIO-V1)</h1>
-            <p className="text-xs text-slate-400">
-              프로젝트키 기준 전체 일괄 저장 · 일괄 불러오기 · 구글 드라이브 오토세이브
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleOpenStudioFromHeader('NOVEL')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeStage === 'NOVEL'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              1단계: 원고 스튜디오
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenStudioFromHeader('STORYBOARD')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeStage === 'STORYBOARD'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              2단계: 웹툰 스튜디오
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenStudioFromHeader('VIDEO')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeStage === 'VIDEO'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              3단계: 숏폼 스튜디오
-            </button>
-            <button
-              type="button"
-              onClick={handleConnectGoogleDrive}
-              className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500"
-            >
-              {driveConnected ? '구글 드라이브 연결됨' : '구글 드라이브 연결'}
-            </button>
-          </div>
-        </header>
-
-        <section className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3">
-          <span className="text-xs font-semibold text-slate-300">프로젝트키</span>
-          <input
-            type="text"
-            value={projectKeyInput}
-            onChange={(e) => setProjectKeyInput(e.target.value)}
-            placeholder="예: ABCD-1234-EFGH"
-            className="w-48 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-blue-500 focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={handleApplyProjectKey}
-            className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            키 적용
-          </button>
-          <button
-            type="button"
-            onClick={handleCreateNewProjectKey}
-            className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            새 키 발급
-          </button>
-          <span className="ml-auto text-xs text-slate-400">
-            활성 키: <strong className="text-slate-200">{projectKey12 || '-'}</strong>
-          </span>
-        </section>
-
-        <DriveBatchAutoSave
-          projectKey={projectKey12}
-          activeChapter={currentChapter}
-          enabled={driveConnected}
-          bundle={batchBundle}
-          onBatchLoaded={handleBatchLoadedFromDrive}
-          onStatusChange={(msg) => setDriveNotice(msg)}
-        />
-
-        {driveNotice && (
-          <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-amber-300">
-            {driveNotice}
-          </div>
-        )}
-
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3 text-xs">
-          <span className="text-slate-300">
-            직접 작성·변경·외부 원고 저작권 책임 확인:
-          </span>
-          <div className="flex items-center gap-4">
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="radio"
-                name="copyrightChoice"
-                checked={copyrightChoice === 'YES'}
-                onChange={() => {
-                  setCopyrightChoice('YES');
-                  setCopyrightLogs((prev) => [
-                    {
-                      agreed: true,
-                      agreedAt: new Date().toISOString().replace('T', ' ').slice(0, 19),
-                      sourceLabel: '직접 체크 동의',
-                      charCount: novelContent.length,
-                    },
-                    ...prev,
-                  ]);
-                }}
-              />
-              <span>예 (책임 확인)</span>
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
-              <input
-                type="radio"
-                name="copyrightChoice"
-                checked={copyrightChoice === 'NO'}
-                onChange={() => {
-                  setCopyrightChoice('NO');
-                  openFriendlyPopup(
-                    "직접 작성·변경·외부 원고 저작권 책임 확인에 '아니오'를 체크하시면 서비스를 이용에 제한이 있습니다",
-                    selectedTier,
-                    undefined,
-                    '🚫 서비스 이용 제한 안내'
-                  );
-                }}
-              />
-              <span>아니오</span>
-            </label>
-          </div>
-        </section>
-
-        <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-bold text-white">제{currentChapter}장 원고</span>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-                저장된 장 수: {Object.keys(chapterArchive).length}개
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyChapter}
-                className="rounded bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
-              >
-                {copiedNovel ? '복사됨' : '복사'}
-              </button>
-              <select
-                value={novelExportFormat}
-                onChange={(e) => setNovelExportFormat(e.target.value as ExportFormat)}
-                className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
-              >
-                <option value="TXT">TXT</option>
-                <option value="MD">MD</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleDownloadChapter}
-                className="rounded bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
-              >
-                다운로드
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmChapter}
-                className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500"
-              >
-                제{currentChapter}장 확정
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1">
-            {Array.from({ length: TOTAL_CHAPTERS }, (_, idx) => idx + 1).map((ch) => {
-              const isSelected = ch === currentChapter;
-              const hasSavedText = Boolean(chapterArchive[ch]?.content?.trim());
-              return (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => handleSelectChapter(ch)}
-                  className={`h-7 min-w-[2.25rem] rounded px-1.5 text-xs font-medium transition ${
-                    isSelected
-                      ? 'bg-blue-600 text-white'
-                      : hasSavedText
-                      ? 'border border-emerald-700/60 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/60'
-                      : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
-                  }`}
-                >
-                  {ch}장
-                </button>
-              );
-            })}
-          </div>
-
-          <textarea
-            value={novelContent}
-            onChange={(e) => handleCurrentChapterTextChange(e.target.value)}
-            placeholder={`제${currentChapter}장 본문을 입력하거나 불러오세요.`}
-            rows={14}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm leading-relaxed text-slate-100 focus:border-blue-500 focus:outline-none"
-          />
-        </section>
-      </div>
-
-      {modalState.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100">
-            <h2 className="text-base font-bold text-white">{modalState.title}</h2>
-            <p className="text-sm leading-relaxed text-slate-300">{modalState.message}</p>
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
-              {modalState.authUrl && (
-                <a
-                  href={modalState.authUrl}
-                  className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-500"
-                >
-                  구글 인증 진행
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={closeFriendlyPopup}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-              >
-                닫기
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
