@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 export const runtime = 'edge';
 
 function readEnv(req: NextRequest, key: string): string | undefined {
-  if (process.env?.[key]) return String(process.env[key]).trim();
+  if (typeof process !== 'undefined' && process.env && process.env[key]) {
+    return String(process.env[key]).trim();
+  }
 
   const g = globalThis as any;
   if (g?.[key]) return String(g[key]).trim();
@@ -22,9 +24,14 @@ function readEnv(req: NextRequest, key: string): string | undefined {
   return undefined;
 }
 
-function errorRedirect(origin: string, reason: string) {
-  return NextResponse.redirect(
-    `${origin}/?drive=error&reason=${encodeURIComponent(reason)}`
+function debugFail(step: string, detail: Record<string, unknown>) {
+  return NextResponse.json(
+    {
+      ok: false,
+      step,
+      ...detail,
+    },
+    { status: 500 }
   );
 }
 
@@ -34,11 +41,13 @@ export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
 
   if (error) {
-    return errorRedirect(origin, `oauth_${error}`);
+    return debugFail('oauth_query_error', { error });
   }
 
   if (!code) {
-    return errorRedirect(origin, 'missing_code');
+    return debugFail('missing_code', {
+      queryKeys: Array.from(req.nextUrl.searchParams.keys()),
+    });
   }
 
   const clientId = readEnv(req, 'GOOGLE_CLIENT_ID');
@@ -46,14 +55,21 @@ export async function GET(req: NextRequest) {
   const redirectUri =
     readEnv(req, 'GOOGLE_REDIRECT_URI') || `${origin}/api/drive/callback`;
 
-  if (!clientId && !clientSecret) {
-    return errorRedirect(origin, 'missing_id_and_secret');
-  }
-  if (!clientId) {
-    return errorRedirect(origin, 'missing_client_id');
-  }
-  if (!clientSecret) {
-    return errorRedirect(origin, 'missing_client_secret');
+  const envKeysFound =
+    typeof process !== 'undefined' && process.env
+      ? Object.keys(process.env).filter((k) =>
+          ['GOOGLE_', 'SERVICE_', 'NEXT_', 'CF_'].some((p) => k.startsWith(p))
+        )
+      : [];
+
+  if (!clientId || !clientSecret) {
+    return debugFail('missing_google_env', {
+      hasClientId: Boolean(clientId),
+      hasClientSecret: Boolean(clientSecret),
+      clientIdPrefix: clientId ? clientId.slice(0, 12) : null,
+      redirectUri,
+      envKeysFound,
+    });
   }
 
   try {
@@ -71,8 +87,12 @@ export async function GET(req: NextRequest) {
 
     const tokens = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !tokens.access_token) {
-      const googleErr = tokens?.error || `http_${tokenRes.status}`;
-      return errorRedirect(origin, `token_${googleErr}`);
+      return debugFail('google_token_exchange_failed', {
+        status: tokenRes.status,
+        redirectUri,
+        googleError: tokens?.error || null,
+        googleErrorDescription: tokens?.error_description || null,
+      });
     }
 
     const res = NextResponse.redirect(`${origin}/?drive=connected`);
@@ -98,6 +118,8 @@ export async function GET(req: NextRequest) {
 
     return res;
   } catch (err: any) {
-    return errorRedirect(origin, `exception_${err?.message || 'unknown'}`);
+    return debugFail('token_fetch_exception', {
+      message: err?.message || String(err),
+    });
   }
 }
