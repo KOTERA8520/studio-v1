@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+export const runtime = 'edge';
+
 async function getValidAccessToken(req: NextRequest) {
   let accessToken = req.cookies.get('nstudio_gdrive_access')?.value;
   const refreshToken = req.cookies.get('nstudio_gdrive_refresh')?.value;
