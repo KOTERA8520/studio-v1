@@ -3,8 +3,8 @@ import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
-const DRIVE_FILES_API = '[https://www.googleapis.com/drive/v3/files](https://www.googleapis.com/drive/v3/files)';
-const DRIVE_UPLOAD_API = '[https://www.googleapis.com/upload/drive/v3/files](https://www.googleapis.com/upload/drive/v3/files)';
+const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 const ROOT_APP_FOLDER_NAME = 'N스튜디오';
 
 function sanitizeFolderName(raw?: string): string {
@@ -21,11 +21,17 @@ function escapeDriveQueryValue(val: string): string {
 
 async function refreshAccessToken(refreshToken: string): Promise<string | null> {
   const clientId =
-    process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    process.env.GOOGLE_CLIENT_ID ||
+    process.env.GDRIVE_CLIENT_ID ||
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+  const clientSecret =
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.GDRIVE_CLIENT_SECRET ||
+    process.env.GOOGLE_OAUTH_SECRET;
+
   if (!clientId || !clientSecret || !refreshToken) return null;
 
-  const res = await fetch('[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)', {
+  const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -69,6 +75,7 @@ async function getValidDriveToken(req: NextRequest): Promise<{
     cookieStore.get(name)?.value || rawCookies[name] || '';
 
   let token =
+    readVal('nstudio_gdrive_access') ||
     readVal('nstudio_drive_token') ||
     readVal('google_drive_access_token') ||
     readVal('drive_access_token') ||
@@ -76,6 +83,7 @@ async function getValidDriveToken(req: NextRequest): Promise<{
     null;
 
   const refreshToken =
+    readVal('nstudio_gdrive_refresh') ||
     readVal('nstudio_drive_refresh_token') ||
     readVal('google_drive_refresh_token') ||
     readVal('drive_refresh_token') ||
@@ -255,6 +263,7 @@ export async function POST(req: NextRequest) {
     );
 
     const folderPath = `${ROOT_APP_FOLDER_NAME} / ${projectFolderName}`;
+    const isSecure = req.nextUrl.origin.startsWith('https://');
     const response = NextResponse.json({
       success: true,
       parentFolderName: ROOT_APP_FOLDER_NAME,
@@ -266,10 +275,17 @@ export async function POST(req: NextRequest) {
     });
 
     if (refreshedToken) {
+      response.cookies.set('nstudio_gdrive_access', refreshedToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isSecure,
+        path: '/',
+        maxAge: 3500,
+      });
       response.cookies.set('nstudio_drive_token', refreshedToken, {
         httpOnly: true,
         sameSite: 'lax',
-        secure: true,
+        secure: isSecure,
         path: '/',
         maxAge: 3500,
       });
