@@ -103,7 +103,7 @@ async function findOrCreateFolder(
   token: string,
   folderName: string,
   parentId?: string
-): Promise<string> {
+): Promise<{ id: string; created: boolean }> {
   const safeName = escapeDriveQueryValue(folderName);
   const clauses = [
     `name = '${safeName}'`,
@@ -112,11 +112,13 @@ async function findOrCreateFolder(
   ];
   if (parentId) {
     clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
+  } else {
+    clauses.push(`'root' in parents`);
   }
 
   const query = encodeURIComponent(clauses.join(' and '));
   const searchRes = await fetch(
-    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name)&spaces=drive`,
+    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,parents)&pageSize=10`,
     {
       headers: { Authorization: `Bearer ${token}` },
     }
@@ -126,19 +128,17 @@ async function findOrCreateFolder(
     const searchJson = await searchRes.json().catch(() => null);
     const existing = searchJson?.files?.[0];
     if (existing?.id) {
-      return existing.id;
+      return { id: existing.id, created: false };
     }
   }
 
   const metadata: Record<string, any> = {
     name: folderName,
     mimeType: 'application/vnd.google-apps.folder',
+    parents: [parentId || 'root'],
   };
-  if (parentId) {
-    metadata.parents = [parentId];
-  }
 
-  const createRes = await fetch(`${DRIVE_FILES_API}?fields=id,name`, {
+  const createRes = await fetch(`${DRIVE_FILES_API}?fields=id,name,parents`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -149,11 +149,14 @@ async function findOrCreateFolder(
 
   if (!createRes.ok) {
     const errText = await createRes.text().catch(() => '');
-    throw new Error(`구글 드라이브 폴더 생성 실패: ${errText || createRes.status}`);
+    throw new Error(`구글 드라이브 폴더(${folderName}) 생성 실패: ${errText || createRes.status}`);
   }
 
   const created = await createRes.json();
-  return created.id;
+  if (!created?.id) {
+    throw new Error(`구글 드라이브 폴더(${folderName}) ID가 반환되지 않았습니다.`);
+  }
+  return { id: created.id, created: true };
 }
 
 async function upsertJsonFileInFolder(
@@ -162,12 +165,16 @@ async function upsertJsonFileInFolder(
   fileName: string,
   contentStr: string
 ) {
+  if (!parentFolderId) {
+    throw new Error('대상 프로젝트 폴더 ID가 없어 파일을 저장할 수 없습니다.');
+  }
+
   const safeFile = escapeDriveQueryValue(fileName);
   const q = encodeURIComponent(
     `name = '${safeFile}' and '${escapeDriveQueryValue(parentFolderId)}' in parents and trashed = false`
   );
 
-  const findRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=id,name`, {
+  const findRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=id,name,parents`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const findJson = findRes.ok ? await findRes.json().catch(() => null) : null;
@@ -190,8 +197,8 @@ async function upsertJsonFileInFolder(
     `--${boundary}--`;
 
   const uploadUrl = existingFileId
-    ? `${DRIVE_UPLOAD_API}/${existingFileId}?uploadType=multipart`
-    : `${DRIVE_UPLOAD_API}?uploadType=multipart`;
+    ? `${DRIVE_UPLOAD_API}/${existingFileId}?uploadType=multipart&fields=id,name,parents`
+    : `${DRIVE_UPLOAD_API}?uploadType=multipart&fields=id,name,parents`;
 
   const uploadRes = await fetch(uploadUrl, {
     method: existingFileId ? 'PATCH' : 'POST',
@@ -235,11 +242,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rootFolderId = await findOrCreateFolder(token, ROOT_APP_FOLDER_NAME);
-    const projectSubFolderId = await findOrCreateFolder(
+    const rootFolder = await findOrCreateFolder(token, ROOT_APP_FOLDER_NAME);
+    const projectSubFolder = await findOrCreateFolder(
       token,
       projectFolderName,
-      rootFolderId
+      rootFolder.id
     );
 
     const fileName = `${projectFolderName}_workspace.json`;
@@ -247,6 +254,9 @@ export async function POST(req: NextRequest) {
       {
         projectTitle: projectFolderName,
         projectId: body?.projectId || body?.projectKey || null,
+        folderPath: `${ROOT_APP_FOLDER_NAME} / ${projectFolderName}`,
+        rootFolderId: rootFolder.id,
+        projectFolderId: projectSubFolder.id,
         fileLabel: body?.fileLabel || '저장',
         savedAt: body?.savedAt || new Date().toISOString(),
         snapshot: body?.snapshot || body,
@@ -257,7 +267,7 @@ export async function POST(req: NextRequest) {
 
     const uploaded = await upsertJsonFileInFolder(
       token,
-      projectSubFolderId,
+      projectSubFolder.id,
       fileName,
       serialized
     );
@@ -269,9 +279,11 @@ export async function POST(req: NextRequest) {
       parentFolderName: ROOT_APP_FOLDER_NAME,
       folderName: projectFolderName,
       folderPath,
-      folderId: projectSubFolderId,
+      rootFolderId: rootFolder.id,
+      folderId: projectSubFolder.id,
       fileName,
       fileId: uploaded?.id || null,
+      fileParents: uploaded?.parents || [projectSubFolder.id],
     });
 
     if (refreshedToken) {
