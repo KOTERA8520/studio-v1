@@ -65,6 +65,7 @@ interface FriendlyModalState {
   message: string;
   suggestedTiers: ModelTier[];
   retryAction: ((overrideTier?: ModelTier) => Promise<void> | void) | null;
+  authUrl?: string | null;
 }
 
 const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
@@ -384,6 +385,7 @@ export default function OneStopStudioPage() {
   const [projectKey12, setProjectKey12] = useState('');
   const [projectKeyInput, setProjectKeyInput] = useState('');
   const [driveConnected, setDriveConnected] = useState(false);
+  const [isDriveSyncing, setIsDriveSyncing] = useState(false);
   const [driveNotice, setDriveNotice] = useState('');
   const [lastDriveSavedLabel, setLastDriveSavedLabel] = useState('');
 
@@ -422,6 +424,7 @@ export default function OneStopStudioPage() {
     message: '',
     suggestedTiers: [],
     retryAction: null,
+    authUrl: null,
   });
 
   const [genre, setGenre] = useState('회귀/판타지 무협');
@@ -430,14 +433,14 @@ export default function OneStopStudioPage() {
   );
   const [ifVariable, setIfVariable] = useState('');
 
-  // 1관문: 1~30장 인덱스(목차)
+  // 1~30장 인덱스(목차)
   const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
 
-  // 2관문: 세계관 + 캐릭터 통합 세트
+  // 세계관 + 캐릭터 통합 세트
   const [worldCharPackages, setWorldCharPackages] = useState<WorldCharacterPackage[]>([]);
   const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
   const [selectedPackageId, setSelectedPackageId] = useState<string | null>(null);
@@ -461,6 +464,57 @@ export default function OneStopStudioPage() {
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
 
+  const applyProjectSnapshot = (parsed: any, overrideKey?: string) => {
+    const resolvedKey = overrideKey || parsed.projectKey12 || projectKey12;
+    if (resolvedKey) {
+      setProjectKey12(resolvedKey);
+      setProjectKeyInput(resolvedKey);
+    }
+    if (typeof parsed.driveConnected === 'boolean') setDriveConnected(parsed.driveConnected);
+    if (parsed.selectedTier) setSelectedTier(parsed.selectedTier);
+    if (parsed.activeStage) setActiveStage(parsed.activeStage);
+    if (parsed.viewLayout) setViewLayout(parsed.viewLayout);
+    if (parsed.split2Pair) setSplit2Pair(parsed.split2Pair);
+    if (parsed.genre) setGenre(parsed.genre);
+    if (parsed.protagonist) setProtagonist(parsed.protagonist);
+    if (typeof parsed.ifVariable === 'string') setIfVariable(parsed.ifVariable);
+    if (typeof parsed.outlineIntent === 'string') setOutlineIntent(parsed.outlineIntent);
+    if (Array.isArray(parsed.outlineList)) setOutlineList(parsed.outlineList);
+    if (typeof parsed.outlineVersion === 'number') setOutlineVersion(parsed.outlineVersion);
+    if (typeof parsed.showOutlineList === 'boolean') setShowOutlineList(parsed.showOutlineList);
+    if (typeof parsed.isOutlineConfirmed === 'boolean')
+      setIsOutlineConfirmed(parsed.isOutlineConfirmed);
+    if (Array.isArray(parsed.worldCharPackages)) setWorldCharPackages(parsed.worldCharPackages);
+    if (typeof parsed.expandedPackageId === 'string' || parsed.expandedPackageId === null)
+      setExpandedPackageId(parsed.expandedPackageId);
+    if (typeof parsed.selectedPackageId === 'string' || parsed.selectedPackageId === null)
+      setSelectedPackageId(parsed.selectedPackageId);
+    if (typeof parsed.isWorldCharConfirmed === 'boolean')
+      setIsWorldCharConfirmed(parsed.isWorldCharConfirmed);
+    if (Array.isArray(parsed.seriesTitleCandidates))
+      setSeriesTitleCandidates(parsed.seriesTitleCandidates);
+    if (typeof parsed.selectedSeriesTitle === 'string')
+      setSelectedSeriesTitle(parsed.selectedSeriesTitle);
+    if (typeof parsed.customTitleInput === 'string') setCustomTitleInput(parsed.customTitleInput);
+    if (typeof parsed.isCustomTitleMode === 'boolean')
+      setIsCustomTitleMode(parsed.isCustomTitleMode);
+    if (typeof parsed.isSeriesTitleConfirmed === 'boolean')
+      setIsSeriesTitleConfirmed(parsed.isSeriesTitleConfirmed);
+    if (typeof parsed.currentChapter === 'number') setCurrentChapter(parsed.currentChapter);
+    if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
+    if (typeof parsed.novelContent === 'string') setNovelContent(parsed.novelContent);
+    if (parsed.chapterArchive && typeof parsed.chapterArchive === 'object') {
+      setChapterArchive(parsed.chapterArchive);
+    }
+    if (parsed.copyrightChoice === 'YES' || parsed.copyrightChoice === 'NO') {
+      setCopyrightChoice(parsed.copyrightChoice);
+    }
+    if (Array.isArray(parsed.copyrightLogs)) setCopyrightLogs(parsed.copyrightLogs);
+    if (parsed.storyboards) setStoryboards(parsed.storyboards);
+    if (typeof parsed.selectedSceneIdx === 'number') setSelectedSceneIdx(parsed.selectedSceneIdx);
+    if (parsed.videoClipsByScene) setVideoClipsByScene(parsed.videoClipsByScene);
+  };
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -474,52 +528,7 @@ export default function OneStopStudioPage() {
           setProjectKey12(initialKey);
           setProjectKeyInput(initialKey);
         }
-        if (typeof parsed.driveConnected === 'boolean')
-          setDriveConnected(parsed.driveConnected);
-        if (parsed.selectedTier) setSelectedTier(parsed.selectedTier);
-        if (parsed.activeStage) setActiveStage(parsed.activeStage);
-        if (parsed.viewLayout) setViewLayout(parsed.viewLayout);
-        if (parsed.split2Pair) setSplit2Pair(parsed.split2Pair);
-        if (parsed.genre) setGenre(parsed.genre);
-        if (parsed.protagonist) setProtagonist(parsed.protagonist);
-        if (typeof parsed.ifVariable === 'string') setIfVariable(parsed.ifVariable);
-        if (typeof parsed.outlineIntent === 'string') setOutlineIntent(parsed.outlineIntent);
-        if (Array.isArray(parsed.outlineList)) setOutlineList(parsed.outlineList);
-        if (typeof parsed.outlineVersion === 'number') setOutlineVersion(parsed.outlineVersion);
-        if (typeof parsed.showOutlineList === 'boolean') setShowOutlineList(parsed.showOutlineList);
-        if (typeof parsed.isOutlineConfirmed === 'boolean')
-          setIsOutlineConfirmed(parsed.isOutlineConfirmed);
-        if (Array.isArray(parsed.worldCharPackages))
-          setWorldCharPackages(parsed.worldCharPackages);
-        if (typeof parsed.expandedPackageId === 'string' || parsed.expandedPackageId === null)
-          setExpandedPackageId(parsed.expandedPackageId);
-        if (typeof parsed.selectedPackageId === 'string' || parsed.selectedPackageId === null)
-          setSelectedPackageId(parsed.selectedPackageId);
-        if (typeof parsed.isWorldCharConfirmed === 'boolean')
-          setIsWorldCharConfirmed(parsed.isWorldCharConfirmed);
-        if (Array.isArray(parsed.seriesTitleCandidates))
-          setSeriesTitleCandidates(parsed.seriesTitleCandidates);
-        if (typeof parsed.selectedSeriesTitle === 'string')
-          setSelectedSeriesTitle(parsed.selectedSeriesTitle);
-        if (typeof parsed.customTitleInput === 'string')
-          setCustomTitleInput(parsed.customTitleInput);
-        if (typeof parsed.isCustomTitleMode === 'boolean')
-          setIsCustomTitleMode(parsed.isCustomTitleMode);
-        if (typeof parsed.isSeriesTitleConfirmed === 'boolean')
-          setIsSeriesTitleConfirmed(parsed.isSeriesTitleConfirmed);
-        if (typeof parsed.currentChapter === 'number') setCurrentChapter(parsed.currentChapter);
-        if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
-        if (typeof parsed.novelContent === 'string') setNovelContent(parsed.novelContent);
-        if (parsed.chapterArchive && typeof parsed.chapterArchive === 'object') {
-          setChapterArchive(parsed.chapterArchive);
-        }
-        if (parsed.copyrightChoice === 'YES' || parsed.copyrightChoice === 'NO') {
-          setCopyrightChoice(parsed.copyrightChoice);
-        }
-        if (Array.isArray(parsed.copyrightLogs)) setCopyrightLogs(parsed.copyrightLogs);
-        if (parsed.storyboards) setStoryboards(parsed.storyboards);
-        if (typeof parsed.selectedSceneIdx === 'number') setSelectedSceneIdx(parsed.selectedSceneIdx);
-        if (parsed.videoClipsByScene) setVideoClipsByScene(parsed.videoClipsByScene);
+        applyProjectSnapshot(parsed);
       } else {
         const initialKey = generateProjectKey12();
         setProjectKey12(initialKey);
@@ -532,6 +541,19 @@ export default function OneStopStudioPage() {
       setProjectKeyInput(fallbackKey);
     } finally {
       setIsHydrated(true);
+    }
+
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const driveStatus = params.get('drive');
+      if (driveStatus === 'connected') {
+        setDriveConnected(true);
+        setDriveNotice('구글 드라이브 계정이 연결되었습니다. 이제 [내 구글 드라이브에 저장]과 [불러오기]를 사용할 수 있습니다.');
+        window.history.replaceState({}, '', window.location.pathname);
+      } else if (driveStatus === 'error') {
+        setDriveNotice('구글 드라이브 인증 중 문제가 발생했습니다. 다시 시도해 주세요.');
+        window.history.replaceState({}, '', window.location.pathname);
+      }
     }
   }, []);
 
@@ -656,7 +678,8 @@ export default function OneStopStudioPage() {
     rawMessage: string,
     tierAtError: ModelTier,
     retryAction?: (overrideTier?: ModelTier) => Promise<void> | void,
-    customTitle?: string
+    customTitle?: string,
+    authUrl?: string | null
   ) => {
     const busy = isBusyOrTimeoutError(rawMessage);
     setModalState({
@@ -667,11 +690,12 @@ export default function OneStopStudioPage() {
       message: formatFriendlyErrorMessage(rawMessage, tierAtError),
       suggestedTiers: busy ? getSuggestedTiersForError(tierAtError) : [],
       retryAction: retryAction || null,
+      authUrl: authUrl || null,
     });
   };
 
   const closeFriendlyPopup = () => {
-    setModalState((prev) => ({ ...prev, isOpen: false }));
+    setModalState((prev) => ({ ...prev, isOpen: false, authUrl: null }));
   };
 
   const handleResetWorkspace = () => {
@@ -690,6 +714,7 @@ export default function OneStopStudioPage() {
       } else if (targetStage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
         setSplit2Pair('NOVEL_VIDEO');
       } else if (targetStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
+        setSplit2Pair('NOVEL_BOARD' as any);
         setSplit2Pair('NOVEL_STORYBOARD');
       }
     }
@@ -708,29 +733,155 @@ export default function OneStopStudioPage() {
     }
   };
 
-  const handleLoadProjectKey = () => {
+  const buildCurrentProjectPayload = (fileLabel: string) => ({
+    projectKey12,
+    fileLabel,
+    savedAt: new Date().toISOString(),
+    snapshot: {
+      projectKey12,
+      selectedTier,
+      activeStage,
+      viewLayout,
+      split2Pair,
+      genre,
+      protagonist,
+      ifVariable,
+      outlineIntent,
+      outlineList,
+      outlineVersion,
+      showOutlineList,
+      isOutlineConfirmed,
+      worldCharPackages,
+      expandedPackageId,
+      selectedPackageId,
+      isWorldCharConfirmed,
+      seriesTitleCandidates,
+      selectedSeriesTitle,
+      customTitleInput,
+      isCustomTitleMode,
+      isSeriesTitleConfirmed,
+      currentChapter,
+      chapterVersion,
+      novelContent,
+      chapterArchive,
+      copyrightChoice,
+      copyrightLogs,
+      storyboards,
+      selectedSceneIdx,
+      videoClipsByScene,
+    },
+  });
+
+  const handleLoadProjectKey = async () => {
     const cleaned = projectKeyInput.trim().toUpperCase();
     if (!cleaned) return;
     setProjectKey12(cleaned);
-    openFriendlyPopup(
-      `프로젝트 키 [${cleaned}]가 활성화되었습니다. 서버 저장소 연동 시 해당 키의 작업 데이터가 불러와집니다.`,
-      selectedTier,
-      undefined,
-      '🔑 프로젝트 키 적용'
-    );
+    setIsDriveSyncing(true);
+
+    try {
+      const res = await fetch(`/api/drive/load?key=${encodeURIComponent(cleaned)}`, {
+        method: 'GET',
+      });
+      const json = await res.json().catch(() => null);
+
+      if (res.status === 401 || json?.needAuth) {
+        setDriveConnected(false);
+        openFriendlyPopup(
+          `프로젝트 키 [${cleaned}]의 구글 드라이브 데이터를 불러오려면 먼저 구글 드라이브 인증이 필요합니다.`,
+          selectedTier,
+          undefined,
+          '🔐 구글 드라이브 인증 필요',
+          json?.authUrl || `/api/drive/auth?state=${encodeURIComponent(cleaned)}`
+        );
+        return;
+      }
+
+      if (res.ok && json?.success && json?.snapshot) {
+        setDriveConnected(true);
+        applyProjectSnapshot(json.snapshot, cleaned);
+        const nowTime = new Date().toLocaleTimeString('ko-KR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setLastDriveSavedLabel(`불러옴 (${cleaned} · ${nowTime})`);
+        setDriveNotice(`구글 드라이브에서 프로젝트 키 [${cleaned}] 데이터를 불러왔습니다.`);
+        return;
+      }
+
+      setDriveNotice(
+        json?.message ||
+          `프로젝트 키 [${cleaned}]가 활성화되었습니다. 구글 드라이브에 저장된 항목이 있으면 연동 후 불러옵니다.`
+      );
+    } catch {
+      setDriveNotice(
+        `프로젝트 키 [${cleaned}]가 활성화되었습니다. 드라이브 API 라우트(/api/drive/load) 연결 시 자동 조회됩니다.`
+      );
+    } finally {
+      setIsDriveSyncing(false);
+    }
   };
 
-  const handleSaveToGoogleDrive = (fileLabel: string) => {
-    const nowTime = new Date().toLocaleTimeString('ko-KR', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    setDriveConnected(true);
-    setLastDriveSavedLabel(`${fileLabel} (미업로드·기록됨 ${nowTime})`);
-    setDriveNotice(
-      `[${fileLabel}] 항목은 아직 실제 구글 드라이브 파일로 업로드되지 않았습니다(Drive API 연동 전). 프로젝트 키 [${projectKey12}]에 연결 기록만 남겼으며, 실제 파일 보관은 [다운로드] 버튼을 이용해 주세요. (${nowTime})`
-    );
+  const handleSaveToGoogleDrive = async (fileLabel: string) => {
+    const keyToUse = (projectKey12 || projectKeyInput.trim() || generateProjectKey12()).toUpperCase();
+    if (!projectKey12) {
+      setProjectKey12(keyToUse);
+      setProjectKeyInput(keyToUse);
+    }
+
+    setIsDriveSyncing(true);
+    try {
+      const res = await fetch('/api/drive/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildCurrentProjectPayload(fileLabel)),
+      });
+      const json = await res.json().catch(() => null);
+      const nowTime = new Date().toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      if (res.status === 401 || json?.needAuth) {
+        setDriveConnected(false);
+        openFriendlyPopup(
+          `[${fileLabel}]을(를) 내 구글 드라이브에 저장하려면 구글 계정 연동이 필요합니다. 지금 구글 드라이브 인증을 진행하시겠습니까?`,
+          selectedTier,
+          undefined,
+          '☁️ 구글 드라이브 연결 안내',
+          json?.authUrl || `/api/drive/auth?state=${encodeURIComponent(keyToUse)}`
+        );
+        return;
+      }
+
+      if (res.ok && json?.success) {
+        setDriveConnected(true);
+        setLastDriveSavedLabel(`${fileLabel} · ${keyToUse} (${nowTime})`);
+        setDriveNotice(
+          `[${fileLabel}]이(가) 프로젝트 키 [${keyToUse}]로 내 구글 드라이브에 저장되었습니다. (${nowTime})`
+        );
+        return;
+      }
+
+      setLastDriveSavedLabel(`${fileLabel} (대기 기록 ${nowTime})`);
+      setDriveNotice(
+        json?.error ||
+          `[${fileLabel}] 저장 요청이 아직 드라이브 서버에 완료되지 않았습니다. 프로젝트 키 [${keyToUse}] 기록만 남겼으며 [다운로드]로도 보관할 수 있습니다. (${nowTime})`
+      );
+    } catch {
+      const nowTime = new Date().toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setLastDriveSavedLabel(`${fileLabel} (미연동 기록 ${nowTime})`);
+      setDriveNotice(
+        `[${fileLabel}] 항목은 아직 실제 구글 드라이브 파일로 업로드되지 않았습니다(/api/drive/save 연결 전). 프로젝트 키 [${keyToUse}]에 기록만 남겼으며, 실제 파일 보관은 [다운로드] 버튼을 이용해 주세요. (${nowTime})`
+      );
+    } finally {
+      setIsDriveSyncing(false);
+    }
   };
 
   const handleApplyBulkOutline = () => {
@@ -1583,9 +1734,10 @@ export default function OneStopStudioPage() {
               />
               <button
                 onClick={handleLoadProjectKey}
-                className="text-[11px] bg-amber-700 hover:bg-amber-600 text-white px-2 py-0.5 rounded font-semibold"
+                disabled={isDriveSyncing}
+                className="text-[11px] bg-amber-700 hover:bg-amber-600 text-white px-2 py-0.5 rounded font-semibold disabled:opacity-40"
               >
-                불러오기
+                {isDriveSyncing ? '조회 중...' : '불러오기'}
               </button>
               <button
                 onClick={() => copyToClipboard(projectKey12)}
@@ -1594,6 +1746,17 @@ export default function OneStopStudioPage() {
                 복사
               </button>
             </div>
+
+            <a
+              href={`/api/drive/auth?state=${encodeURIComponent(projectKey12)}`}
+              className={`text-xs px-2.5 py-1.5 rounded border font-semibold transition ${
+                driveConnected
+                  ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700'
+                  : 'bg-indigo-950/70 hover:bg-indigo-900 text-indigo-200 border-indigo-700'
+              }`}
+            >
+              {driveConnected ? '✓ 구글 드라이브 연결됨' : '구글 드라이브 연결'}
+            </a>
 
             <button
               onClick={handleResetWorkspace}
@@ -1704,7 +1867,7 @@ export default function OneStopStudioPage() {
           <span>{STAGE_MODE_GUIDES[activeStage][selectedTier]}</span>
           <div className="flex items-center gap-3 text-[11px] text-slate-400">
             {lastDriveSavedLabel && (
-              <span className="text-indigo-300">드라이브 연동 기록: {lastDriveSavedLabel}</span>
+              <span className="text-indigo-300">드라이브 상태: {lastDriveSavedLabel}</span>
             )}
             <span>
               {viewLayout === 'SINGLE'
@@ -1723,7 +1886,6 @@ export default function OneStopStudioPage() {
             onClick={() => setActiveStage('NOVEL')}
             className={`${getSectionSpanClass('NOVEL')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
           >
-            {/* 1) 좌측 고급 양장 책 표지(h-32)와 우측 박스형 스튜디오 버튼 높이/구도 대비 */}
             <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3 flex-wrap">
               <div className="flex items-center gap-3.5 min-w-0 flex-1">
                 <div className="relative shrink-0 w-24 h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2.5 flex flex-col justify-between overflow-hidden">
@@ -1791,7 +1953,6 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 회차 이동 바 */}
             <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2 flex-wrap">
               <span>
                 1장 분량: <span className="text-emerald-400 font-semibold">약 3분 영상 분량</span> · 총 {TOTAL_CHAPTERS}장 구성(약 {TOTAL_CHAPTERS * 3}분 분량)
@@ -1835,7 +1996,6 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 장르 & 주인공 기본 설정 */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
               <div className="space-y-1">
                 <label className="block text-slate-400">장르 설정</label>
@@ -1855,9 +2015,7 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 좌측: 세계관 & 캐릭터 시트 통합 패키지 / 우측: 1~30장 인덱스(목차) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-              {/* 좌측 (6칸): 세계관 & 캐릭터 시트 통합 패키지 */}
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="lg:col-span-6 border rounded-lg p-3 space-y-2.5 text-xs bg-slate-950 border-indigo-800/70"
@@ -2111,7 +2269,6 @@ export default function OneStopStudioPage() {
                 )}
               </div>
 
-              {/* 우측 (6칸): 1~30장 인덱스(목차) */}
               <div className="lg:col-span-6 bg-slate-950 border border-cyan-900/60 rounded-lg p-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="font-semibold text-cyan-300">
@@ -2251,7 +2408,6 @@ export default function OneStopStudioPage() {
                   </div>
                 )}
 
-                {/* 2) '인덱스' 글자 삭제 후 '제1장', '제2장', '제3장' ... 형태로 통일 */}
                 {outlineList.length > 0 && showOutlineList && (
                   <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
                     {outlineList.map((item) => {
@@ -2302,7 +2458,6 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 타이틀명(제목) 추천 & 확정 */}
             <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
                 <span className="font-semibold text-emerald-300">
@@ -2404,7 +2559,6 @@ export default function OneStopStudioPage() {
               </button>
             </div>
 
-            {/* 원포인트 시나리오 변경 & 회차 집필 버튼 */}
             <div className="bg-slate-950 border border-amber-900/60 rounded p-3 space-y-2 text-xs">
               <div className="font-semibold text-amber-400">⚡ 원포인트 시나리오 변경</div>
               <input
@@ -2445,7 +2599,6 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 외부 원고 불러오기 및 저작권 법적 책임 동의 바 */}
             <div
               onClick={(e) => e.stopPropagation()}
               className="bg-slate-950 border border-slate-800 rounded p-3 space-y-2 text-xs"
@@ -2521,7 +2674,6 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            {/* 본문 복사 / 다운로드 / 내 구글 드라이브에 저장 / 편집 영역 */}
             <div className="flex justify-between items-center gap-2 flex-wrap">
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400">
@@ -2568,10 +2720,10 @@ export default function OneStopStudioPage() {
                     e.stopPropagation();
                     handleSaveToGoogleDrive(`제${currentChapter}장 원고`);
                   }}
-                  disabled={!novelContent.trim()}
+                  disabled={!novelContent.trim() || isDriveSyncing}
                   className="text-xs bg-indigo-800/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-700 px-2.5 py-1 rounded transition disabled:opacity-40"
                 >
-                  내 구글 드라이브에 저장
+                  {isDriveSyncing ? '저장 중...' : '내 구글 드라이브에 저장'}
                 </button>
               </div>
             </div>
@@ -2599,7 +2751,6 @@ export default function OneStopStudioPage() {
               />
             )}
 
-            {/* 맨 아래 각 회차 확정 버튼 */}
             <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] text-slate-400">
                 {chapterArchive[currentChapter]?.confirmedAt
@@ -2689,7 +2840,8 @@ export default function OneStopStudioPage() {
                             e.stopPropagation();
                             handleSaveToGoogleDrive(`웹툰 컷 #${sb.sceneNumber}`);
                           }}
-                          className="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded text-[11px] text-indigo-200"
+                          disabled={isDriveSyncing}
+                          className="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded text-[11px] text-indigo-200 disabled:opacity-40"
                         >
                           내 구글 드라이브에 저장
                         </button>
@@ -2816,7 +2968,8 @@ export default function OneStopStudioPage() {
                             e.stopPropagation();
                             handleSaveToGoogleDrive(`숏폼 클립 #${clip.clipIndex}`);
                           }}
-                          className="text-[11px] bg-indigo-900/70 hover:bg-indigo-800 px-2.5 py-1 rounded text-indigo-100"
+                          disabled={isDriveSyncing}
+                          className="text-[11px] bg-indigo-900/70 hover:bg-indigo-800 px-2.5 py-1 rounded text-indigo-100 disabled:opacity-40"
                         >
                           내 구글 드라이브에 저장
                         </button>
@@ -2895,6 +3048,15 @@ export default function OneStopStudioPage() {
             <p className="text-sm text-slate-200 leading-relaxed">{modalState.message}</p>
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {modalState.authUrl && (
+                <a
+                  href={modalState.authUrl}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+                >
+                  ☁️ 구글 드라이브 연결하기
+                </a>
+              )}
+
               {modalState.suggestedTiers.map((tierOption) => (
                 <button
                   key={tierOption}
