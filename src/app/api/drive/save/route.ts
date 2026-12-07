@@ -115,6 +115,7 @@ function escapeDriveQuery(val: string): string {
 
 function buildProjectFolderName(projectKey: string, bundle: Record<string, unknown>): string {
   const candidates = [
+    bundle?.selectedSeriesTitle,
     bundle?.seriesTitle,
     bundle?.title,
     bundle?.projectTitle,
@@ -253,6 +254,7 @@ export async function POST(req: NextRequest) {
       projectKey?: string;
       bundle?: Record<string, unknown>;
       data?: Record<string, unknown>;
+      snapshot?: Record<string, unknown>;
       accessToken?: string;
       rootFolderId?: string;
       projectFolderId?: string;
@@ -267,7 +269,10 @@ export async function POST(req: NextRequest) {
     }
 
     const safeKey = sanitizeKey(rawProjectKey);
-    const bundleData = (body.bundle ?? body.data ?? {}) as Record<string, unknown>;
+    const bundleData = (body.bundle ?? body.data ?? body.snapshot ?? {}) as Record<
+      string,
+      unknown
+    >;
     const fileName = `studio_v1_project_${safeKey}.json`;
 
     const initialToken = body.accessToken?.trim() || getAccessToken(req);
