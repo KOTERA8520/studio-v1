@@ -570,8 +570,17 @@ export default function OneStopStudioPage() {
       const params = new URLSearchParams(window.location.search);
       const driveStatus = params.get('drive');
       if (driveStatus === 'connected') {
-        setDriveConnected(true);
-        setDriveNotice(
+setDriveConnected(true);
+try {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  const current = raw ? JSON.parse(raw) : {};
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ ...current, driveConnected: true })
+  );
+} catch {}
+}
+setDriveNotice(
           '구글 드라이브 계정이 연결되었습니다. 프로젝트 키 기준 전체 일괄 저장·오토세이브와 [불러오기]가 활성화됩니다.'
         );
         window.history.replaceState({}, '', window.location.pathname);
