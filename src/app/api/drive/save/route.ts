@@ -2,22 +2,28 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
-function getEnvVar(key: string): string | undefined {
-  const fromProcess = process.env?.[key];
-  if (fromProcess) return fromProcess;
-  try {
-    const g = globalThis as any;
-    return g?.__env__?.[key] || g?.process?.env?.[key];
-  } catch {
-    return undefined;
+function readEnv(req: NextRequest, key: string): string | undefined {
+  if (process.env?.[key]) return process.env[key];
+  const g = globalThis as any;
+  if (g?.[key]) return g[key];
+  if (g?.__env__?.[key]) return g.__env__[key];
+  if (g?.process?.env?.[key]) return g.process.env[key];
+  const reqAny = req as any;
+  for (const sym of Object.getOwnPropertySymbols(reqAny)) {
+    const val = reqAny[sym];
+    if (val && typeof val === 'object') {
+      if (val.env?.[key]) return val.env[key];
+      if (val[key]) return val[key];
+    }
   }
+  return undefined;
 }
 
 async function getValidAccessToken(req: NextRequest) {
   let accessToken = req.cookies.get('nstudio_gdrive_access')?.value;
   const refreshToken = req.cookies.get('nstudio_gdrive_refresh')?.value;
-  const clientId = getEnvVar('GOOGLE_CLIENT_ID');
-  const clientSecret = getEnvVar('GOOGLE_CLIENT_SECRET');
+  const clientId = readEnv(req, 'GOOGLE_CLIENT_ID');
+  const clientSecret = readEnv(req, 'GOOGLE_CLIENT_SECRET');
 
   if (!accessToken && refreshToken && clientId && clientSecret) {
     const refreshRes = await fetch('https://oauth2.googleapis.com/token', {
