@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
+const rootFolderCache = new Map<string, string>();
+const projectFolderCache = new Map<string, string>();
+
 function readEnv(req: NextRequest, keys: string[]): string | undefined {
   for (const key of keys) {
     if (typeof process !== 'undefined' && process.env && process.env[key]) {
@@ -98,6 +101,152 @@ function sanitizeKey(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 }
 
+function sanitizeFolderName(raw: string): string {
+  return raw
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+function escapeDriveQuery(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function buildProjectFolderName(projectKey: string, bundle: Record<string, unknown>): string {
+  const candidates = [
+    bundle?.seriesTitle,
+    bundle?.title,
+    bundle?.projectTitle,
+    bundle?.novelTitle,
+    bundle?.workTitle,
+  ];
+  const rawTitle = candidates.find(
+    (v) => typeof v === 'string' && v.trim().length > 0
+  ) as string | undefined;
+
+  if (!rawTitle) return projectKey;
+  const cleanTitle = sanitizeFolderName(rawTitle);
+  return cleanTitle ? `${projectKey}_${cleanTitle}` : projectKey;
+}
+
+async function ensureFolder(
+  accessToken: string,
+  opts: {
+    name: string;
+    parentId?: string;
+    appPropFilter?: string;
+    appProperties?: Record<string, string>;
+    knownId?: string;
+    cacheMap: Map<string, string>;
+    cacheKey: string;
+    renameIfMatchedByAppProp?: boolean;
+  }
+): Promise<string> {
+  if (opts.knownId && opts.knownId.trim()) {
+    const cleanId = opts.knownId.trim();
+    opts.cacheMap.set(opts.cacheKey, cleanId);
+    return cleanId;
+  }
+
+  const cached = opts.cacheMap.get(opts.cacheKey);
+  if (cached) return cached;
+
+  const parentClause = opts.parentId
+    ? `'${escapeDriveQuery(opts.parentId)}' in parents`
+    : `'root' in parents`;
+
+  if (opts.appPropFilter) {
+    const propQuery = encodeURIComponent(
+      `mimeType = 'application/vnd.google-apps.folder' and ${parentClause} and ${opts.appPropFilter} and trashed = false`
+    );
+    const propRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${propQuery}&fields=files(id,name)&spaces=drive`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (propRes.ok) {
+      const propJson = (await propRes.json()) as {
+        files?: Array<{ id: string; name: string }>;
+      };
+      const existing = propJson.files?.[0];
+      if (existing?.id) {
+        if (opts.renameIfMatchedByAppProp && existing.name !== opts.name) {
+          await fetch(
+            `https://www.googleapis.com/drive/v3/files/${existing.id}`,
+            {
+              method: 'PATCH',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json; charset=UTF-8',
+              },
+              body: JSON.stringify({ name: opts.name }),
+            }
+          ).catch(() => {});
+        }
+        opts.cacheMap.set(opts.cacheKey, existing.id);
+        return existing.id;
+      }
+    }
+  }
+
+  const nameQuery = encodeURIComponent(
+    `mimeType = 'application/vnd.google-apps.folder' and name = '${escapeDriveQuery(opts.name)}' and ${parentClause} and trashed = false`
+  );
+  const nameRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${nameQuery}&fields=files(id,name)&spaces=drive`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (nameRes.ok) {
+    const nameJson = (await nameRes.json()) as {
+      files?: Array<{ id: string; name: string }>;
+    };
+    const existing = nameJson.files?.[0];
+    if (existing?.id) {
+      if (opts.appProperties) {
+        await fetch(
+          `https://www.googleapis.com/drive/v3/files/${existing.id}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+            },
+            body: JSON.stringify({ appProperties: opts.appProperties }),
+          }
+        ).catch(() => {});
+      }
+      opts.cacheMap.set(opts.cacheKey, existing.id);
+      return existing.id;
+    }
+  }
+
+  const createRes = await fetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify({
+        name: opts.name,
+        mimeType: 'application/vnd.google-apps.folder',
+        ...(opts.parentId ? { parents: [opts.parentId] } : {}),
+        ...(opts.appProperties ? { appProperties: opts.appProperties } : {}),
+      }),
+    }
+  );
+
+  if (!createRes.ok) {
+    const errText = await createRes.text();
+    throw new Error(`폴더 생성 실패(${opts.name}): ${errText}`);
+  }
+
+  const created = (await createRes.json()) as { id: string };
+  opts.cacheMap.set(opts.cacheKey, created.id);
+  return created.id;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
@@ -105,6 +254,8 @@ export async function POST(req: NextRequest) {
       bundle?: Record<string, unknown>;
       data?: Record<string, unknown>;
       accessToken?: string;
+      rootFolderId?: string;
+      projectFolderId?: string;
     };
 
     const rawProjectKey = String(body.projectKey || '').trim();
@@ -116,6 +267,7 @@ export async function POST(req: NextRequest) {
     }
 
     const safeKey = sanitizeKey(rawProjectKey);
+    const bundleData = (body.bundle ?? body.data ?? {}) as Record<string, unknown>;
     const fileName = `studio_v1_project_${safeKey}.json`;
 
     const initialToken = body.accessToken?.trim() || getAccessToken(req);
@@ -128,23 +280,57 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+          needAuth: true,
           error: '구글 드라이브 인증 토큰이 없습니다. 다시 연결해 주세요.',
         },
         { status: 401 }
       );
     }
 
+    const tokenScope = accessToken.slice(0, 14);
+    const rootFolderName = 'N_Studio';
+    const projectFolderName = buildProjectFolderName(rawProjectKey, bundleData);
+
+    // 1. 루트 'N_Studio' 폴더 확보 및 재사용
+    const rootFolderId = await ensureFolder(accessToken, {
+      name: rootFolderName,
+      knownId: body.rootFolderId,
+      appPropFilter: `appProperties has { key='app' and value='n-studio-root' }`,
+      appProperties: { app: 'n-studio-root' },
+      cacheMap: rootFolderCache,
+      cacheKey: `root:${tokenScope}`,
+    });
+
+    // 2. 'N_Studio' 하위의 '프로젝트키_작품명' 폴더 확보 및 재사용
+    const projectFolderId = await ensureFolder(accessToken, {
+      name: projectFolderName,
+      parentId: rootFolderId,
+      knownId: body.projectFolderId,
+      appPropFilter: `appProperties has { key='projectKey' and value='${escapeDriveQuery(rawProjectKey)}' }`,
+      appProperties: {
+        projectKey: rawProjectKey,
+        app: 'n-studio',
+      },
+      renameIfMatchedByAppProp: true,
+      cacheMap: projectFolderCache,
+      cacheKey: `proj:${tokenScope}:${rawProjectKey}`,
+    });
+
     const payload = {
       projectKey: rawProjectKey,
+      rootFolderName,
+      rootFolderId,
+      projectFolderName,
+      projectFolderId,
       updatedAt: new Date().toISOString(),
-      bundle: body.bundle ?? body.data ?? {},
+      bundle: bundleData,
     };
 
     const jsonString = JSON.stringify(payload, null, 2);
 
-    // 1. 기존 동일 파일 검색
+    // 3. 프로젝트 폴더 내에서 기존 동일 파일 검색
     const q = encodeURIComponent(
-      `name = '${fileName}' and trashed = false`
+      `name = '${escapeDriveQuery(fileName)}' and '${escapeDriveQuery(projectFolderId)}' in parents and trashed = false`
     );
     const searchRes = await fetch(
       `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)&spaces=drive`,
@@ -169,7 +355,6 @@ export async function POST(req: NextRequest) {
     let fileId: string;
 
     if (existingFile?.id) {
-      // 2. 기존 파일 내용 일괄 업데이트
       const updateRes = await fetch(
         `https://www.googleapis.com/upload/drive/v3/files/${existingFile.id}?uploadType=media`,
         {
@@ -191,14 +376,14 @@ export async function POST(req: NextRequest) {
       }
       fileId = existingFile.id;
     } else {
-      // 3. 새 통합 프로젝트 파일 생성(multipart)
       const boundary = `batch_${Date.now().toString(36)}`;
       const metadata = JSON.stringify({
         name: fileName,
+        parents: [projectFolderId],
         mimeType: 'application/json',
         appProperties: {
           projectKey: rawProjectKey,
-          app: 'studio-v1',
+          app: 'n-studio',
         },
       });
 
@@ -238,6 +423,10 @@ export async function POST(req: NextRequest) {
     const response = NextResponse.json({
       success: true,
       projectKey: rawProjectKey,
+      rootFolderName,
+      rootFolderId,
+      projectFolderName,
+      projectFolderId,
       fileId,
       fileName,
       savedAt: payload.updatedAt,
