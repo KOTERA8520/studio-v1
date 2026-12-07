@@ -2,6 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
+function getEnvVar(key: string): string | undefined {
+  const fromProcess = process.env?.[key];
+  if (fromProcess) return fromProcess;
+  try {
+    const g = globalThis as any;
+    return g?.__env__?.[key] || g?.process?.env?.[key];
+  } catch {
+    return undefined;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code');
   const error = req.nextUrl.searchParams.get('error');
@@ -11,10 +22,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(`${origin}/?drive=error`);
   }
 
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const clientId = getEnvVar('GOOGLE_CLIENT_ID');
+  const clientSecret = getEnvVar('GOOGLE_CLIENT_SECRET');
   const redirectUri =
-    process.env.GOOGLE_REDIRECT_URI || `${origin}/api/drive/callback`;
+    getEnvVar('GOOGLE_REDIRECT_URI') || `${origin}/api/drive/callback`;
 
   if (!clientId || !clientSecret) {
     return NextResponse.redirect(`${origin}/?drive=error`);
