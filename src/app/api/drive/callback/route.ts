@@ -34,12 +34,10 @@ export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
 
   if (error) {
-    console.error('[drive/callback] oauth query error:', error);
     return errorRedirect(origin, `oauth_${error}`);
   }
 
   if (!code) {
-    console.error('[drive/callback] missing authorization code');
     return errorRedirect(origin, 'missing_code');
   }
 
@@ -49,15 +47,12 @@ export async function GET(req: NextRequest) {
     readEnv(req, 'GOOGLE_REDIRECT_URI') || `${origin}/api/drive/callback`;
 
   if (!clientId && !clientSecret) {
-    console.error('[drive/callback] missing both clientId and clientSecret');
     return errorRedirect(origin, 'missing_id_and_secret');
   }
   if (!clientId) {
-    console.error('[drive/callback] missing GOOGLE_CLIENT_ID');
     return errorRedirect(origin, 'missing_client_id');
   }
   if (!clientSecret) {
-    console.error('[drive/callback] missing GOOGLE_CLIENT_SECRET');
     return errorRedirect(origin, 'missing_client_secret');
   }
 
@@ -77,11 +72,6 @@ export async function GET(req: NextRequest) {
     const tokens = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !tokens.access_token) {
       const googleErr = tokens?.error || `http_${tokenRes.status}`;
-      console.error('[drive/callback] token exchange failed:', {
-        status: tokenRes.status,
-        redirectUri,
-        tokens,
-      });
       return errorRedirect(origin, `token_${googleErr}`);
     }
 
@@ -108,7 +98,6 @@ export async function GET(req: NextRequest) {
 
     return res;
   } catch (err: any) {
-    console.error('[drive/callback] exception:', err);
     return errorRedirect(origin, `exception_${err?.message || 'unknown'}`);
   }
 }
