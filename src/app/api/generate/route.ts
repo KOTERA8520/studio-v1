@@ -18,15 +18,22 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
 
 let roundRobinCursor = 0;
 
-function collectServerApiKeys(): string[] {
+function collectServerApiKeys(): { keys: string[]; detectedEnvNames: string[] } {
   const candidates: string[] = [];
+  const detectedEnvNames: string[] = [];
 
-  const pushKey = (raw?: string) => {
+  const pushFromEnvName = (envName: string) => {
+    const raw = process.env[envName];
     if (!raw) return;
-    const parts = raw
+    const parts = String(raw)
       .split(/[\s,;\n]+/)
-      .map((s) => s.trim())
+      .map((s) => s.trim().replace(/^["']|["']$/g, ''))
       .filter(Boolean);
+
+    if (parts.length > 0 && !detectedEnvNames.includes(envName)) {
+      detectedEnvNames.push(envName);
+    }
+
     for (const p of parts) {
       if (!candidates.includes(p)) {
         candidates.push(p);
@@ -34,17 +41,26 @@ function collectServerApiKeys(): string[] {
     }
   };
 
-  pushKey(process.env.GEMINI_API_KEY);
-  pushKey(process.env.GOOGLE_GENERATIVE_AI_API_KEY);
-  pushKey(process.env.NEXT_PUBLIC_GEMINI_API_KEY);
-  pushKey(process.env.GEMINI_API_KEYS);
+  const fixedNames = [
+    'GEMINI_API_KEY',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'GOOGLE_API_KEY',
+    'NEXT_PUBLIC_GEMINI_API_KEY',
+    'GEMINI_API_KEYS',
+    'GOOGLE_API_KEYS',
+    'GEMINI_API_KEY_0',
+  ];
 
-  for (let i = 1; i <= 20; i++) {
-    pushKey(process.env[`GEMINI_API_KEY_${i}`]);
-    pushKey(process.env[`GOOGLE_API_KEY_${i}`]);
+  for (const name of fixedNames) {
+    pushFromEnvName(name);
   }
 
-  return candidates;
+  for (let i = 1; i <= 30; i++) {
+    pushFromEnvName(`GEMINI_API_KEY_${i}`);
+    pushFromEnvName(`GOOGLE_API_KEY_${i}`);
+  }
+
+  return { keys: candidates, detectedEnvNames };
 }
 
 function getOrderedApiKeys(apiKeys: string[]): string[] {
@@ -185,7 +201,7 @@ export async function POST(req: NextRequest) {
     modelUsed = TIER_MODEL_MAP[tier];
     const maxTokens = TIER_TOKEN_LIMITS[tier];
     const payload = body?.payload || {};
-    const apiKeys = collectServerApiKeys();
+    const { keys: apiKeys, detectedEnvNames } = collectServerApiKeys();
 
     if (apiKeys.length === 0) {
       return NextResponse.json(
@@ -193,7 +209,10 @@ export async function POST(req: NextRequest) {
           success: false,
           tier,
           modelUsed,
-          error: `서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (GEMINI_API_KEY 또는 GEMINI_API_KEY_1~N 확인) (${modelUsed})`,
+          detectedEnvNames,
+          error: `서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (감지된 키 변수: ${
+            detectedEnvNames.length > 0 ? detectedEnvNames.join(', ') : '없음'
+          }) (${modelUsed})`,
         },
         { status: 400 }
       );
