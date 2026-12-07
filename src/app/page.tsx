@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 
 const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
@@ -378,7 +378,6 @@ function extractCharactersFromContext(params: {
 
   return profiles;
 }
-
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -464,7 +463,15 @@ export default function OneStopStudioPage() {
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
 
-  const applyProjectSnapshot = (parsed: any, overrideKey?: string) => {
+  // 구글 드라이브 일괄 오토세이브 제어용 ref
+  const skipNextAutoSaveRef = useRef(false);
+  const lastAutoSaveFingerprintRef = useRef('');
+
+  const applyProjectSnapshot = (
+    parsed: any,
+    overrideKey?: string,
+    options?: { preserveCurrentChapter?: boolean }
+  ) => {
     const resolvedKey = overrideKey || parsed.projectKey12 || projectKey12;
     if (resolvedKey) {
       setProjectKey12(resolvedKey);
@@ -500,12 +507,32 @@ export default function OneStopStudioPage() {
       setIsCustomTitleMode(parsed.isCustomTitleMode);
     if (typeof parsed.isSeriesTitleConfirmed === 'boolean')
       setIsSeriesTitleConfirmed(parsed.isSeriesTitleConfirmed);
-    if (typeof parsed.currentChapter === 'number') setCurrentChapter(parsed.currentChapter);
-    if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
-    if (typeof parsed.novelContent === 'string') setNovelContent(parsed.novelContent);
-    if (parsed.chapterArchive && typeof parsed.chapterArchive === 'object') {
-      setChapterArchive(parsed.chapterArchive);
+
+    const nextArchive =
+      parsed.chapterArchive && typeof parsed.chapterArchive === 'object'
+        ? parsed.chapterArchive
+        : null;
+    if (nextArchive) {
+      setChapterArchive(nextArchive);
     }
+
+    if (options?.preserveCurrentChapter) {
+      const keptChapter = Math.max(1, Math.min(TOTAL_CHAPTERS, currentChapter || 1));
+      setCurrentChapter(keptChapter);
+      const archivedForKept = nextArchive?.[keptChapter];
+      if (archivedForKept && typeof archivedForKept.content === 'string' && archivedForKept.content.trim()) {
+        setNovelContent(archivedForKept.content);
+        setChapterVersion(archivedForKept.version || 1);
+      } else if (typeof parsed.novelContent === 'string' && parsed.currentChapter === keptChapter) {
+        setNovelContent(parsed.novelContent);
+        if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
+      }
+    } else {
+      if (typeof parsed.currentChapter === 'number') setCurrentChapter(parsed.currentChapter);
+      if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
+      if (typeof parsed.novelContent === 'string') setNovelContent(parsed.novelContent);
+    }
+
     if (parsed.copyrightChoice === 'YES' || parsed.copyrightChoice === 'NO') {
       setCopyrightChoice(parsed.copyrightChoice);
     }
@@ -548,7 +575,9 @@ export default function OneStopStudioPage() {
       const driveStatus = params.get('drive');
       if (driveStatus === 'connected') {
         setDriveConnected(true);
-        setDriveNotice('구글 드라이브 계정이 연결되었습니다. 이제 [내 구글 드라이브에 저장]과 [불러오기]를 사용할 수 있습니다.');
+        setDriveNotice(
+          '구글 드라이브 계정이 연결되었습니다. 프로젝트 키 기준 전체 일괄 저장·오토세이브와 [불러오기]가 활성화됩니다.'
+        );
         window.history.replaceState({}, '', window.location.pathname);
       } else if (driveStatus === 'error') {
         setDriveNotice('구글 드라이브 인증 중 문제가 발생했습니다. 다시 시도해 주세요.');
@@ -629,7 +658,6 @@ export default function OneStopStudioPage() {
     selectedSceneIdx,
     videoClipsByScene,
   ]);
-
   useEffect(() => {
     if (!isHydrated) return;
     const hasStoryContext =
@@ -714,7 +742,6 @@ export default function OneStopStudioPage() {
       } else if (targetStage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
         setSplit2Pair('NOVEL_VIDEO');
       } else if (targetStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
-        setSplit2Pair('NOVEL_BOARD' as any);
         setSplit2Pair('NOVEL_STORYBOARD');
       }
     }
@@ -734,8 +761,10 @@ export default function OneStopStudioPage() {
   };
 
   const buildCurrentProjectPayload = (fileLabel: string) => ({
+    projectKey: projectKey12,
     projectKey12,
     fileLabel,
+    batchSave: true,
     savedAt: new Date().toISOString(),
     snapshot: {
       projectKey12,
@@ -773,15 +802,19 @@ export default function OneStopStudioPage() {
   });
 
   const handleLoadProjectKey = async () => {
-    const cleaned = projectKeyInput.trim().toUpperCase();
+    const cleaned = (projectKeyInput || projectKey12).trim().toUpperCase();
     if (!cleaned) return;
     setProjectKey12(cleaned);
+    setProjectKeyInput(cleaned);
     setIsDriveSyncing(true);
 
     try {
-      const res = await fetch(`/api/drive/load?key=${encodeURIComponent(cleaned)}`, {
-        method: 'GET',
-      });
+      const res = await fetch(
+        `/api/drive/load?key=${encodeURIComponent(cleaned)}&projectKey=${encodeURIComponent(cleaned)}`,
+        {
+          method: 'GET',
+        }
+      );
       const json = await res.json().catch(() => null);
 
       if (res.status === 401 || json?.needAuth) {
@@ -796,16 +829,21 @@ export default function OneStopStudioPage() {
         return;
       }
 
-      if (res.ok && json?.success && json?.snapshot) {
+      const loadedSnapshot = json?.snapshot || json?.bundle?.snapshot || json?.data?.snapshot || json?.data;
+      if (res.ok && json?.success && loadedSnapshot) {
         setDriveConnected(true);
-        applyProjectSnapshot(json.snapshot, cleaned);
+        skipNextAutoSaveRef.current = true;
+        applyProjectSnapshot(loadedSnapshot, cleaned, { preserveCurrentChapter: true });
+        lastAutoSaveFingerprintRef.current = JSON.stringify(loadedSnapshot);
         const nowTime = new Date().toLocaleTimeString('ko-KR', {
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
         });
-        setLastDriveSavedLabel(`불러옴 (${cleaned} · ${nowTime})`);
-        setDriveNotice(`구글 드라이브에서 프로젝트 키 [${cleaned}] 데이터를 불러왔습니다.`);
+        setLastDriveSavedLabel(`일괄 불러옴 (${cleaned} · 현재 ${currentChapter}장 유지 · ${nowTime})`);
+        setDriveNotice(
+          `구글 드라이브에서 프로젝트 키 [${cleaned}] 전체 데이터를 일괄 불러왔습니다. (현재 제${currentChapter}장 유지)`
+        );
         return;
       }
 
@@ -822,19 +860,23 @@ export default function OneStopStudioPage() {
     }
   };
 
-  const handleSaveToGoogleDrive = async (fileLabel: string) => {
+  const handleSaveToGoogleDrive = async (
+    fileLabel: string,
+    options?: { silentAutoSave?: boolean }
+  ) => {
     const keyToUse = (projectKey12 || projectKeyInput.trim() || generateProjectKey12()).toUpperCase();
     if (!projectKey12) {
       setProjectKey12(keyToUse);
       setProjectKeyInput(keyToUse);
     }
 
+    const payload = buildCurrentProjectPayload(fileLabel);
     setIsDriveSyncing(true);
     try {
       const res = await fetch('/api/drive/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildCurrentProjectPayload(fileLabel)),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
       const nowTime = new Date().toLocaleTimeString('ko-KR', {
@@ -845,30 +887,37 @@ export default function OneStopStudioPage() {
 
       if (res.status === 401 || json?.needAuth) {
         setDriveConnected(false);
-        openFriendlyPopup(
-          `[${fileLabel}]을(를) 내 구글 드라이브에 저장하려면 구글 계정 연동이 필요합니다. 지금 구글 드라이브 인증을 진행하시겠습니까?`,
-          selectedTier,
-          undefined,
-          '☁️ 구글 드라이브 연결 안내',
-          json?.authUrl || `/api/drive/auth?state=${encodeURIComponent(keyToUse)}`
-        );
+        if (!options?.silentAutoSave) {
+          openFriendlyPopup(
+            `[${fileLabel}]을(를) 내 구글 드라이브에 일괄 저장하려면 구글 계정 연동이 필요합니다. 지금 구글 드라이브 인증을 진행하시겠습니까?`,
+            selectedTier,
+            undefined,
+            '☁️ 구글 드라이브 연결 안내',
+            json?.authUrl || `/api/drive/auth?state=${encodeURIComponent(keyToUse)}`
+          );
+        }
         return;
       }
 
       if (res.ok && json?.success) {
         setDriveConnected(true);
+        lastAutoSaveFingerprintRef.current = JSON.stringify(payload.snapshot);
         setLastDriveSavedLabel(`${fileLabel} · ${keyToUse} (${nowTime})`);
-        setDriveNotice(
-          `[${fileLabel}]이(가) 프로젝트 키 [${keyToUse}]로 내 구글 드라이브에 저장되었습니다. (${nowTime})`
-        );
+        if (!options?.silentAutoSave) {
+          setDriveNotice(
+            `[${fileLabel}] 포함 프로젝트 전체 데이터가 키 [${keyToUse}]로 내 구글 드라이브에 일괄 저장되었습니다. (${nowTime})`
+          );
+        }
         return;
       }
 
       setLastDriveSavedLabel(`${fileLabel} (대기 기록 ${nowTime})`);
-      setDriveNotice(
-        json?.error ||
-          `[${fileLabel}] 저장 요청이 아직 드라이브 서버에 완료되지 않았습니다. 프로젝트 키 [${keyToUse}] 기록만 남겼으며 [다운로드]로도 보관할 수 있습니다. (${nowTime})`
-      );
+      if (!options?.silentAutoSave) {
+        setDriveNotice(
+          json?.error ||
+            `[${fileLabel}] 저장 요청이 아직 드라이브 서버에 완료되지 않았습니다. 프로젝트 키 [${keyToUse}] 기록만 남겼으며 [다운로드]로도 보관할 수 있습니다. (${nowTime})`
+        );
+      }
     } catch {
       const nowTime = new Date().toLocaleTimeString('ko-KR', {
         hour: '2-digit',
@@ -876,14 +925,67 @@ export default function OneStopStudioPage() {
         second: '2-digit',
       });
       setLastDriveSavedLabel(`${fileLabel} (미연동 기록 ${nowTime})`);
-      setDriveNotice(
-        `[${fileLabel}] 항목은 아직 실제 구글 드라이브 파일로 업로드되지 않았습니다(/api/drive/save 연결 전). 프로젝트 키 [${keyToUse}]에 기록만 남겼으며, 실제 파일 보관은 [다운로드] 버튼을 이용해 주세요. (${nowTime})`
-      );
+      if (!options?.silentAutoSave) {
+        setDriveNotice(
+          `[${fileLabel}] 항목은 아직 실제 구글 드라이브 파일로 업로드되지 않았습니다(/api/drive/save 연결 전). 프로젝트 키 [${keyToUse}]에 기록만 남겼으며, 실제 파일 보관은 [다운로드] 버튼을 이용해 주세요. (${nowTime})`
+        );
+      }
     } finally {
       setIsDriveSyncing(false);
     }
   };
 
+  useEffect(() => {
+    if (!isHydrated || !driveConnected || !projectKey12) return;
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+
+    const currentSnapshot = buildCurrentProjectPayload('구글 드라이브 자동 일괄 저장').snapshot;
+    const fingerprint = JSON.stringify(currentSnapshot);
+    if (fingerprint === lastAutoSaveFingerprintRef.current) return;
+
+    const timer = setTimeout(() => {
+      handleSaveToGoogleDrive('구글 드라이브 자동 일괄 저장', { silentAutoSave: true });
+    }, 1200);
+
+    return () => clearTimeout(timer);
+  }, [
+    isHydrated,
+    driveConnected,
+    projectKey12,
+    selectedTier,
+    activeStage,
+    viewLayout,
+    split2Pair,
+    genre,
+    protagonist,
+    ifVariable,
+    outlineIntent,
+    outlineList,
+    outlineVersion,
+    showOutlineList,
+    isOutlineConfirmed,
+    worldCharPackages,
+    expandedPackageId,
+    selectedPackageId,
+    isWorldCharConfirmed,
+    seriesTitleCandidates,
+    selectedSeriesTitle,
+    customTitleInput,
+    isCustomTitleMode,
+    isSeriesTitleConfirmed,
+    currentChapter,
+    chapterVersion,
+    novelContent,
+    chapterArchive,
+    copyrightChoice,
+    copyrightLogs,
+    storyboards,
+    selectedSceneIdx,
+    videoClipsByScene,
+  ]);
   const handleApplyBulkOutline = () => {
     if (!bulkOutlineText.trim()) return;
     const merged = parseBulkOutlineText(bulkOutlineText, outlineList, TOTAL_CHAPTERS);
@@ -2457,7 +2559,6 @@ export default function OneStopStudioPage() {
                 )}
               </div>
             </div>
-
             <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
                 <span className="font-semibold text-emerald-300">
@@ -2718,7 +2819,7 @@ export default function OneStopStudioPage() {
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleSaveToGoogleDrive(`제${currentChapter}장 원고`);
+                    handleSaveToGoogleDrive(`제${currentChapter}장 원고 (전체 일괄 저장)`);
                   }}
                   disabled={!novelContent.trim() || isDriveSyncing}
                   className="text-xs bg-indigo-800/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-700 px-2.5 py-1 rounded transition disabled:opacity-40"
