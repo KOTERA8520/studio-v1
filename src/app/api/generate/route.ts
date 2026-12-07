@@ -5,9 +5,9 @@ export const runtime = 'edge';
 type TierKey = 'FLASH' | 'PRO' | 'ULTRA';
 
 const TIER_MODEL_MAP: Record<TierKey, string> = {
-  FLASH: process.env.GEMINI_FLASH_MODEL || 'gemini-2.5-flash',
-  PRO: process.env.GEMINI_PRO_MODEL || 'gemini-2.5-pro',
-  ULTRA: process.env.GEMINI_ULTRA_MODEL || 'gemini-2.5-pro',
+  FLASH: process.env.GEMINI_FLASH_MODEL || 'gemini-3.5-flash',
+  PRO: process.env.GEMINI_PRO_MODEL || 'gemini-3.8-flash',
+  ULTRA: process.env.GEMINI_ULTRA_MODEL || 'gemini-4-hydrogen',
 };
 
 const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
@@ -193,8 +193,7 @@ export async function POST(req: NextRequest) {
           success: false,
           tier,
           modelUsed,
-          error:
-            '서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (GEMINI_API_KEY 또는 GEMINI_API_KEY_1~N 확인)',
+          error: `서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (GEMINI_API_KEY 또는 GEMINI_API_KEY_1~N 확인) (${modelUsed})`,
         },
         { status: 400 }
       );
