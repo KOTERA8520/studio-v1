@@ -2,11 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
+function getEnvVar(key: string): string | undefined {
+  const fromProcess = process.env?.[key];
+  if (fromProcess) return fromProcess;
+  try {
+    const g = globalThis as any;
+    return g?.__env__?.[key] || g?.process?.env?.[key];
+  } catch {
+    return undefined;
+  }
+}
+
 async function getValidAccessToken(req: NextRequest) {
   let accessToken = req.cookies.get('nstudio_gdrive_access')?.value;
   const refreshToken = req.cookies.get('nstudio_gdrive_refresh')?.value;
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const clientId = getEnvVar('GOOGLE_CLIENT_ID');
+  const clientSecret = getEnvVar('GOOGLE_CLIENT_SECRET');
 
   if (!accessToken && refreshToken && clientId && clientSecret) {
     const refreshRes = await fetch('https://oauth2.googleapis.com/token', {
