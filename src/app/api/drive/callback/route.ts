@@ -56,9 +56,7 @@ export async function GET(req: NextRequest) {
   }
 
   if (!code) {
-    return debugFail('missing_code', {
-      queryKeys: Array.from(req.nextUrl.searchParams.keys()),
-    });
+    return NextResponse.redirect(`${origin}/api/drive/auth`);
   }
 
   const clientId = readEnv(req, ['GOOGLE_CLIENT_ID', 'GDRIVE_CLIENT_ID']);
@@ -71,22 +69,11 @@ export async function GET(req: NextRequest) {
     readEnv(req, ['GOOGLE_REDIRECT_URI', 'GDRIVE_REDIRECT_URI']) ||
     `${origin}/api/drive/callback`;
 
-  const envKeysFound =
-    typeof process !== 'undefined' && process.env
-      ? Object.keys(process.env).filter((k) =>
-          ['GOOGLE_', 'GDRIVE_', 'SERVICE_', 'NEXT_', 'CF_'].some((p) =>
-            k.startsWith(p)
-          )
-        )
-      : [];
-
   if (!clientId || !clientSecret) {
     return debugFail('missing_google_env', {
       hasClientId: Boolean(clientId),
       hasClientSecret: Boolean(clientSecret),
-      clientIdPrefix: clientId ? clientId.slice(0, 12) : null,
       redirectUri,
-      envKeysFound,
     });
   }
 
@@ -115,22 +102,40 @@ export async function GET(req: NextRequest) {
 
     const res = NextResponse.redirect(`${origin}/?drive=connected`);
     const isSecure = origin.startsWith('https://');
+    const maxAge = Number(tokens.expires_in || 3500);
 
     res.cookies.set('nstudio_gdrive_access', tokens.access_token, {
       httpOnly: true,
       secure: isSecure,
       sameSite: 'lax',
       path: '/',
-      maxAge: Number(tokens.expires_in || 3500),
+      maxAge,
+    });
+
+    res.cookies.set('nstudio_drive_token', tokens.access_token, {
+      httpOnly: true,
+      secure: isSecure,
+      sameSite: 'lax',
+      path: '/',
+      maxAge,
     });
 
     if (tokens.refresh_token) {
+      const refreshMaxAge = 60 * 60 * 24 * 30;
       res.cookies.set('nstudio_gdrive_refresh', tokens.refresh_token, {
         httpOnly: true,
         secure: isSecure,
         sameSite: 'lax',
         path: '/',
-        maxAge: 60 * 60 * 24 * 30,
+        maxAge: refreshMaxAge,
+      });
+
+      res.cookies.set('nstudio_drive_refresh_token', tokens.refresh_token, {
+        httpOnly: true,
+        secure: isSecure,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: refreshMaxAge,
       });
     }
 
