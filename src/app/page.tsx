@@ -3,17 +3,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 
-const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
-const PROJECT_KEY_HISTORY_KEY = 'ONE_STOP_STUDIO_PROJECT_KEYS_V1';
+const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const TOTAL_CHAPTERS = 30;
 const HOME_URL = 'https://ai.kotera.or.kr';
 const MAX_GENRE_SELECTION = 4;
+const MAX_PROJECTS = 20;
+const PROJECTS_PER_ROW = 5;
 
 type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
 type ViewLayoutMode = 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
 type Split2PairMode = 'NOVEL_STORYBOARD' | 'NOVEL_VIDEO' | 'STORYBOARD_VIDEO';
 type ExportFormat = 'TXT' | 'MD';
 type ChangeTargetType = 'GENRE' | 'WORLD_CHAR' | 'OUTLINE';
+type PendingScopeAction =
+  | { type: 'GENRE_TOGGLE'; nextGenres: string[] }
+  | { type: 'WORLD_SELECT'; packageId: string; expandId: string | null }
+  | { type: 'WORLD_REGENERATE' }
+  | { type: 'OUTLINE_REGENERATE'; isRegenerate: boolean };
 
 interface GenreOptionItem {
   id: string;
@@ -266,12 +272,38 @@ const GENRE_GROUPS: GenreGroupItem[] = [
 
 const ALL_GENRE_ITEMS: GenreOptionItem[] = GENRE_GROUPS.flatMap((g) => g.items);
 
-const HOOK_FALLBACK_TITLES = [
-  '피 묻은 수트의 회귀자',
-  '금단의 비급을 삼킨 밤',
-  '배신당한 검선의 복수',
-  '심연의 지배자',
-];
+const NON_NAME_WORDS = new Set([
+  '붉은',
+  '푸른',
+  '검은',
+  '하얀',
+  '달이',
+  '해가',
+  '뜨는',
+  '지는',
+  '시간',
+  '순간',
+  '바람',
+  '그림자',
+  '세상',
+  '운명',
+  '비밀',
+  '복수',
+  '회귀',
+  '주인공',
+  '등장인물',
+  '주요',
+  '인물',
+  '시트',
+  '목차',
+  '장면',
+  '사건',
+  '전개',
+  '결과',
+  '현실',
+  '미래',
+  '과거',
+]);
 
 interface ChapterOutlineItem {
   chapter: number;
@@ -314,25 +346,55 @@ interface CopyrightConsentLog {
   charCount: number;
 }
 
-interface ProjectKeyMeta {
-  key: string;
-  title?: string;
-  genre?: string;
-  chapter?: number;
-  updatedAt?: string;
+interface ProjectWorkspaceData {
+  id: string;
+  title: string;
+  lastUsedAt: number;
+  selectedTier: ModelTier;
+  activeStage: ActiveStage;
+  viewLayout: ViewLayoutMode;
+  split2Pair: Split2PairMode;
+  selectedGenres: string[];
+  genre: string;
+  protagonist: string;
+  ifVariable: string;
+  outlineIntent: string;
+  outlineList: ChapterOutlineItem[];
+  confirmedOutlineSnapshot: ChapterOutlineItem[];
+  outlineVersion: number;
+  showOutlineList: boolean;
+  isOutlineConfirmed: boolean;
+  worldCharPackages: WorldCharacterPackage[];
+  expandedPackageId: string | null;
+  selectedPackageId: string | null;
+  isWorldCharConfirmed: boolean;
+  seriesTitleCandidates: string[];
+  selectedSeriesTitle: string;
+  customTitleInput: string;
+  isCustomTitleMode: boolean;
+  isSeriesTitleConfirmed: boolean;
+  currentChapter: number;
+  chapterVersion: number;
+  novelContent: string;
+  chapterArchive: Record<number, ChapterArchiveEntry>;
+  copyrightChoice: 'UNSELECTED' | 'YES' | 'NO';
+  copyrightLogs: CopyrightConsentLog[];
+  storyboards: StoryboardItem[];
+  selectedSceneIdx: number;
+  videoClipsByScene: Record<number, VideoClipUnit[]>;
+}
+
+interface DeleteConfirmModalState {
+  isOpen: boolean;
+  projectId: string;
+  projectTitle: string;
 }
 
 interface ChangeScopeModalState {
   isOpen: boolean;
   target: ChangeTargetType | null;
   heading: string;
-  pendingGenres?: string[];
-  pendingWorldChar?: {
-    packages: WorldCharacterPackage[];
-    selectedPackageId: string | null;
-    expandedPackageId: string | null;
-  };
-  pendingOutlines?: ChapterOutlineItem[];
+  pendingAction?: PendingScopeAction;
 }
 
 interface FriendlyModalState {
@@ -342,14 +404,6 @@ interface FriendlyModalState {
   suggestedTiers: ModelTier[];
   retryAction: ((overrideTier?: ModelTier) => Promise<void> | void) | null;
   authUrl?: string | null;
-}
-
-interface LoadCompleteModalState {
-  isOpen: boolean;
-  detailMessage: string;
-  projectKey: string;
-  chapterNum: number;
-  folderInfo: string;
 }
 
 const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
@@ -370,17 +424,78 @@ const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
   },
 };
 
-function generateProjectKey12(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 12; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+function createBlankProject(id?: string): ProjectWorkspaceData {
+  return {
+    id: id || `proj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: '무제',
+    lastUsedAt: Date.now(),
+    selectedTier: 'FLASH',
+    activeStage: 'NOVEL',
+    viewLayout: 'SINGLE',
+    split2Pair: 'NOVEL_STORYBOARD',
+    selectedGenres: [],
+    genre: '',
+    protagonist: '',
+    ifVariable: '',
+    outlineIntent: '',
+    outlineList: [],
+    confirmedOutlineSnapshot: [],
+    outlineVersion: 0,
+    showOutlineList: true,
+    isOutlineConfirmed: false,
+    worldCharPackages: [],
+    expandedPackageId: null,
+    selectedPackageId: null,
+    isWorldCharConfirmed: false,
+    seriesTitleCandidates: [],
+    selectedSeriesTitle: '',
+    customTitleInput: '',
+    isCustomTitleMode: false,
+    isSeriesTitleConfirmed: false,
+    currentChapter: 1,
+    chapterVersion: 1,
+    novelContent: '',
+    chapterArchive: {},
+    copyrightChoice: 'UNSELECTED',
+    copyrightLogs: [],
+    storyboards: [],
+    selectedSceneIdx: 0,
+    videoClipsByScene: {},
+  };
+}
+
+function resolveProjectDisplayTitle(proj: Partial<ProjectWorkspaceData>): string {
+  const explicitTitle = (proj.selectedSeriesTitle || '').trim();
+  if (explicitTitle) return explicitTitle;
+  const customTitle = (proj.customTitleInput || '').trim();
+  if (customTitle) return customTitle;
+  const rawTitle = (proj.title || '').trim();
+  if (rawTitle && rawTitle !== '무제') return rawTitle;
+  return '무제';
+}
+
+function buildCopiedTitle(baseTitle: string): string {
+  const cleaned = (baseTitle || '무제').trim() || '무제';
+  if (cleaned.endsWith(' 복사')) {
+    return `${cleaned} 2`;
   }
-  return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
+  return `${cleaned} 복사`;
+}
+
+function cloneProjectForCopy(source: ProjectWorkspaceData): ProjectWorkspaceData {
+  const nextTitle = buildCopiedTitle(resolveProjectDisplayTitle(source));
+  return {
+    ...JSON.parse(JSON.stringify(source)),
+    id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: nextTitle,
+    selectedSeriesTitle: nextTitle,
+    customTitleInput: nextTitle,
+    lastUsedAt: Date.now(),
+  };
 }
 
 function parseGenresFromString(raw: string): string[] {
-  if (!raw || !raw.trim()) return ['무협 / 마셜아츠 (Martial Arts / Wuxia)'];
+  if (!raw || !raw.trim()) return [];
   const tokens = raw
     .split(/[,/·|]+/)
     .map((t) => t.trim())
@@ -588,118 +703,173 @@ function parseBulkWorldviewText(
   return patch;
 }
 
-function extractCharactersFromContext(params: {
-  protagonistSetting: string;
-  genre: string;
-  outlines: ChapterOutlineItem[];
-  archive: Record<number, ChapterArchiveEntry>;
-  currentNovel: string;
-}): CharacterProfile[] {
-  const { protagonistSetting, genre, outlines, archive, currentNovel } = params;
+function buildFallbackCharacterFromSetting(
+  protagonistSetting: string,
+  genre: string
+): CharacterProfile {
+  const cleanedSetting = (protagonistSetting || '').trim();
+  const explicitMatch = cleanedSetting.match(
+    /(?:이름은|주인공은|인물은)\s*([가-힣]{2,4})/
+  );
+  const candidate = explicitMatch?.[1] || '';
+  const name =
+    candidate && !NON_NAME_WORDS.has(candidate) ? candidate : '주인공';
 
-  const combinedText = [
-    currentNovel,
-    ...Object.values(archive).map((e) => e?.content || ''),
-    ...outlines.map((o) => `${o.title} ${o.summary}`),
-  ]
-    .filter(Boolean)
-    .join('\n');
+  return {
+    name,
+    role: '주인공',
+    ageGender: '서사 중심 인물',
+    job: genre || '핵심 서사 인물',
+    appearanceAndExpression:
+      cleanedSetting || '상황 변화에 따라 표정과 시선이 달라지는 인물',
+    personality: '주어진 조건과 위기 속에서 선택을 밀어붙이는 성격',
+    tasteAndDesire: '핵심 목표 달성과 국면 전환',
+  };
+}
 
-  const stopWords = new Set([
-    '주인공',
-    '등장인물',
-    '시나리오',
-    '인덱스',
-    '목차',
-    '장면',
-    '사건',
-    '전개',
-    '결과',
-    '장례식',
-    '지분',
-    '분할',
-    '이방인',
-    '기본',
-    '회귀',
-    '복수',
-    '비밀',
-    '가족',
-    '여동생',
-    '형제',
-    '어머니',
-    '아버지',
-    '회장',
-    '대표',
-    '검사',
-    '무협',
-    '판타지',
-    '느와르',
-    '로맨스',
-  ]);
-
-  const foundNames: string[] = [];
-  const nameMatches =
-    combinedText.match(
-      /[가-힣]{2,4}(?=(?:은|는|이|가|을|를|의|와|과|에게|한테|께|씨|님|형|누나|오빠|언니|동생|회장|검사|사부|제자)?(?:\s|[.,!?"'”’)\]]|$))/g
-    ) || [];
-
-  for (const rawName of nameMatches) {
-    const cleaned = rawName.trim();
-    if (
-      cleaned.length >= 2 &&
-      cleaned.length <= 4 &&
-      !stopWords.has(cleaned) &&
-      !foundNames.includes(cleaned)
-    ) {
-      foundNames.push(cleaned);
-    }
-    if (foundNames.length >= 5) break;
+function sanitizeCharacterProfiles(
+  rawList: any[],
+  fallbackMain: CharacterProfile
+): CharacterProfile[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return [fallbackMain];
   }
 
-  const protagMatch = protagonistSetting.match(/[가-힣]{2,4}/);
-  const mainName =
-    (protagMatch && !stopWords.has(protagMatch[0]) ? protagMatch[0] : '') ||
-    foundNames[0] ||
-    '주인공';
+  const cleaned: CharacterProfile[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const rawName = String(item.name || '').trim();
+    if (!rawName || NON_NAME_WORDS.has(rawName)) continue;
 
-  const profiles: CharacterProfile[] = [
-    {
-      name: mainName,
-      role: '주인공',
-      ageGender: '주요 인물',
-      job: genre || '핵심 서사 인물',
-      appearanceAndExpression:
-        protagonistSetting.trim() || '상황에 따라 냉철함과 결단력이 교차하는 표정',
-      personality: '목표를 향해 밀어붙이는 집념과 위기 돌파력',
-      tasteAndDesire: '진실 규명과 판도를 뒤집는 주도권 확보',
-    },
-  ];
-
-  for (const name of foundNames) {
-    if (name === mainName) continue;
-    profiles.push({
-      name,
-      role: '주요 등장인물',
-      ageGender: '서사 연관 인물',
-      job: '회차·목차 연계 인물',
-      appearanceAndExpression: `${name}만의 개성과 긴장감이 드러나는 표정`,
-      personality: '주인공의 선택과 갈등에 직접적인 영향을 미치는 성격',
-      tasteAndDesire: '이해관계와 숨겨진 목적 관철',
+    cleaned.push({
+      name: rawName,
+      role: String(item.role || '등장인물').trim(),
+      ageGender: String(item.ageGender || '미상').trim(),
+      job: String(item.job || '서사 인물').trim(),
+      appearanceAndExpression: String(
+        item.appearanceAndExpression || '상황 변화에 따라 표정과 시선이 드러나는 모습'
+      ).trim(),
+      personality: String(
+        item.personality || '목표와 이해관계에 따라 행동하는 인물'
+      ).trim(),
+      tasteAndDesire: String(
+        item.tasteAndDesire || '국면을 주도하려는 의지'
+      ).trim(),
     });
-    if (profiles.length >= 4) break;
   }
 
-  return profiles;
+  return cleaned.length > 0 ? cleaned : [fallbackMain];
+}
+
+function normalizeProjectData(raw: any): ProjectWorkspaceData {
+  const base = createBlankProject(raw?.id);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const selectedGenres = Array.isArray(raw.selectedGenres)
+    ? raw.selectedGenres.slice(0, MAX_GENRE_SELECTION)
+    : typeof raw.genre === 'string' && raw.genre.trim()
+    ? parseGenresFromString(raw.genre)
+    : [];
+
+  const genreText =
+    typeof raw.genre === 'string' && raw.genre.trim()
+      ? raw.genre
+      : selectedGenres.join(', ');
+
+  const protagonistText =
+    typeof raw.protagonist === 'string' ? raw.protagonist : '';
+
+  const fallbackMain = buildFallbackCharacterFromSetting(protagonistText, genreText);
+  const packages: WorldCharacterPackage[] = Array.isArray(raw.worldCharPackages)
+    ? raw.worldCharPackages.map((pkg: any, idx: number) => ({
+        id: String(pkg?.id || `pkg-${idx + 1}`),
+        title: String(pkg?.title || `통합 세트 #${idx + 1}`),
+        era: String(pkg?.era || '시대 설정'),
+        environment: String(pkg?.environment || '배경/환경 설정'),
+        valuesAndEthos: String(pkg?.valuesAndEthos || '가치관 설정'),
+        goalAndRule: String(pkg?.goalAndRule || '추구/규칙 설정'),
+        characters: sanitizeCharacterProfiles(pkg?.characters, fallbackMain),
+      }))
+    : [];
+
+  const merged: ProjectWorkspaceData = {
+    ...base,
+    ...raw,
+    id: String(raw.id || base.id),
+    lastUsedAt: typeof raw.lastUsedAt === 'number' ? raw.lastUsedAt : Date.now(),
+    selectedTier: raw.selectedTier || 'FLASH',
+    activeStage: raw.activeStage || 'NOVEL',
+    viewLayout: raw.viewLayout || 'SINGLE',
+    split2Pair: raw.split2Pair || 'NOVEL_STORYBOARD',
+    selectedGenres,
+    genre: genreText,
+    protagonist: protagonistText,
+    ifVariable: typeof raw.ifVariable === 'string' ? raw.ifVariable : '',
+    outlineIntent: typeof raw.outlineIntent === 'string' ? raw.outlineIntent : '',
+    outlineList: Array.isArray(raw.outlineList) ? raw.outlineList : [],
+    confirmedOutlineSnapshot: Array.isArray(raw.confirmedOutlineSnapshot)
+      ? raw.confirmedOutlineSnapshot
+      : [],
+    outlineVersion: typeof raw.outlineVersion === 'number' ? raw.outlineVersion : 0,
+    showOutlineList:
+      typeof raw.showOutlineList === 'boolean' ? raw.showOutlineList : true,
+    isOutlineConfirmed: Boolean(raw.isOutlineConfirmed),
+    worldCharPackages: packages,
+    expandedPackageId:
+      typeof raw.expandedPackageId === 'string' || raw.expandedPackageId === null
+        ? raw.expandedPackageId
+        : null,
+    selectedPackageId:
+      typeof raw.selectedPackageId === 'string' || raw.selectedPackageId === null
+        ? raw.selectedPackageId
+        : null,
+    isWorldCharConfirmed: Boolean(raw.isWorldCharConfirmed),
+    seriesTitleCandidates: Array.isArray(raw.seriesTitleCandidates)
+      ? raw.seriesTitleCandidates
+      : [],
+    selectedSeriesTitle:
+      typeof raw.selectedSeriesTitle === 'string' ? raw.selectedSeriesTitle : '',
+    customTitleInput:
+      typeof raw.customTitleInput === 'string' ? raw.customTitleInput : '',
+    isCustomTitleMode: Boolean(raw.isCustomTitleMode),
+    isSeriesTitleConfirmed: Boolean(raw.isSeriesTitleConfirmed),
+    currentChapter:
+      typeof raw.currentChapter === 'number' ? raw.currentChapter : 1,
+    chapterVersion:
+      typeof raw.chapterVersion === 'number' ? raw.chapterVersion : 1,
+    novelContent: typeof raw.novelContent === 'string' ? raw.novelContent : '',
+    chapterArchive:
+      raw.chapterArchive && typeof raw.chapterArchive === 'object'
+        ? raw.chapterArchive
+        : {},
+    copyrightChoice:
+      raw.copyrightChoice === 'YES' || raw.copyrightChoice === 'NO'
+        ? raw.copyrightChoice
+        : 'UNSELECTED',
+    copyrightLogs: Array.isArray(raw.copyrightLogs) ? raw.copyrightLogs : [],
+    storyboards: Array.isArray(raw.storyboards) ? raw.storyboards : [],
+    selectedSceneIdx:
+      typeof raw.selectedSceneIdx === 'number' ? raw.selectedSceneIdx : 0,
+    videoClipsByScene:
+      raw.videoClipsByScene && typeof raw.videoClipsByScene === 'object'
+        ? raw.videoClipsByScene
+        : {},
+  };
+
+  merged.title = resolveProjectDisplayTitle(merged);
+  return merged;
 }
 
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
-  const [projectKey12, setProjectKey12] = useState('');
-  const [projectKeyInput, setProjectKeyInput] = useState('');
-  const [projectKeyHistory, setProjectKeyHistory] = useState<ProjectKeyMeta[]>([]);
-  const [showKeyPickerModal, setShowKeyPickerModal] = useState(false);
-  const [keyFilterQuery, setKeyFilterQuery] = useState('');
+  const [projects, setProjects] = useState<ProjectWorkspaceData[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [deleteConfirmModal, setDeleteConfirmModal] = useState<DeleteConfirmModalState>({
+    isOpen: false,
+    projectId: '',
+    projectTitle: '',
+  });
 
   const [driveConnected, setDriveConnected] = useState(false);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
@@ -752,24 +922,9 @@ export default function OneStopStudioPage() {
     authUrl: null,
   });
 
-  const [loadCompleteModal, setLoadCompleteModal] = useState<LoadCompleteModalState>({
-    isOpen: false,
-    detailMessage: '',
-    projectKey: '',
-    chapterNum: 1,
-    folderInfo: '',
-  });
-
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([
-    '무협 / 마셜아츠 (Martial Arts / Wuxia)',
-    '타임슬립 / 루프물 (Time Slip / Time Loop)',
-  ]);
-  const [genre, setGenre] = useState(
-    '무협 / 마셜아츠 (Martial Arts / Wuxia), 타임슬립 / 루프물 (Time Slip / Time Loop)'
-  );
-  const [protagonist, setProtagonist] = useState(
-    '검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터'
-  );
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [genre, setGenre] = useState('');
+  const [protagonist, setProtagonist] = useState('');
   const [ifVariable, setIfVariable] = useState('');
 
   const [outlineIntent, setOutlineIntent] = useState('');
@@ -799,196 +954,69 @@ export default function OneStopStudioPage() {
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
 
-  const skipNextAutoSaveRef = useRef(false);
+  const activeProjectIdRef = useRef<string | null>(null);
   const lastAutoSaveFingerprintRef = useRef('');
+
+  useEffect(() => {
+    activeProjectIdRef.current = activeProjectId;
+  }, [activeProjectId]);
 
   const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     ([chNum, entry]) => Number(chNum) >= 1 && Boolean(entry?.confirmed)
   );
 
-  const registerProjectKeyHistory = (meta: ProjectKeyMeta) => {
-    const cleanedKey = (meta.key || '').trim().toUpperCase();
-    if (!cleanedKey) return;
-    setProjectKeyHistory((prev) => {
-      const existing = prev.find((p) => p.key === cleanedKey);
-      const merged: ProjectKeyMeta = {
-        key: cleanedKey,
-        title: meta.title || existing?.title || selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-        genre: meta.genre || existing?.genre || genre,
-        chapter: typeof meta.chapter === 'number' ? meta.chapter : existing?.chapter || currentChapter,
-        updatedAt: meta.updatedAt || new Date().toLocaleString('ko-KR'),
-      };
-      const next = [merged, ...prev.filter((p) => p.key !== cleanedKey)].slice(0, 30);
-      try {
-        localStorage.setItem(PROJECT_KEY_HISTORY_KEY, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+  const hydrateEditorFromProject = (proj: ProjectWorkspaceData) => {
+    const norm = normalizeProjectData(proj);
+    setSelectedTier(norm.selectedTier);
+    setActiveStage(norm.activeStage);
+    setViewLayout(norm.viewLayout);
+    setSplit2Pair(norm.split2Pair);
+    setSelectedGenres(norm.selectedGenres);
+    setGenre(norm.genre);
+    setProtagonist(norm.protagonist);
+    setIfVariable(norm.ifVariable);
+    setOutlineIntent(norm.outlineIntent);
+    setOutlineList(norm.outlineList);
+    setConfirmedOutlineSnapshot(norm.confirmedOutlineSnapshot);
+    setOutlineVersion(norm.outlineVersion);
+    setShowOutlineList(norm.showOutlineList);
+    setIsOutlineConfirmed(norm.isOutlineConfirmed);
+    setWorldCharPackages(norm.worldCharPackages);
+    setExpandedPackageId(norm.expandedPackageId);
+    setSelectedPackageId(norm.selectedPackageId);
+    setIsWorldCharConfirmed(norm.isWorldCharConfirmed);
+    setSeriesTitleCandidates(norm.seriesTitleCandidates);
+    setSelectedSeriesTitle(norm.selectedSeriesTitle);
+    setCustomTitleInput(norm.customTitleInput);
+    setIsCustomTitleMode(norm.isCustomTitleMode);
+    setIsSeriesTitleConfirmed(norm.isSeriesTitleConfirmed);
+    setCurrentChapter(norm.currentChapter);
+    setChapterVersion(norm.chapterVersion);
+    setNovelContent(norm.novelContent);
+    setChapterArchive(norm.chapterArchive);
+    setCopyrightChoice(norm.copyrightChoice);
+    setCopyrightLogs(norm.copyrightLogs);
+    setStoryboards(norm.storyboards);
+    setSelectedSceneIdx(norm.selectedSceneIdx);
+    setVideoClipsByScene(norm.videoClipsByScene);
+
+    setShowBulkOutlineBox(false);
+    setBulkOutlineText('');
+    setShowBulkWorldBox({});
+    setBulkWorldText({});
+    setShowTopBulkWorldBox(false);
+    setTopBulkWorldText('');
+    setCopiedNovel(false);
   };
 
-  const applyProjectSnapshot = (
-    parsed: any,
-    overrideKey?: string,
-    options?: { preserveCurrentChapter?: boolean }
-  ) => {
-    const src = parsed?.snapshot || parsed || {};
-    const resolvedKey = (overrideKey || src.projectKey12 || src.projectKey || projectKey12 || '')
-      .trim()
-      .toUpperCase();
-    if (resolvedKey) {
-      setProjectKey12(resolvedKey);
-      setProjectKeyInput(resolvedKey);
-    }
-    if (typeof src.driveConnected === 'boolean') setDriveConnected(src.driveConnected);
-    if (src.selectedTier) setSelectedTier(src.selectedTier);
-    if (src.activeStage) setActiveStage(src.activeStage);
-    if (src.viewLayout) setViewLayout(src.viewLayout);
-    if (src.split2Pair) setSplit2Pair(src.split2Pair);
-
-    if (Array.isArray(src.selectedGenres) && src.selectedGenres.length > 0) {
-      const sliced = src.selectedGenres.slice(0, MAX_GENRE_SELECTION);
-      setSelectedGenres(sliced);
-      setGenre(src.genre || sliced.join(', '));
-    } else if (typeof src.genre === 'string' && src.genre.trim()) {
-      setGenre(src.genre);
-      setSelectedGenres(parseGenresFromString(src.genre));
-    }
-
-    if (src.protagonist) setProtagonist(src.protagonist);
-    if (typeof src.ifVariable === 'string') setIfVariable(src.ifVariable);
-    if (typeof src.outlineIntent === 'string') setOutlineIntent(src.outlineIntent);
-    if (Array.isArray(src.outlineList)) setOutlineList(src.outlineList);
-    if (Array.isArray(src.confirmedOutlineSnapshot))
-      setConfirmedOutlineSnapshot(src.confirmedOutlineSnapshot);
-    if (typeof src.outlineVersion === 'number') setOutlineVersion(src.outlineVersion);
-    if (typeof src.showOutlineList === 'boolean') setShowOutlineList(src.showOutlineList);
-    if (typeof src.isOutlineConfirmed === 'boolean')
-      setIsOutlineConfirmed(src.isOutlineConfirmed);
-    if (Array.isArray(src.worldCharPackages)) setWorldCharPackages(src.worldCharPackages);
-    if (typeof src.expandedPackageId === 'string' || src.expandedPackageId === null)
-      setExpandedPackageId(src.expandedPackageId);
-    if (typeof src.selectedPackageId === 'string' || src.selectedPackageId === null)
-      setSelectedPackageId(src.selectedPackageId);
-    if (typeof src.isWorldCharConfirmed === 'boolean')
-      setIsWorldCharConfirmed(src.isWorldCharConfirmed);
-    if (Array.isArray(src.seriesTitleCandidates))
-      setSeriesTitleCandidates(src.seriesTitleCandidates);
-    if (typeof src.selectedSeriesTitle === 'string')
-      setSelectedSeriesTitle(src.selectedSeriesTitle);
-    if (typeof src.customTitleInput === 'string') setCustomTitleInput(src.customTitleInput);
-    if (typeof src.isCustomTitleMode === 'boolean')
-      setIsCustomTitleMode(src.isCustomTitleMode);
-    if (typeof src.isSeriesTitleConfirmed === 'boolean')
-      setIsSeriesTitleConfirmed(src.isSeriesTitleConfirmed);
-
-    const nextArchive =
-      src.chapterArchive && typeof src.chapterArchive === 'object'
-        ? src.chapterArchive
-        : null;
-    if (nextArchive) {
-      setChapterArchive(nextArchive);
-    }
-
-    if (options?.preserveCurrentChapter) {
-      const keptChapter = Math.max(1, Math.min(TOTAL_CHAPTERS, currentChapter || 1));
-      setCurrentChapter(keptChapter);
-      const archivedForKept = nextArchive?.[keptChapter];
-      if (archivedForKept && typeof archivedForKept.content === 'string' && archivedForKept.content.trim()) {
-        setNovelContent(archivedForKept.content);
-        setChapterVersion(archivedForKept.version || 1);
-      } else if (typeof src.novelContent === 'string' && src.currentChapter === keptChapter) {
-        setNovelContent(src.novelContent);
-        if (src.chapterVersion) setChapterVersion(src.chapterVersion);
-      }
-    } else {
-      if (typeof src.currentChapter === 'number') setCurrentChapter(src.currentChapter);
-      if (src.chapterVersion) setChapterVersion(src.chapterVersion);
-      if (typeof src.novelContent === 'string') setNovelContent(src.novelContent);
-    }
-
-    if (src.copyrightChoice === 'YES' || src.copyrightChoice === 'NO') {
-      setCopyrightChoice(src.copyrightChoice);
-    }
-    if (Array.isArray(src.copyrightLogs)) setCopyrightLogs(src.copyrightLogs);
-    if (src.storyboards) setStoryboards(src.storyboards);
-    if (typeof src.selectedSceneIdx === 'number') setSelectedSceneIdx(src.selectedSceneIdx);
-    if (src.videoClipsByScene) setVideoClipsByScene(src.videoClipsByScene);
-
-    if (resolvedKey) {
-      registerProjectKeyHistory({
-        key: resolvedKey,
-        title: src.selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-        genre: src.genre || '',
-        chapter: src.currentChapter || 1,
-      });
-    }
-  };
-
-  useEffect(() => {
-    let isDriveConnectedFromUrl = false;
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      isDriveConnectedFromUrl = params.get('drive') === 'connected';
-    }
-
-    try {
-      const rawHistory = localStorage.getItem(PROJECT_KEY_HISTORY_KEY);
-      if (rawHistory) {
-        const parsedHist = JSON.parse(rawHistory);
-        if (Array.isArray(parsedHist)) {
-          setProjectKeyHistory(parsedHist);
-        }
-      }
-    } catch {}
-
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.projectKey12) {
-          setProjectKey12(parsed.projectKey12);
-          setProjectKeyInput(parsed.projectKey12);
-        } else {
-          const initialKey = generateProjectKey12();
-          setProjectKey12(initialKey);
-          setProjectKeyInput(initialKey);
-        }
-        applyProjectSnapshot(parsed);
-      } else {
-        const initialKey = generateProjectKey12();
-        setProjectKey12(initialKey);
-        setProjectKeyInput(initialKey);
-      }
-    } catch (e) {
-      console.error('localStorage 복원 실패:', e);
-      const fallbackKey = generateProjectKey12();
-      setProjectKey12(fallbackKey);
-      setProjectKeyInput(fallbackKey);
-    } finally {
-      if (isDriveConnectedFromUrl) {
-        setDriveConnected(true);
-        try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          const current = raw ? JSON.parse(raw) : {};
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({ ...current, driveConnected: true })
-          );
-        } catch {}
-        setDriveNotice(
-          '구글 드라이브 계정이 연결되었습니다. 프로젝트 키 기준 전체 일괄 저장·오토세이브와 [불러오기]가 활성화됩니다.'
-        );
-        window.history.replaceState({}, '', window.location.pathname);
-      }
-      setIsHydrated(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    const stateToSave = {
-      projectKey12,
-      driveConnected,
+  const buildEditorProjectSnapshot = (
+    projectId: string,
+    lastUsedAt = Date.now()
+  ): ProjectWorkspaceData => {
+    const candidate: ProjectWorkspaceData = {
+      id: projectId,
+      title: '무제',
+      lastUsedAt,
       selectedTier,
       activeStage,
       viewLayout,
@@ -1022,18 +1050,104 @@ export default function OneStopStudioPage() {
       selectedSceneIdx,
       videoClipsByScene,
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
-    if (projectKey12) {
-      registerProjectKeyHistory({
-        key: projectKey12,
-        title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-        genre,
-        chapter: currentChapter,
-      });
+    candidate.title = resolveProjectDisplayTitle(candidate);
+    return candidate;
+  };
+
+  useEffect(() => {
+    let isDriveConnectedFromUrl = false;
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      isDriveConnectedFromUrl = params.get('drive') === 'connected';
     }
+
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.driveConnected === 'boolean') {
+          setDriveConnected(parsed.driveConnected);
+        }
+        const loadedList: ProjectWorkspaceData[] = Array.isArray(parsed.projects)
+          ? parsed.projects
+              .slice(0, MAX_PROJECTS)
+              .map((item: any) => normalizeProjectData(item))
+          : [];
+
+        setProjects(loadedList);
+
+        if (loadedList.length > 0) {
+          const sorted = [...loadedList].sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+          const target =
+            sorted.find((p) => p.id === parsed.activeProjectId) || sorted[0];
+          setActiveProjectId(target.id);
+          activeProjectIdRef.current = target.id;
+          hydrateEditorFromProject(target);
+        } else {
+          const blank = createBlankProject();
+          setActiveProjectId(blank.id);
+          activeProjectIdRef.current = blank.id;
+          hydrateEditorFromProject(blank);
+        }
+      } else {
+        const blank = createBlankProject();
+        setActiveProjectId(blank.id);
+        activeProjectIdRef.current = blank.id;
+        hydrateEditorFromProject(blank);
+      }
+    } catch (e) {
+      console.error('스튜디오 복원 실패:', e);
+      const blank = createBlankProject();
+      setActiveProjectId(blank.id);
+      activeProjectIdRef.current = blank.id;
+      hydrateEditorFromProject(blank);
+    } finally {
+      if (isDriveConnectedFromUrl) {
+        setDriveConnected(true);
+        setDriveNotice(
+          '구글 드라이브 계정이 연결되었습니다. 프로젝트 오토세이브와 저장 기능이 활성화됩니다.'
+        );
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+      setIsHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    const currentId = activeProjectIdRef.current || activeProjectId;
+    if (!currentId) return;
+
+    const existingObj = projects.find((p) => p.id === currentId);
+    const updatedCurrent = buildEditorProjectSnapshot(
+      currentId,
+      existingObj?.lastUsedAt || Date.now()
+    );
+
+    const nextProjects = [
+      updatedCurrent,
+      ...projects.filter((p) => p.id !== currentId),
+    ].slice(0, MAX_PROJECTS);
+
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          driveConnected,
+          activeProjectId: currentId,
+          projects: nextProjects,
+        })
+      );
+    } catch {}
+
+    setProjects((prev) => {
+      const prevSerialized = JSON.stringify(prev);
+      const nextSerialized = JSON.stringify(nextProjects);
+      return prevSerialized === nextSerialized ? prev : nextProjects;
+    });
   }, [
     isHydrated,
-    projectKey12,
+    activeProjectId,
     driveConnected,
     selectedTier,
     activeStage,
@@ -1069,49 +1183,90 @@ export default function OneStopStudioPage() {
     videoClipsByScene,
   ]);
 
-  useEffect(() => {
-    if (!isHydrated) return;
-    const hasStoryContext =
-      outlineList.length > 0 ||
-      Object.keys(chapterArchive).length > 0 ||
-      novelContent.trim().length > 0;
-    if (!hasStoryContext) return;
+  const handleCreateNewProject = () => {
+    const fresh = createBlankProject();
+    const nextList = [fresh, ...projects].slice(0, MAX_PROJECTS);
+    setProjects(nextList);
+    setActiveProjectId(fresh.id);
+    activeProjectIdRef.current = fresh.id;
+    hydrateEditorFromProject(fresh);
+    setDriveNotice(
+      '새프로젝트(무제)가 백지 상태로 시작되었습니다. 장르와 주인공 설정을 자유롭게 입력해 주세요.'
+    );
+  };
 
-    const derivedChars = extractCharactersFromContext({
-      protagonistSetting: protagonist,
-      genre,
-      outlines: outlineList,
-      archive: chapterArchive,
-      currentNovel: novelContent,
+  const handleSwitchProject = (targetId: string) => {
+    const found = projects.find((p) => p.id === targetId);
+    if (!found) return;
+    const now = Date.now();
+    const touched: ProjectWorkspaceData = {
+      ...found,
+      lastUsedAt: now,
+      title: resolveProjectDisplayTitle(found),
+    };
+    const reordered = [
+      touched,
+      ...projects.filter((p) => p.id !== targetId),
+    ].slice(0, MAX_PROJECTS);
+
+    setProjects(reordered);
+    setActiveProjectId(touched.id);
+    activeProjectIdRef.current = touched.id;
+    hydrateEditorFromProject(touched);
+    setDriveNotice(`[${touched.title}] 프로젝트로 전환되었습니다.`);
+  };
+
+  const handleCopyProject = (sourceId: string) => {
+    const target =
+      projects.find((p) => p.id === sourceId) ||
+      (activeProjectId ? buildEditorProjectSnapshot(activeProjectId, Date.now()) : null);
+    if (!target) return;
+
+    const duplicated = cloneProjectForCopy(target);
+    const nextList = [duplicated, ...projects].slice(0, MAX_PROJECTS);
+    setProjects(nextList);
+    setActiveProjectId(duplicated.id);
+    activeProjectIdRef.current = duplicated.id;
+    hydrateEditorFromProject(duplicated);
+    setDriveNotice(
+      `[${resolveProjectDisplayTitle(target)}] 프로젝트를 복사하여 [${duplicated.title}] 프로젝트를 생성했습니다.`
+    );
+  };
+
+  const requestDeleteProject = (proj: ProjectWorkspaceData) => {
+    const displayName = resolveProjectDisplayTitle(proj);
+    setDeleteConfirmModal({
+      isOpen: true,
+      projectId: proj.id,
+      projectTitle: displayName,
     });
+  };
 
-    setWorldCharPackages((prev) => {
-      if (prev.length === 0) {
-        const autoPkg: WorldCharacterPackage = {
-          id: 'auto-derived-pkg',
-          title: `${selectedSeriesTitle || genre} · 주요 인물 시트`,
-          era: '현재 서사 시대',
-          environment: '전체 목차 및 회차 무대',
-          valuesAndEthos: '갈등과 반전이 교차하는 서사 규칙',
-          goalAndRule: '확정된 목차와 회차 전개 기준 준수',
-          characters: derivedChars,
-        };
-        setSelectedPackageId((curr) => curr || autoPkg.id);
-        setExpandedPackageId((curr) => curr || autoPkg.id);
-        return [autoPkg];
+  const executeDeleteProject = () => {
+    const targetId = deleteConfirmModal.projectId;
+    const targetTitle = deleteConfirmModal.projectTitle;
+    setDeleteConfirmModal({ isOpen: false, projectId: '', projectTitle: '' });
+    if (!targetId) return;
+
+    const remaining = projects.filter((p) => p.id !== targetId);
+    setProjects(remaining);
+
+    if (activeProjectId === targetId) {
+      if (remaining.length > 0) {
+        const nextActive = [...remaining].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+        setActiveProjectId(nextActive.id);
+        activeProjectIdRef.current = nextActive.id;
+        hydrateEditorFromProject(nextActive);
+      } else {
+        const blank = createBlankProject();
+        setActiveProjectId(blank.id);
+        activeProjectIdRef.current = blank.id;
+        hydrateEditorFromProject(blank);
       }
+    }
 
-      return prev.map((pkg) => {
-        if (Array.isArray(pkg.characters) && pkg.characters.length > 0) {
-          return pkg;
-        }
-        return {
-          ...pkg,
-          characters: derivedChars,
-        };
-      });
-    });
-  }, [isHydrated, outlineList, chapterArchive, novelContent, protagonist, genre, selectedSeriesTitle]);
+    setDriveNotice(`[${targetTitle}] 프로젝트가 삭제되었습니다.`);
+  };
 
   const openFriendlyPopup = (
     rawMessage: string,
@@ -1138,9 +1293,14 @@ export default function OneStopStudioPage() {
   };
 
   const handleResetWorkspace = () => {
-    if (!confirm('저장된 모든 작업 데이터를 초기화하시겠습니까?')) return;
+    if (!confirm('저장된 모든 프로젝트 데이터를 초기화하시겠습니까?')) return;
     localStorage.removeItem(STORAGE_KEY);
-    window.location.reload();
+    const blank = createBlankProject();
+    setProjects([]);
+    setActiveProjectId(blank.id);
+    activeProjectIdRef.current = blank.id;
+    hydrateEditorFromProject(blank);
+    setDriveNotice('전체 프로젝트 데이터가 초기화되었습니다. [새프로젝트]를 눌러 시작하세요.');
   };
 
   const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
@@ -1171,152 +1331,32 @@ export default function OneStopStudioPage() {
     }
   };
 
-  const buildCurrentProjectPayload = (fileLabel: string, overrideKey?: string) => {
-    const resolvedKey = (overrideKey || projectKey12 || projectKeyInput || '').trim().toUpperCase();
+  const currentProjectTitle = resolveProjectDisplayTitle({
+    title: '무제',
+    selectedSeriesTitle,
+    customTitleInput,
+  });
+
+  const buildCurrentProjectPayload = (fileLabel: string) => {
+    const currentId = activeProjectId || createBlankProject().id;
+    const snap = buildEditorProjectSnapshot(currentId, Date.now());
     return {
-      projectKey: resolvedKey,
-      projectKey12: resolvedKey,
+      projectId: currentId,
+      projectTitle: snap.title,
+      targetFolderName: snap.title,
       fileLabel,
       batchSave: true,
       savedAt: new Date().toISOString(),
-      snapshot: {
-        projectKey12: resolvedKey,
-        driveConnected,
-        selectedTier,
-        activeStage,
-        viewLayout,
-        split2Pair,
-        selectedGenres,
-        genre,
-        protagonist,
-        ifVariable,
-        outlineIntent,
-        outlineList,
-        confirmedOutlineSnapshot,
-        outlineVersion,
-        showOutlineList,
-        isOutlineConfirmed,
-        worldCharPackages,
-        expandedPackageId,
-        selectedPackageId,
-        isWorldCharConfirmed,
-        seriesTitleCandidates,
-        selectedSeriesTitle,
-        customTitleInput,
-        isCustomTitleMode,
-        isSeriesTitleConfirmed,
-        currentChapter,
-        chapterVersion,
-        novelContent,
-        chapterArchive,
-        copyrightChoice,
-        copyrightLogs,
-        storyboards,
-        selectedSceneIdx,
-        videoClipsByScene,
-      },
+      snapshot: snap,
     };
   };
 
-  const executeLoadForKey = async (targetKeyRaw: string) => {
-    const cleaned = (targetKeyRaw || '').trim().toUpperCase();
-    if (!cleaned) return;
-    setProjectKey12(cleaned);
-    setProjectKeyInput(cleaned);
-    setShowKeyPickerModal(false);
-    setIsDriveSyncing(true);
-
-    try {
-      const res = await fetch(
-        `/api/drive/load?key=${encodeURIComponent(cleaned)}&projectKey=${encodeURIComponent(cleaned)}`,
-        {
-          method: 'GET',
-        }
-      );
-      const json = await res.json().catch(() => null);
-
-      if (res.status === 401 || json?.needAuth) {
-        setDriveConnected(false);
-        openFriendlyPopup(
-          `프로젝트 키 [${cleaned}]의 구글 드라이브 데이터를 불러오려면 먼저 구글 드라이브 인증이 필요합니다.`,
-          selectedTier,
-          undefined,
-          '🔐 구글 드라이브 인증 필요',
-          json?.authUrl || `/api/drive/auth?state=${encodeURIComponent(cleaned)}`
-        );
-        return;
-      }
-
-      const loadedSnapshot =
-        json?.snapshot || json?.bundle?.snapshot || json?.data?.snapshot || json?.data;
-      if (res.ok && json?.success && loadedSnapshot) {
-        setDriveConnected(true);
-        skipNextAutoSaveRef.current = true;
-        applyProjectSnapshot(loadedSnapshot, cleaned, { preserveCurrentChapter: true });
-        lastAutoSaveFingerprintRef.current = JSON.stringify(loadedSnapshot);
-        const nowTime = new Date().toLocaleTimeString('ko-KR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        });
-        setLastDriveSavedLabel(`일괄 불러옴 (${cleaned} · 현재 ${currentChapter}장 유지 · ${nowTime})`);
-        setDriveNotice(
-          `구글 드라이브에서 프로젝트 키 [${cleaned}] 전체 데이터를 일괄 불러왔습니다. (현재 제${currentChapter}장 유지)`
-        );
-        setLoadCompleteModal({
-          isOpen: true,
-          detailMessage: `프로젝트 키 [${cleaned}] 기준 전체 데이터가 복원되었습니다.`,
-          projectKey: cleaned,
-          chapterNum: currentChapter,
-          folderInfo: json?.folderName || json?.folderInfo || '드라이브 동기화 완료',
-        });
-        return;
-      }
-
-      registerProjectKeyHistory({ key: cleaned });
-      setDriveNotice(
-        json?.message ||
-          `프로젝트 키 [${cleaned}]가 활성화되었습니다. 구글 드라이브에 저장된 항목이 있으면 연동 후 불러옵니다.`
-      );
-    } catch {
-      registerProjectKeyHistory({ key: cleaned });
-      setDriveNotice(
-        `프로젝트 키 [${cleaned}]가 활성화되었습니다. 드라이브 API 라우트(/api/drive/load) 연결 시 자동 조회됩니다.`
-      );
-    } finally {
-      setIsDriveSyncing(false);
-    }
-  };
-
-  const handleLoadProjectKey = async () => {
-    const allKnownKeys = Array.from(
-      new Set<string>([
-        ...projectKeyHistory.map((k) => k.key),
-        ...(projectKey12 ? [projectKey12.toUpperCase()] : []),
-      ])
-    );
-
-    if (allKnownKeys.length > 1) {
-      setKeyFilterQuery('');
-      setShowKeyPickerModal(true);
-      return;
-    }
-
-    const cleaned = (projectKeyInput || projectKey12).trim().toUpperCase();
-    await executeLoadForKey(cleaned);
-  };
-
-  const handleSaveToGoogleDrive = async (
+  const handleSaveToGoogleDriveProjectFolder = async (
     fileLabel: string,
     options?: { silentAutoSave?: boolean }
   ) => {
-    const keyToUse = (projectKey12 || projectKeyInput.trim() || generateProjectKey12()).toUpperCase();
-    if (!projectKey12) {
-      setProjectKey12(keyToUse);
-      setProjectKeyInput(keyToUse);
-    }
-
-    const payload = buildCurrentProjectPayload(fileLabel, keyToUse);
+    const payload = buildCurrentProjectPayload(fileLabel);
+    const projectLabel = payload.projectTitle;
     setIsDriveSyncing(true);
     try {
       const res = await fetch('/api/drive/save', {
@@ -1335,66 +1375,46 @@ export default function OneStopStudioPage() {
         setDriveConnected(false);
         if (!options?.silentAutoSave) {
           openFriendlyPopup(
-            `[${fileLabel}]을(를) 내 구글 드라이브에 일괄 저장하려면 구글 계정 연동이 필요합니다. 지금 구글 드라이브 인증을 진행하시겠습니까?`,
+            `[${fileLabel}]을(를) 구글 드라이브 [${projectLabel}] 프로젝트에 저장하려면 구글 드라이브 계정 연동이 필요합니다.`,
             selectedTier,
             undefined,
             '☁️ 구글 드라이브 연결 안내',
-            json?.authUrl || `/api/drive/auth?state=${encodeURIComponent(keyToUse)}`
+            json?.authUrl || '/api/drive/auth'
           );
         }
         return;
       }
 
       if (res.ok && json?.success) {
+        const savedFolder = json?.folderName || json?.folderTitle || projectLabel;
+        const savedFileName = json?.fileName ? ` · ${json.fileName}` : '';
         setDriveConnected(true);
         lastAutoSaveFingerprintRef.current = JSON.stringify(payload.snapshot);
-        setLastDriveSavedLabel(`${fileLabel} · ${keyToUse} (${nowTime})`);
-        registerProjectKeyHistory({
-          key: keyToUse,
-          title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-          genre,
-          chapter: currentChapter,
-          updatedAt: nowTime,
-        });
+        setLastDriveSavedLabel(`${savedFolder} (${nowTime})`);
         if (!options?.silentAutoSave) {
           setDriveNotice(
-            `[${fileLabel}] 포함 프로젝트 전체 데이터가 키 [${keyToUse}]로 내 구글 드라이브에 일괄 저장되었습니다. (${nowTime})`
+            `구글 드라이브 [${savedFolder}]${savedFileName}에 [${fileLabel}] 저장이 완료되었습니다. (${nowTime})`
           );
         }
         return;
       }
 
-      setLastDriveSavedLabel(`${fileLabel} (대기 기록 ${nowTime})`);
-      registerProjectKeyHistory({
-        key: keyToUse,
-        title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-        genre,
-        chapter: currentChapter,
-        updatedAt: nowTime,
-      });
       if (!options?.silentAutoSave) {
-        setDriveNotice(
+        openFriendlyPopup(
           json?.error ||
-            `[${fileLabel}] 저장 요청이 아직 드라이브 서버에 완료되지 않았습니다. 프로젝트 키 [${keyToUse}] 기록만 남겼으며 [다운로드]로도 보관할 수 있습니다. (${nowTime})`
+            `구글 드라이브 [${projectLabel}] 저장이 완료되지 않았습니다. 연결 상태와 /api/drive/save 설정을 확인해 주세요.`,
+          selectedTier,
+          () => handleSaveToGoogleDriveProjectFolder(fileLabel, options),
+          '☁️ 구글 드라이브 저장 안내'
         );
       }
     } catch {
-      const nowTime = new Date().toLocaleTimeString('ko-KR', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      setLastDriveSavedLabel(`${fileLabel} (미연동 기록 ${nowTime})`);
-      registerProjectKeyHistory({
-        key: keyToUse,
-        title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-        genre,
-        chapter: currentChapter,
-        updatedAt: nowTime,
-      });
       if (!options?.silentAutoSave) {
-        setDriveNotice(
-          `[${fileLabel}] 항목은 아직 실제 구글 드라이브 파일로 업로드되지 않았습니다(/api/drive/save 연결 전). 프로젝트 키 [${keyToUse}]에 기록만 남겼으며, 실제 파일 보관은 [다운로드] 버튼을 이용해 주세요. (${nowTime})`
+        openFriendlyPopup(
+          `네트워크 또는 드라이브 저장 서버 연결 문제로 [${projectLabel}] 프로젝트에 저장하지 못했습니다. 다시 시도해 주세요.`,
+          selectedTier,
+          () => handleSaveToGoogleDriveProjectFolder(fileLabel, options),
+          '☁️ 구글 드라이브 저장 재시도 안내'
         );
       }
     } finally {
@@ -1403,25 +1423,22 @@ export default function OneStopStudioPage() {
   };
 
   useEffect(() => {
-    if (!isHydrated || !driveConnected || !projectKey12) return;
-    if (skipNextAutoSaveRef.current) {
-      skipNextAutoSaveRef.current = false;
-      return;
-    }
-
-    const currentSnapshot = buildCurrentProjectPayload('구글 드라이브 자동 일괄 저장').snapshot;
+    if (!isHydrated || !driveConnected || !activeProjectId) return;
+    const currentSnapshot = buildCurrentProjectPayload('오토세이브').snapshot;
     const fingerprint = JSON.stringify(currentSnapshot);
     if (fingerprint === lastAutoSaveFingerprintRef.current) return;
 
     const timer = setTimeout(() => {
-      handleSaveToGoogleDrive('구글 드라이브 자동 일괄 저장', { silentAutoSave: true });
+      handleSaveToGoogleDriveProjectFolder('오토세이브', {
+        silentAutoSave: true,
+      });
     }, 1200);
 
     return () => clearTimeout(timer);
   }, [
     isHydrated,
     driveConnected,
-    projectKey12,
+    activeProjectId,
     selectedTier,
     activeStage,
     viewLayout,
@@ -1467,15 +1484,6 @@ export default function OneStopStudioPage() {
     let nextGenres: string[];
 
     if (exists) {
-      if (selectedGenres.length === 1) {
-        openFriendlyPopup(
-          '최소 1개 이상의 장르를 선택해 주세요.',
-          selectedTier,
-          undefined,
-          '🎭 장르 선택 안내'
-        );
-        return;
-      }
       nextGenres = selectedGenres.filter((g) => g !== genreLabel);
     } else {
       if (selectedGenres.length >= MAX_GENRE_SELECTION) {
@@ -1495,7 +1503,7 @@ export default function OneStopStudioPage() {
         isOpen: true,
         target: 'GENRE',
         heading: '장르 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
-        pendingGenres: nextGenres,
+        pendingAction: { type: 'GENRE_TOGGLE', nextGenres },
       });
       return;
     }
@@ -1503,16 +1511,27 @@ export default function OneStopStudioPage() {
     applyGenreSelectionState(nextGenres);
   };
 
-  const applyWorldCharState = (nextState: {
-    packages: WorldCharacterPackage[];
-    selectedPackageId: string | null;
-    expandedPackageId: string | null;
-    confirmed?: boolean;
-  }) => {
-    setWorldCharPackages(nextState.packages);
-    setSelectedPackageId(nextState.selectedPackageId);
-    setExpandedPackageId(nextState.expandedPackageId);
-    setIsWorldCharConfirmed(Boolean(nextState.confirmed));
+  const applyWorldCharSelection = (packageId: string, expandId: string | null) => {
+    setSelectedPackageId(packageId);
+    setExpandedPackageId(expandId);
+    setIsWorldCharConfirmed(false);
+  };
+
+  const handleSelectWorldCharPackage = (pkgId: string) => {
+    const isSame = selectedPackageId === pkgId;
+    const nextExpand = expandedPackageId === pkgId ? null : pkgId;
+
+    if (hasConfirmedChapter1OrMore && !isSame) {
+      setChangeScopeModal({
+        isOpen: true,
+        target: 'WORLD_CHAR',
+        heading: '세계관&케릭터 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+        pendingAction: { type: 'WORLD_SELECT', packageId: pkgId, expandId: nextExpand },
+      });
+      return;
+    }
+
+    applyWorldCharSelection(pkgId, nextExpand);
   };
 
   const restoreConfirmedOutlineIntoList = (
@@ -1530,26 +1549,167 @@ export default function OneStopStudioPage() {
     });
   };
 
-  const handleApplyChangeScopeChoice = (mode: 'RESTART_FROM_1' | 'CONTINUE_FROM_NOW') => {
-    const modal = changeScopeModal;
-    setChangeScopeModal({ isOpen: false, target: null, heading: '' });
-    if (!modal.target) return;
+  const performGenerateWorldCharPackages = async (
+    outlinesSnapshot: ChapterOutlineItem[] = outlineList,
+    overrideTier?: ModelTier
+  ) => {
+    const fallbackMain = buildFallbackCharacterFromSetting(protagonist, genre);
+    const tierToUse = overrideTier || selectedTier;
+    setIsPackageLoading(true);
+    try {
+      const data = await requestApi(
+        'WORLD_CHAR_PACKAGES',
+        {
+          genre,
+          seriesTitle: selectedSeriesTitle,
+          protagonistSetting: protagonist,
+          ifEvent: ifVariable,
+          outlineSummary: outlinesSnapshot
+            .slice(0, 12)
+            .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
+            .join('\n'),
+        },
+        tierToUse
+      );
 
-    if (mode === 'RESTART_FROM_1') {
-      if (modal.target === 'GENRE' && modal.pendingGenres) {
-        applyGenreSelectionState(modal.pendingGenres);
-      } else if (modal.target === 'WORLD_CHAR' && modal.pendingWorldChar) {
-        applyWorldCharState({
-          ...modal.pendingWorldChar,
-          confirmed: true,
-        });
-      } else if (modal.target === 'OUTLINE' && modal.pendingOutlines) {
-        setOutlineList(modal.pendingOutlines);
-        setConfirmedOutlineSnapshot(modal.pendingOutlines.map((o) => ({ ...o })));
-        setIsOutlineConfirmed(true);
-        setShowOutlineList(true);
+      const pkgs: WorldCharacterPackage[] = Array.isArray(data?.packages)
+        ? data.packages.slice(0, 4).map((pkg: any, idx: number) => ({
+            id: String(pkg?.id || `pkg-${idx + 1}`),
+            title: String(pkg?.title || `통합 세트 #${idx + 1}`),
+            era: String(pkg?.era || '시대 설정'),
+            environment: String(pkg?.environment || '배경/환경 설정'),
+            valuesAndEthos: String(pkg?.valuesAndEthos || '가치관 설정'),
+            goalAndRule: String(pkg?.goalAndRule || '추구/규칙 설정'),
+            characters: sanitizeCharacterProfiles(pkg?.characters, fallbackMain),
+          }))
+        : [];
+
+      if (pkgs.length > 0) {
+        const nextSelectedId = selectedPackageId || pkgs[0].id;
+        const nextExpandedId = pkgs[0].id;
+        setWorldCharPackages(pkgs);
+        setSelectedPackageId(nextSelectedId);
+        setExpandedPackageId(nextExpandedId);
+      }
+      setIsWorldCharConfirmed(false);
+    } catch (e: any) {
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        performGenerateWorldCharPackages(outlinesSnapshot, nextTier)
+      );
+    } finally {
+      setIsPackageLoading(false);
+    }
+  };
+
+  const handleGenerateWorldCharPackages = async (
+    outlinesSnapshot: ChapterOutlineItem[] = outlineList,
+    overrideTier?: ModelTier
+  ) => {
+    if (hasConfirmedChapter1OrMore) {
+      setChangeScopeModal({
+        isOpen: true,
+        target: 'WORLD_CHAR',
+        heading: '세계관&케릭터 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+        pendingAction: { type: 'WORLD_REGENERATE' },
+      });
+      return;
+    }
+
+    await performGenerateWorldCharPackages(outlinesSnapshot, overrideTier);
+  };
+
+  const performGenerateOutline = async (
+    isRegenerate = false,
+    overrideTier?: ModelTier,
+    preserveConfirmedSnapshot = true
+  ) => {
+    setActiveStage('NOVEL');
+    const tierToUse = overrideTier || selectedTier;
+    if (overrideTier && overrideTier !== selectedTier) {
+      setSelectedTier(overrideTier);
+    }
+
+    setIsOutlineLoading(true);
+    try {
+      const hasAnyNovel =
+        novelContent.trim().length > 0 || Object.keys(chapterArchive).length > 0;
+      const writtenChaptersCount = hasAnyNovel ? currentChapter : 0;
+      const existingNovelContext =
+        novelContent.trim().length > 0 ? novelContent.trim().slice(-1800) : '';
+
+      const data = await requestApi(
+        'OUTLINE',
+        {
+          genre,
+          protagonistSetting: protagonist,
+          ifEvent: ifVariable,
+          totalChapters: TOTAL_CHAPTERS,
+          writtenChaptersCount,
+          existingNovelContext,
+          previousOutline: isRegenerate ? outlineList : [],
+          changeIntent: outlineIntent.trim(),
+        },
+        tierToUse
+      );
+
+      const normalized: ChapterOutlineItem[] = Array.isArray(data?.outlines)
+        ? data.outlines.map((item: any, idx: number) => ({
+            chapter: typeof item?.chapter === 'number' ? item.chapter : idx + 1,
+            title: String(item?.title || `제${idx + 1}장`).trim(),
+            summary: String(item?.summary || '').trim(),
+          }))
+        : [];
+
+      if (normalized.length === 0) {
+        throw new Error('30장 인덱스 데이터가 비어 있습니다.');
       }
 
+      const finalList =
+        preserveConfirmedSnapshot &&
+        hasConfirmedChapter1OrMore &&
+        confirmedOutlineSnapshot.length > 0
+          ? restoreConfirmedOutlineIntoList(normalized, confirmedOutlineSnapshot)
+          : normalized;
+
+      setOutlineList(finalList);
+      setOutlineVersion((prev) => prev + 1);
+      setShowOutlineList(true);
+      setIsOutlineConfirmed(false);
+      setIsWorldCharConfirmed(false);
+    } catch (e: any) {
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        performGenerateOutline(isRegenerate, nextTier, preserveConfirmedSnapshot)
+      );
+    } finally {
+      setIsOutlineLoading(false);
+    }
+  };
+
+  const handleGenerateOutline = async (
+    isRegenerate = false,
+    overrideTier?: ModelTier
+  ) => {
+    if (isRegenerate && hasConfirmedChapter1OrMore) {
+      setChangeScopeModal({
+        isOpen: true,
+        target: 'OUTLINE',
+        heading: '인덱스(목차) 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+        pendingAction: { type: 'OUTLINE_REGENERATE', isRegenerate },
+      });
+      return;
+    }
+
+    await performGenerateOutline(isRegenerate, overrideTier, true);
+  };
+
+  const handleApplyChangeScopeChoice = async (mode: 'RESTART_FROM_1' | 'CONTINUE_FROM_NOW') => {
+    const modal = changeScopeModal;
+    setChangeScopeModal({ isOpen: false, target: null, heading: '' });
+    if (!modal.pendingAction) return;
+
+    const action = modal.pendingAction;
+
+    if (mode === 'RESTART_FROM_1') {
       setCurrentChapter(1);
       setChapterVersion(1);
       setNovelContent('');
@@ -1557,36 +1717,45 @@ export default function OneStopStudioPage() {
       setStoryboards([]);
       setSelectedSceneIdx(0);
       setVideoClipsByScene({});
+      setConfirmedOutlineSnapshot([]);
+
+      if (action.type === 'GENRE_TOGGLE') {
+        applyGenreSelectionState(action.nextGenres);
+      } else if (action.type === 'WORLD_SELECT') {
+        applyWorldCharSelection(action.packageId, action.expandId);
+        setIsWorldCharConfirmed(true);
+      } else if (action.type === 'WORLD_REGENERATE') {
+        await performGenerateWorldCharPackages(outlineList);
+      } else if (action.type === 'OUTLINE_REGENERATE') {
+        await performGenerateOutline(action.isRegenerate, undefined, false);
+      }
+
       setDriveNotice(
         '1장부터 새로 시작하도록 설정되었습니다. 기존 회차·컷·영상 진행 내역이 초기화되었습니다.'
       );
       return;
     }
 
-    if (modal.target === 'GENRE' && modal.pendingGenres) {
-      applyGenreSelectionState(modal.pendingGenres);
+    if (action.type === 'GENRE_TOGGLE') {
+      applyGenreSelectionState(action.nextGenres);
       setDriveNotice(
-        `이후 진행부터 변경된 장르(${modal.pendingGenres.join(', ')}) 기준으로 이어서 진행합니다.`
+        `이후 진행부터 변경된 장르(${action.nextGenres.join(', ')}) 기준으로 이어서 진행합니다.`
       );
-    } else if (modal.target === 'WORLD_CHAR' && modal.pendingWorldChar) {
-      applyWorldCharState({
-        ...modal.pendingWorldChar,
-        confirmed: true,
-      });
+    } else if (action.type === 'WORLD_SELECT') {
+      applyWorldCharSelection(action.packageId, action.expandId);
+      setIsWorldCharConfirmed(true);
       setDriveNotice(
         '이후 진행부터 변경된 세계관 & 캐릭터 시트 기준으로 이어서 진행합니다.'
       );
-    } else if (modal.target === 'OUTLINE' && modal.pendingOutlines) {
-      const preserved = restoreConfirmedOutlineIntoList(
-        modal.pendingOutlines,
-        confirmedOutlineSnapshot
-      );
-      setOutlineList(preserved);
-      setConfirmedOutlineSnapshot(preserved.map((o) => ({ ...o })));
-      setIsOutlineConfirmed(true);
-      setShowOutlineList(true);
+    } else if (action.type === 'WORLD_REGENERATE') {
+      await performGenerateWorldCharPackages(outlineList);
       setDriveNotice(
-        '이미 확정된 인덱스는 그대로 유지·복원되었으며, 이후 진행부터 변경된 인덱스로 이어집니다.'
+        '이후 진행부터 새로 추천된 세계관 & 캐릭터 시트 기준으로 이어서 진행합니다.'
+      );
+    } else if (action.type === 'OUTLINE_REGENERATE') {
+      await performGenerateOutline(action.isRegenerate, undefined, true);
+      setDriveNotice(
+        '기존 확정 인덱스 이력은 유지되며, 이후 진행부터 변경된 인덱스 흐름으로 이어집니다.'
       );
     }
   };
@@ -1623,26 +1792,19 @@ export default function OneStopStudioPage() {
     const raw = topBulkWorldText.trim();
     if (!raw) return;
 
-    const fallbackChars = extractCharactersFromContext({
-      protagonistSetting: protagonist,
-      genre,
-      outlines: outlineList,
-      archive: chapterArchive,
-      currentNovel: novelContent,
-    });
-
+    const fallbackMain = buildFallbackCharacterFromSetting(protagonist, genre);
     const targetId = selectedPackageId || worldCharPackages[0]?.id || 'bulk-world-pkg';
 
     setWorldCharPackages((prev) => {
       if (prev.length === 0) {
         const basePkg: WorldCharacterPackage = {
           id: targetId,
-          title: `${selectedSeriesTitle || genre} · 통합 세트`,
-          era: '현재 서사 시대',
-          environment: '핵심 사건 무대',
-          valuesAndEthos: '갈등과 반전이 교차하는 서사 규칙',
-          goalAndRule: '확정된 목차와 회차 전개 기준 준수',
-          characters: fallbackChars,
+          title: `${currentProjectTitle} · 통합 세트`,
+          era: '시대 설정',
+          environment: '배경/환경 설정',
+          valuesAndEthos: '가치관 설정',
+          goalAndRule: '추구/규칙 설정',
+          characters: [fallbackMain],
         };
         const patch = parseBulkWorldviewText(raw, basePkg);
         return [{ ...basePkg, ...patch }];
@@ -1921,7 +2083,7 @@ export default function OneStopStudioPage() {
 
       if (candidates.length > 0) {
         setSeriesTitleCandidates(candidates);
-        if (!selectedSeriesTitle || HOOK_FALLBACK_TITLES.includes(selectedSeriesTitle)) {
+        if (!selectedSeriesTitle.trim()) {
           setSelectedSeriesTitle(candidates[0]);
         }
         setIsCustomTitleMode(false);
@@ -1932,83 +2094,6 @@ export default function OneStopStudioPage() {
       );
     } finally {
       setIsTitleSuggestLoading(false);
-    }
-  };
-
-  const handleGenerateWorldCharPackages = async (
-    outlinesSnapshot: ChapterOutlineItem[] = outlineList,
-    overrideTier?: ModelTier
-  ) => {
-    const fallbackChars = extractCharactersFromContext({
-      protagonistSetting: protagonist,
-      genre,
-      outlines: outlinesSnapshot,
-      archive: chapterArchive,
-      currentNovel: novelContent,
-    });
-
-    const tierToUse = overrideTier || selectedTier;
-    setIsPackageLoading(true);
-    try {
-      const data = await requestApi(
-        'WORLD_CHAR_PACKAGES',
-        {
-          genre,
-          seriesTitle: selectedSeriesTitle,
-          protagonistSetting: protagonist,
-          ifEvent: ifVariable,
-          outlineSummary: outlinesSnapshot
-            .slice(0, 12)
-            .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
-            .join('\n'),
-        },
-        tierToUse
-      );
-
-      const pkgs: WorldCharacterPackage[] = Array.isArray(data?.packages)
-        ? data.packages.slice(0, 4).map((pkg: any, idx: number) => ({
-            id: String(pkg?.id || `pkg-${idx + 1}`),
-            title: String(pkg?.title || `통합 세트 #${idx + 1}`),
-            era: String(pkg?.era || '현대·전환기'),
-            environment: String(pkg?.environment || '핵심 사건 무대'),
-            valuesAndEthos: String(pkg?.valuesAndEthos || '힘과 이해관계의 대립'),
-            goalAndRule: String(pkg?.goalAndRule || '서사 일관성 유지'),
-            characters:
-              Array.isArray(pkg?.characters) && pkg.characters.length > 0
-                ? pkg.characters
-                : fallbackChars,
-          }))
-        : [];
-
-      if (pkgs.length > 0) {
-        const nextSelectedId = selectedPackageId || pkgs[0].id;
-        const nextExpandedId = pkgs[0].id;
-
-        if (hasConfirmedChapter1OrMore && isWorldCharConfirmed) {
-          setChangeScopeModal({
-            isOpen: true,
-            target: 'WORLD_CHAR',
-            heading: '세계관&케릭터 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
-            pendingWorldChar: {
-              packages: pkgs,
-              selectedPackageId: nextSelectedId,
-              expandedPackageId: nextExpandedId,
-            },
-          });
-          return;
-        }
-
-        setWorldCharPackages(pkgs);
-        setSelectedPackageId(nextSelectedId);
-        setExpandedPackageId(nextExpandedId);
-      }
-      setIsWorldCharConfirmed(false);
-    } catch (e: any) {
-      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
-        handleGenerateWorldCharPackages(outlinesSnapshot, nextTier)
-      );
-    } finally {
-      setIsPackageLoading(false);
     }
   };
 
@@ -2023,99 +2108,11 @@ export default function OneStopStudioPage() {
       return;
     }
 
-    if (hasConfirmedChapter1OrMore) {
-      setChangeScopeModal({
-        isOpen: true,
-        target: 'WORLD_CHAR',
-        heading: '세계관&케릭터 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
-        pendingWorldChar: {
-          packages: worldCharPackages,
-          selectedPackageId,
-          expandedPackageId,
-        },
-      });
-      return;
-    }
-
     setIsWorldCharConfirmed(true);
-  };
-
-  const handleGenerateOutline = async (
-    isRegenerate = false,
-    overrideTier?: ModelTier
-  ) => {
-    setActiveStage('NOVEL');
-    const tierToUse = overrideTier || selectedTier;
-    if (overrideTier && overrideTier !== selectedTier) {
-      setSelectedTier(overrideTier);
-    }
-
-    setIsOutlineLoading(true);
-    try {
-      const hasAnyNovel =
-        novelContent.trim().length > 0 || Object.keys(chapterArchive).length > 0;
-      const writtenChaptersCount = hasAnyNovel ? currentChapter : 0;
-      const existingNovelContext =
-        novelContent.trim().length > 0 ? novelContent.trim().slice(-1800) : '';
-
-      const data = await requestApi(
-        'OUTLINE',
-        {
-          genre,
-          protagonistSetting: protagonist,
-          ifEvent: ifVariable,
-          totalChapters: TOTAL_CHAPTERS,
-          writtenChaptersCount,
-          existingNovelContext,
-          previousOutline: isRegenerate ? outlineList : [],
-          changeIntent: outlineIntent.trim(),
-        },
-        tierToUse
-      );
-
-      const normalized: ChapterOutlineItem[] = Array.isArray(data?.outlines)
-        ? data.outlines.map((item: any, idx: number) => ({
-            chapter: typeof item?.chapter === 'number' ? item.chapter : idx + 1,
-            title: String(item?.title || `제${idx + 1}장`).trim(),
-            summary: String(item?.summary || '').trim(),
-          }))
-        : [];
-
-      if (normalized.length === 0) {
-        throw new Error('30장 인덱스 데이터가 비어 있습니다.');
-      }
-
-      const finalList =
-        hasConfirmedChapter1OrMore && confirmedOutlineSnapshot.length > 0
-          ? restoreConfirmedOutlineIntoList(normalized, confirmedOutlineSnapshot)
-          : normalized;
-
-      setOutlineList(finalList);
-      setOutlineVersion((prev) => prev + 1);
-      setShowOutlineList(true);
-      setIsOutlineConfirmed(false);
-      setIsWorldCharConfirmed(false);
-    } catch (e: any) {
-      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
-        handleGenerateOutline(isRegenerate, nextTier)
-      );
-    } finally {
-      setIsOutlineLoading(false);
-    }
   };
 
   const handleConfirmOutline = async () => {
     if (outlineList.length === 0) return;
-
-    if (hasConfirmedChapter1OrMore) {
-      setChangeScopeModal({
-        isOpen: true,
-        target: 'OUTLINE',
-        heading: '인덱스(목차) 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
-        pendingOutlines: outlineList.map((o) => ({ ...o })),
-      });
-      return;
-    }
 
     const snap = outlineList.map((o) => ({ ...o }));
     setConfirmedOutlineSnapshot(snap);
@@ -2125,11 +2122,8 @@ export default function OneStopStudioPage() {
     if (seriesTitleCandidates.length === 0) {
       await handleRecommendSeriesTitles(snap);
     }
-    if (!selectedSeriesTitle) {
-      setSelectedSeriesTitle(HOOK_FALLBACK_TITLES[0]);
-    }
     if (worldCharPackages.length === 0) {
-      await handleGenerateWorldCharPackages(snap);
+      await performGenerateWorldCharPackages(snap);
     }
   };
 
@@ -2140,6 +2134,7 @@ export default function OneStopStudioPage() {
     if (!finalTitle) return;
 
     setSelectedSeriesTitle(finalTitle);
+    setCustomTitleInput(finalTitle);
     setIsSeriesTitleConfirmed(true);
     setIsCustomTitleMode(false);
   };
@@ -2438,7 +2433,7 @@ export default function OneStopStudioPage() {
     const ext = novelExportFormat === 'MD' ? 'md' : 'txt';
     const fileBody =
       novelExportFormat === 'MD'
-        ? `# ${selectedSeriesTitle || 'N스튜디오'} · 제${currentChapter}장\n\n- 장르: ${genre}\n- 원포인트 시나리오 변경: ${ifVariable}\n\n---\n\n${novelContent}`
+        ? `# ${currentProjectTitle} · 제${currentChapter}장\n\n- 장르: ${genre}\n- 원포인트 시나리오 변경: ${ifVariable}\n\n---\n\n${novelContent}`
         : novelContent;
     triggerFileDownload(
       `nstudio_제${currentChapter}장.${ext}`,
@@ -2450,7 +2445,7 @@ export default function OneStopStudioPage() {
   const handleDownloadOutlineFile = () => {
     if (outlineList.length === 0) return;
     const ext = outlineExportFormat === 'MD' ? 'md' : 'txt';
-    const titlePrefix = selectedSeriesTitle ? ` (${selectedSeriesTitle})` : '';
+    const titlePrefix = ` (${currentProjectTitle})`;
     const lines = outlineList.map((item) =>
       outlineExportFormat === 'MD'
         ? `### 제${item.chapter}장 · ${item.title}\n${item.summary}`
@@ -2473,38 +2468,16 @@ export default function OneStopStudioPage() {
     worldCharPackages.find((p) => p.id === selectedPackageId) || null;
   const currentSceneNumber = storyboards[selectedSceneIdx]?.sceneNumber || 1;
   const currentClips = videoClipsByScene[currentSceneNumber] || [];
-  const displayBookTitle = (selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]).trim();
   const isCurrentChapterConfirmed = Boolean(chapterArchive[currentChapter]?.confirmed);
 
-  const knownKeyList = Array.from(
-    new Map<string, ProjectKeyMeta>([
-      ...(projectKey12
-        ? [
-            [
-              projectKey12.toUpperCase(),
-              {
-                key: projectKey12.toUpperCase(),
-                title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
-                genre,
-                chapter: currentChapter,
-                updatedAt: '현재 작업 중',
-              },
-            ] as [string, ProjectKeyMeta],
-          ]
-        : []),
-      ...projectKeyHistory.map((k) => [k.key.toUpperCase(), k] as [string, ProjectKeyMeta]),
-    ]).values()
-  );
+  const visibleProjects = [...projects]
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    .slice(0, MAX_PROJECTS);
 
-  const filteredKeyList = knownKeyList.filter((item) => {
-    const q = keyFilterQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      item.key.toLowerCase().includes(q) ||
-      (item.title || '').toLowerCase().includes(q) ||
-      (item.genre || '').toLowerCase().includes(q)
-    );
-  });
+  const projectRows: ProjectWorkspaceData[][] = [];
+  for (let i = 0; i < visibleProjects.length; i += PROJECTS_PER_ROW) {
+    projectRows.push(visibleProjects.slice(i, i + PROJECTS_PER_ROW));
+  }
 
   const isStageVisible = (stage: ActiveStage): boolean => {
     if (viewLayout === 'SINGLE') {
@@ -2537,7 +2510,7 @@ export default function OneStopStudioPage() {
   };
 
   if (!isHydrated) {
-    return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">스튜디오 상태 복원 중...</div>;
+    return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">프로젝트 상태 복원 중...</div>;
   }
 
   return (
@@ -2556,41 +2529,13 @@ export default function OneStopStudioPage() {
                 className="h-11 w-auto max-w-[320px] object-contain rounded-lg"
               />
             </a>
+            <div className="px-2.5 py-1 rounded bg-slate-900 border border-emerald-700/60 text-xs">
+              <span className="text-slate-400 mr-1.5">현재 프로젝트:</span>
+              <span className="font-bold text-emerald-300">{currentProjectTitle}</span>
+            </div>
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3 text-xs flex-wrap gap-y-2">
-            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded px-2 py-1">
-              <span className="text-[11px] text-amber-300 font-semibold">프로젝트 키:</span>
-              <input
-                value={projectKeyInput}
-                onChange={(e) => setProjectKeyInput(e.target.value)}
-                className="bg-transparent text-xs text-white w-28 font-mono focus:outline-none"
-                placeholder="프로젝트 키 입력"
-              />
-              <button
-                onClick={handleLoadProjectKey}
-                disabled={isDriveSyncing}
-                className="text-[11px] bg-amber-700 hover:bg-amber-600 text-white px-2 py-0.5 rounded font-semibold disabled:opacity-40"
-              >
-                {isDriveSyncing ? '조회 중...' : '불러오기'}
-              </button>
-              <button
-                onClick={() => copyToClipboard(projectKey12)}
-                className="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-1.5 py-0.5 rounded"
-              >
-                복사
-              </button>
-              <button
-                onClick={() =>
-                  handleSaveToGoogleDrive(`상태저장 (제${currentChapter}장 · 전체 스냅샷)`)
-                }
-                disabled={isDriveSyncing}
-                className="text-[11px] bg-indigo-700 hover:bg-indigo-600 text-white px-2 py-0.5 rounded font-semibold disabled:opacity-40"
-              >
-                상태저장
-              </button>
-            </div>
-
             {driveConnected ? (
               <a
                 href="https://drive.google.com"
@@ -2603,7 +2548,7 @@ export default function OneStopStudioPage() {
               </a>
             ) : (
               <a
-                href={`/api/drive/auth?state=${encodeURIComponent(projectKey12)}`}
+                href="/api/drive/auth"
                 className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-indigo-950/70 hover:bg-indigo-900 text-indigo-200 border-indigo-700"
               >
                 구글 드라이브 연결
@@ -2614,7 +2559,7 @@ export default function OneStopStudioPage() {
               onClick={handleResetWorkspace}
               className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1.5 rounded transition"
             >
-              작업 초기화
+              전체 초기화
             </button>
 
             <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded">
@@ -2648,6 +2593,76 @@ export default function OneStopStudioPage() {
                 onChange={(e) => setByokKey(e.target.value)}
                 className="bg-slate-950 border border-slate-700 rounded px-2 py-1 w-36"
               />
+            )}
+          </div>
+        </div>
+
+        <div className="bg-slate-950/95 border border-slate-800 rounded-lg p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-400">
+            <span>
+              프로젝트 상자 ({visibleProjects.length}/{MAX_PROJECTS}개 · 5개 단위 행 구성)
+            </span>
+            <span>오토세이브 활성화됨 (제목 미지정 시 &apos;무제&apos;로 자동 반영)</span>
+          </div>
+
+          <div className="flex items-start gap-2">
+            <button
+              onClick={handleCreateNewProject}
+              className="shrink-0 h-14 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs border border-emerald-300/60 shadow transition flex items-center justify-center"
+            >
+              + 새프로젝트
+            </button>
+
+            {projectRows.length > 0 && (
+              <div className="flex-1 max-h-40 overflow-y-auto space-y-2 pr-1">
+                {projectRows.map((row, rowIdx) => (
+                  <div
+                    key={`proj-row-${rowIdx}`}
+                    className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2"
+                  >
+                    {row.map((proj) => {
+                      const titleText = resolveProjectDisplayTitle(proj);
+                      const isCurrent = proj.id === activeProjectId;
+                      return (
+                        <div
+                          key={proj.id}
+                          className={`rounded-lg border p-1.5 flex flex-col gap-1 transition ${
+                            isCurrent
+                              ? 'bg-emerald-950/40 border-emerald-400'
+                              : 'bg-slate-900 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          <button
+                            onClick={() => handleSwitchProject(proj.id)}
+                            title={`${titleText} 프로젝트로 전환`}
+                            className={`w-full px-2 py-1.5 rounded text-left text-xs font-bold truncate transition ${
+                              isCurrent
+                                ? 'bg-emerald-700/80 text-white'
+                                : 'bg-slate-800/80 hover:bg-slate-800 text-slate-200'
+                            }`}
+                          >
+                            {titleText}
+                          </button>
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              onClick={() => handleCopyProject(proj.id)}
+                              className="py-1 rounded bg-indigo-950/90 hover:bg-indigo-800 text-indigo-200 border border-indigo-800/70 text-[10px] font-semibold transition"
+                            >
+                              복사
+                            </button>
+                            <button
+                              onClick={() => requestDeleteProject(proj)}
+                              className="py-1 rounded bg-rose-950/90 hover:bg-rose-800 text-rose-200 border border-rose-800/70 text-[10px] font-semibold transition"
+                            >
+                              삭제
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>
@@ -2719,7 +2734,7 @@ export default function OneStopStudioPage() {
           <span>{STAGE_MODE_GUIDES[activeStage][selectedTier]}</span>
           <div className="flex items-center gap-3 text-[11px] text-slate-400">
             {lastDriveSavedLabel && (
-              <span className="text-indigo-300">드라이브 상태: {lastDriveSavedLabel}</span>
+              <span className="text-indigo-300">드라이브 저장: {lastDriveSavedLabel}</span>
             )}
             <span>
               {viewLayout === 'SINGLE'
@@ -2744,10 +2759,10 @@ export default function OneStopStudioPage() {
                   <div className="absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
                   <div className="ml-2 h-full border border-amber-400/45 rounded-[3px] p-1.5 flex flex-col justify-between">
                     <div className="text-[8px] tracking-widest uppercase text-amber-300/80 font-semibold truncate">
-                      {genre}
+                      {genre || '미선택'}
                     </div>
                     <div className="text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 drop-shadow">
-                      {displayBookTitle}
+                      {currentProjectTitle}
                     </div>
                     <div className="flex items-center justify-between text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-1">
                       <span>HARDCOVER</span>
@@ -2763,7 +2778,7 @@ export default function OneStopStudioPage() {
                     </h2>
                     {isSeriesTitleConfirmed && (
                       <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded">
-                        ✓ 제목 확정: 《{displayBookTitle}》
+                        ✓ 제목 확정: 《{currentProjectTitle}》
                       </span>
                     )}
                   </div>
@@ -2862,7 +2877,10 @@ export default function OneStopStudioPage() {
                   </div>
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  선택 장르: <span className="text-emerald-200 font-semibold">{genre}</span>
+                  선택 장르:{' '}
+                  <span className="text-emerald-200 font-semibold">
+                    {genre || '선택된 장르 없음'}
+                  </span>
                 </div>
               </div>
 
@@ -2912,7 +2930,8 @@ export default function OneStopStudioPage() {
               <input
                 value={protagonist}
                 onChange={(e) => setProtagonist(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-slate-200"
+                placeholder="주인공의 외형, 성격, 역할, 특징을 입력하세요"
+                className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-slate-200 placeholder:text-slate-600"
               />
             </div>
 
@@ -2981,7 +3000,7 @@ export default function OneStopStudioPage() {
                       value={topBulkWorldText}
                       onChange={(e) => setTopBulkWorldText(e.target.value)}
                       rows={4}
-                      placeholder={`세트명: 회귀 검사 통합 세트\n시대: 혼돈과 각성이 교차하는 전환기\n배경/환경: 폐쇄된 문파와 도심의 어두운 이면\n가치관: 힘과 정보의 독점이 계급을 가르는 세계\n추구/규칙: 금기를 깨는 순간 대가를 치름`}
+                      placeholder={`세트명: 통합 세계관 세트\n시대: 시대 설정\n배경/환경: 배경 및 공간 설정\n가치관: 핵심 가치관 및 갈등 축\n추구/규칙: 세계관 규칙 및 핵심 목표`}
                       className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
                     />
                     <button
@@ -3000,12 +3019,12 @@ export default function OneStopStudioPage() {
                   <div className="py-8 text-center space-y-1.5">
                     <div className="text-xl animate-bounce">🎭</div>
                     <div className="text-[11px] text-indigo-300">
-                      인덱스와 회차 인물 기준 세계관·캐릭터 통합 후보를 구성하는 중입니다...
+                      인덱스와 설정 기준 세계관·캐릭터 통합 후보를 구성하는 중입니다...
                     </div>
                   </div>
                 ) : worldCharPackages.length === 0 ? (
                   <div className="py-6 text-center text-[11px] text-slate-400">
-                    [일괄 붙여넣기] 또는 [세트 추천] 버튼을 누르거나 목차·회차 원고를 입력하면 주인공 및 등장인물 시트가 구성됩니다.
+                    [일괄 붙여넣기] 또는 [세트 추천] 버튼을 누르거나 목차를 확정한 뒤 세계관 및 캐릭터 세트를 구성해 주세요.
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -3016,16 +3035,10 @@ export default function OneStopStudioPage() {
                       const isExpanded = expandedPackageId === pkg.id;
                       const isSelected = selectedPackageId === pkg.id;
                       const isBulkOpen = Boolean(showBulkWorldBox[pkg.id]);
-                      const charsToShow =
-                        pkg.characters && pkg.characters.length > 0
-                          ? pkg.characters
-                          : extractCharactersFromContext({
-                              protagonistSetting: protagonist,
-                              genre,
-                              outlines: outlineList,
-                              archive: chapterArchive,
-                              currentNovel: novelContent,
-                            });
+                      const charsToShow = sanitizeCharacterProfiles(
+                        pkg.characters,
+                        buildFallbackCharacterFromSetting(protagonist, genre)
+                      );
 
                       return (
                         <div
@@ -3039,9 +3052,7 @@ export default function OneStopStudioPage() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setExpandedPackageId(isExpanded ? null : pkg.id);
-                              setSelectedPackageId(pkg.id);
-                              setIsWorldCharConfirmed(false);
+                              handleSelectWorldCharPackage(pkg.id);
                             }}
                             className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs font-bold text-slate-100 hover:text-indigo-300"
                           >
@@ -3094,7 +3105,7 @@ export default function OneStopStudioPage() {
                                         }))
                                       }
                                       rows={4}
-                                      placeholder={`시대: 혼돈과 각성이 교차하는 전환기\n배경/환경: 폐쇄된 문파와 도심의 어두운 이면\n가치관: 힘과 정보의 독점이 계급을 가르는 세계\n추구/규칙: 금기를 깨는 순간 대가를 치름`}
+                                      placeholder={`시대: 시대 설정\n배경/환경: 배경 및 공간 설정\n가치관: 핵심 가치관\n추구/규칙: 세계관 규칙`}
                                       className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
                                     />
                                     <button
@@ -3272,7 +3283,7 @@ export default function OneStopStudioPage() {
                       value={bulkOutlineText}
                       onChange={(e) => setBulkOutlineText(e.target.value)}
                       rows={5}
-                      placeholder={`1장 | 회귀의 밤 | 죽음 직전 과거로 돌아온 주인공의 첫 결단\n2장 | 금단의 비급 | 사부의 방에서 숨겨진 비급을 발견하다\n3장 | 배신자의 그림자 | 믿었던 동료의 칼끝이 향한다`}
+                      placeholder={`1장 | 첫 번째 사건 | 시작과 갈등의 발단\n2장 | 전환점 | 예기치 못한 위기\n3장 | 반격 | 판도를 뒤집는 결정`}
                       className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
                     />
                     <button
@@ -3290,7 +3301,7 @@ export default function OneStopStudioPage() {
                 <input
                   value={outlineIntent}
                   onChange={(e) => setOutlineIntent(e.target.value)}
-                  placeholder="원하는 전개/반전/분위기 의도 입력 (예: 중반 배신 반전 강화, 사이다 전개 위주)"
+                  placeholder="원하는 전개/반전/분위기 의도를 입력하세요"
                   className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 placeholder:text-slate-500"
                 />
 
@@ -3442,7 +3453,7 @@ export default function OneStopStudioPage() {
 
               <div className="bg-slate-900 border border-slate-800 rounded px-3 py-2 text-xs flex items-center justify-between gap-2">
                 <span className="text-slate-400">선택 타이틀명:</span>
-                <span className="font-bold text-white truncate">《{displayBookTitle}》</span>
+                <span className="font-bold text-white truncate">《{currentProjectTitle}》</span>
                 {isSeriesTitleConfirmed && (
                   <span className="text-[11px] text-emerald-400 shrink-0">✓ 확정</span>
                 )}
@@ -3461,31 +3472,31 @@ export default function OneStopStudioPage() {
                   className="w-full bg-slate-900 border border-amber-500/70 rounded px-3 py-2 text-xs text-white placeholder:text-slate-500"
                 />
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {(seriesTitleCandidates.length > 0
-                    ? seriesTitleCandidates.slice(0, 4)
-                    : HOOK_FALLBACK_TITLES
-                  ).map((titleCand, idx) => {
-                    const isPicked = selectedSeriesTitle === titleCand;
-                    return (
-                      <button
-                        key={`${titleCand}-${idx}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedSeriesTitle(titleCand);
-                          setIsSeriesTitleConfirmed(false);
-                        }}
-                        className={`w-full text-left px-3 py-2 rounded border text-xs font-semibold transition ${
-                          isPicked
-                            ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
-                            : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200'
-                        }`}
-                      >
-                        {idx + 1}. {titleCand}
-                      </button>
-                    );
-                  })}
-                </div>
+                seriesTitleCandidates.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {seriesTitleCandidates.slice(0, 4).map((titleCand, idx) => {
+                      const isPicked = selectedSeriesTitle === titleCand;
+                      return (
+                        <button
+                          key={`${titleCand}-${idx}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedSeriesTitle(titleCand);
+                            setCustomTitleInput(titleCand);
+                            setIsSeriesTitleConfirmed(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded border text-xs font-semibold transition ${
+                            isPicked
+                              ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
+                              : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200'
+                          }`}
+                        >
+                          {idx + 1}. {titleCand}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )
               )}
 
               <button
@@ -3665,7 +3676,9 @@ export default function OneStopStudioPage() {
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleSaveToGoogleDrive(`제${currentChapter}장 원고 (전체 일괄 저장)`);
+                    handleSaveToGoogleDriveProjectFolder(
+                      `제${currentChapter}장 원고`
+                    );
                   }}
                   disabled={!novelContent.trim() || isDriveSyncing}
                   className="text-xs bg-indigo-800/70 hover:bg-indigo-700 text-indigo-100 border border-indigo-700 px-2.5 py-1 rounded transition disabled:opacity-40"
@@ -3785,7 +3798,7 @@ export default function OneStopStudioPage() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleSaveToGoogleDrive(`웹툰 컷 #${sb.sceneNumber}`);
+                            handleSaveToGoogleDriveProjectFolder(`웹툰 컷 #${sb.sceneNumber}`);
                           }}
                           disabled={isDriveSyncing}
                           className="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded text-[11px] text-indigo-200 disabled:opacity-40"
@@ -3913,7 +3926,7 @@ export default function OneStopStudioPage() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleSaveToGoogleDrive(`숏폼 클립 #${clip.clipIndex}`);
+                            handleSaveToGoogleDriveProjectFolder(`숏폼 클립 #${clip.clipIndex}`);
                           }}
                           disabled={isDriveSyncing}
                           className="text-[11px] bg-indigo-900/70 hover:bg-indigo-800 px-2.5 py-1 rounded text-indigo-100 disabled:opacity-40"
@@ -3940,59 +3953,30 @@ export default function OneStopStudioPage() {
         )}
       </main>
 
-      {showKeyPickerModal && (
+      {deleteConfirmModal.isOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-slate-900 border border-amber-500/70 rounded-xl p-5 shadow-2xl space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-amber-300">
-                🔑 불러올 프로젝트 키 선택
-              </h3>
-              <button
-                onClick={() => setShowKeyPickerModal(false)}
-                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded"
-              >
-                닫기
-              </button>
-            </div>
-            <p className="text-xs text-slate-300">
-              선택 가능한 프로젝트 키가 여러 개 있습니다. 필터로 검색하거나 목록에서 원하는 키를 선택해 불러오세요.
+          <div className="w-full max-w-md bg-slate-900 border border-rose-500/80 rounded-xl p-5 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-rose-300">
+              🗑️ 프로젝트 삭제 확인
+            </h3>
+            <p className="text-sm font-semibold text-white leading-relaxed">
+              정말 {deleteConfirmModal.projectTitle} 를 삭제하겠습니까?
             </p>
-            <input
-              value={keyFilterQuery}
-              onChange={(e) => setKeyFilterQuery(e.target.value)}
-              placeholder="프로젝트 키, 작품명, 장르로 필터 검색..."
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500"
-            />
-            <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-              {filteredKeyList.length === 0 ? (
-                <div className="text-center text-xs text-slate-500 py-8">
-                  일치하는 프로젝트 키가 없습니다.
-                </div>
-              ) : (
-                filteredKeyList.map((item) => (
-                  <button
-                    key={item.key}
-                    onClick={() => executeLoadForKey(item.key)}
-                    className="w-full text-left bg-slate-950 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/70 rounded-lg p-3 transition flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-mono text-xs font-bold text-amber-300">
-                        {item.key}
-                      </div>
-                      <div className="text-xs font-semibold text-white truncate">
-                        {item.title || HOOK_FALLBACK_TITLES[0]}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {item.genre || '장르 미지정'} · 제{item.chapter || 1}장
-                      </div>
-                    </div>
-                    <div className="text-[11px] text-slate-400 shrink-0 text-right">
-                      <div>{item.updatedAt || ''}</div>
-                      <div className="text-amber-300 font-semibold mt-0.5">불러오기 ➔</div>
-                    </div>
-                  </button>
-                ))
-              )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                onClick={() =>
+                  setDeleteConfirmModal({ isOpen: false, projectId: '', projectTitle: '' })
+                }
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+              >
+                취소
+              </button>
+              <button
+                onClick={executeDeleteProject}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+              >
+                삭제 확인
+              </button>
             </div>
           </div>
         </div>
@@ -4044,54 +4028,6 @@ export default function OneStopStudioPage() {
           >
             닫기
           </button>
-        </div>
-      )}
-
-      {loadCompleteModal.isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-emerald-600/80 rounded-xl p-5 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-base font-bold text-emerald-300">
-                불러오기가 완료되었습니다
-              </h3>
-              <button
-                onClick={() => setLoadCompleteModal((prev) => ({ ...prev, isOpen: false }))}
-                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded"
-              >
-                닫기
-              </button>
-            </div>
-            <div className="space-y-2 text-sm text-slate-200 leading-relaxed">
-              <p className="font-semibold text-white">
-                불러오기가 완료되었습니다.
-              </p>
-              <p className="text-xs text-slate-300">
-                {loadCompleteModal.detailMessage}
-              </p>
-              <div className="bg-slate-950 border border-slate-800 rounded p-2.5 text-[11px] text-slate-300 space-y-1">
-                <div>
-                  <span className="text-slate-400">프로젝트 키:</span>{' '}
-                  <span className="font-mono text-amber-300">{loadCompleteModal.projectKey}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400">현재 회차:</span> 제
-                  {loadCompleteModal.chapterNum}장
-                </div>
-                <div>
-                  <span className="text-slate-400">폴더 캐시 상태:</span>{' '}
-                  {loadCompleteModal.folderInfo}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                onClick={() => setLoadCompleteModal((prev) => ({ ...prev, isOpen: false }))}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-2 rounded-lg transition"
-              >
-                확인
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
