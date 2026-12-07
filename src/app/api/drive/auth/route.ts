@@ -2,10 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'edge';
 
+function getEnvVar(key: string): string | undefined {
+  const fromProcess = process.env?.[key];
+  if (fromProcess) return fromProcess;
+  try {
+    const g = globalThis as any;
+    return g?.__env__?.[key] || g?.process?.env?.[key];
+  } catch {
+    return undefined;
+  }
+}
+
 export async function GET(req: NextRequest) {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientId = getEnvVar('GOOGLE_CLIENT_ID');
   const redirectUri =
-    process.env.GOOGLE_REDIRECT_URI ||
+    getEnvVar('GOOGLE_REDIRECT_URI') ||
     `${req.nextUrl.origin}/api/drive/callback`;
 
   if (!clientId) {
