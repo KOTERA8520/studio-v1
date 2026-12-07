@@ -122,9 +122,9 @@ async function callGeminiTextWithPool(params: {
     const timeoutId = setTimeout(() => controller.abort(), 55000);
 
     try {
-      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
-        params.model
-      )}:generateContent?key=${encodeURIComponent(key)}`;
+      const modelPath = encodeURIComponent(params.model);
+      const keyParam = encodeURIComponent(key);
+      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelPath}:generateContent?key=${keyParam}`;
 
       const res = await fetch(endpoint, {
         method: 'POST',
