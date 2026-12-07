@@ -3,8 +3,8 @@ import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
-const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
-const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+const DRIVE_FILES_API = '[https://www.googleapis.com/drive/v3/files](https://www.googleapis.com/drive/v3/files)';
+const DRIVE_UPLOAD_API = '[https://www.googleapis.com/upload/drive/v3/files](https://www.googleapis.com/upload/drive/v3/files)';
 const ROOT_APP_FOLDER_NAME = 'N스튜디오';
 
 function sanitizeFolderName(raw?: string): string {
@@ -20,11 +20,12 @@ function escapeDriveQueryValue(val: string): string {
 }
 
 async function refreshAccessToken(refreshToken: string): Promise<string | null> {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientId =
+    process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret || !refreshToken) return null;
 
-  const res = await fetch('https://oauth2.googleapis.com/token', {
+  const res = await fetch('[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -40,20 +41,44 @@ async function refreshAccessToken(refreshToken: string): Promise<string | null> 
   return data?.access_token || null;
 }
 
+function parseRawCookieHeader(cookieHeader: string | null): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      map[k] = decodeURIComponent(v);
+    } catch {
+      map[k] = v;
+    }
+  }
+  return map;
+}
+
 async function getValidDriveToken(req: NextRequest): Promise<{
   token: string | null;
   refreshedToken?: string | null;
 }> {
   const cookieStore = await cookies();
+  const rawCookies = parseRawCookieHeader(req.headers.get('cookie'));
+
+  const readVal = (name: string) =>
+    cookieStore.get(name)?.value || rawCookies[name] || '';
+
   let token =
-    cookieStore.get('nstudio_drive_token')?.value ||
-    cookieStore.get('google_drive_access_token')?.value ||
+    readVal('nstudio_drive_token') ||
+    readVal('google_drive_access_token') ||
+    readVal('drive_access_token') ||
     req.headers.get('x-drive-access-token') ||
     null;
 
   const refreshToken =
-    cookieStore.get('nstudio_drive_refresh_token')?.value ||
-    cookieStore.get('google_drive_refresh_token')?.value ||
+    readVal('nstudio_drive_refresh_token') ||
+    readVal('google_drive_refresh_token') ||
+    readVal('drive_refresh_token') ||
     null;
 
   if (!token && refreshToken) {
