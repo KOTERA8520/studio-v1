@@ -4,13 +4,267 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 
 const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
+const PROJECT_KEY_HISTORY_KEY = 'ONE_STOP_STUDIO_PROJECT_KEYS_V1';
 const TOTAL_CHAPTERS = 30;
 const HOME_URL = 'https://ai.kotera.or.kr';
+const MAX_GENRE_SELECTION = 4;
 
 type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
 type ViewLayoutMode = 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
 type Split2PairMode = 'NOVEL_STORYBOARD' | 'NOVEL_VIDEO' | 'STORYBOARD_VIDEO';
 type ExportFormat = 'TXT' | 'MD';
+type ChangeTargetType = 'GENRE' | 'WORLD_CHAR' | 'OUTLINE';
+
+interface GenreOptionItem {
+  id: string;
+  label: string;
+  description: string;
+}
+
+interface GenreGroupItem {
+  category: string;
+  items: GenreOptionItem[];
+}
+
+const GENRE_GROUPS: GenreGroupItem[] = [
+  {
+    category: '액션 · 범죄 · 스릴러 계열',
+    items: [
+      {
+        id: 'noir',
+        label: '느와르 (Noir)',
+        description:
+          '어둡고 비관적인 분위기 속에서 범죄, 배신, 폭력, 도덕적 모호함을 다룹니다. (예: 첩보 느와르, 범죄 느와르)',
+      },
+      {
+        id: 'espionage',
+        label: '첩보 / 스파이 (Espionage / Spy)',
+        description: '국가 간의 정보전, 요원들의 비밀 임무와 배신을 그립니다.',
+      },
+      {
+        id: 'superhero',
+        label: '히어로 / 슈퍼히어로 (Superhero)',
+        description:
+          '초인적인 능력을 가진 영웅이 악당과 싸우며 세상을 구하는 이야기입니다.',
+      },
+      {
+        id: 'wuxia',
+        label: '무협 / 마셜아츠 (Martial Arts / Wuxia)',
+        description:
+          '동양의 무술, 강호의 의리와 복수, 화려한 검술 액션을 다룹니다.',
+      },
+      {
+        id: 'disaster',
+        label: '재난 (Disaster)',
+        description:
+          '지진, 쓰나미, 바이러스, 테러 등 거대한 재앙 속에서의 생존을 그립니다.',
+      },
+      {
+        id: 'survival',
+        label: '서바이벌 / 데스게임 (Survival / Death Game)',
+        description:
+          '극한의 환경이나 목숨을 건 게임 속에서 살아남기 위해 사투를 벌입니다.',
+      },
+      {
+        id: 'psychological_thriller',
+        label: '심리 스릴러 (Psychological Thriller)',
+        description:
+          '물리적 폭력보다 인물의 불안정한 심리, 정신적 압박, 두뇌 싸움에 집중합니다.',
+      },
+      {
+        id: 'legal',
+        label: '법정 (Legal / Courtroom)',
+        description:
+          '변호사, 검사, 판사를 중심으로 재판 과정과 진실 공방을 다룹니다.',
+      },
+      {
+        id: 'occult',
+        label: '오컬트 / 초자연 (Occult / Supernatural)',
+        description:
+          '악마, 퇴마(엑소시즘), 주술, 심령 현상 등 초자연적 공포를 다룹니다.',
+      },
+      {
+        id: 'slasher',
+        label: '슬래셔 (Slasher)',
+        description:
+          '연쇄 살인마가 흉기 등을 이용해 다수의 인물을 잔혹하게 살해하는 공포 하위 장르입니다.',
+      },
+      {
+        id: 'zombie_apocalypse',
+        label: '좀비 / 아포칼립스 (Zombie / Post-Apocalypse)',
+        description:
+          '감염병으로 인한 좀비 창궐이나 문명 멸망 이후의 세계를 그립니다.',
+      },
+    ],
+  },
+  {
+    category: '드라마 · 로맨스 · 코미디 계열',
+    items: [
+      {
+        id: 'romcom',
+        label: '로맨틱 코미디 (Rom-Com)',
+        description:
+          '로맨스와 코미디가 결합하여 유쾌하고 설레는 연애 과정을 그립니다.',
+      },
+      {
+        id: 'human_drama',
+        label: '휴먼 드라마 (Human Drama)',
+        description:
+          '평범한 사람들의 따뜻한 일상, 가족애, 우정, 성장을 잔잔하게 담아냅니다.',
+      },
+      {
+        id: 'coming_of_age',
+        label: '성장 / 청춘 (Coming-of-Age / Youth)',
+        description:
+          '청소년기나 청년기의 방황, 첫사랑, 꿈과 성장통을 그립니다.',
+      },
+      {
+        id: 'family',
+        label: '가족 (Family)',
+        description:
+          '세대 간의 갈등, 화해, 가족 구성원 간의 유대감을 중심으로 합니다.',
+      },
+      {
+        id: 'black_comedy',
+        label: '블랙 코미디 (Black Comedy)',
+        description:
+          '죽음, 전쟁, 사회 부조리 등 무겁고 어두운 주제를 냉소적이고 비꼬는 유머로 풀어냅니다.',
+      },
+      {
+        id: 'slapstick',
+        label: '슬랩스틱 (Slapstick)',
+        description:
+          '과장된 몸짓, 넘어짐, 물리적 해프닝 등 시각적인 웃음을 유발합니다.',
+      },
+      {
+        id: 'sitcom',
+        label: '시트콤 (Sitcom)',
+        description:
+          '시추에이션 코미디의 줄임말로, 고정된 배경과 인물들이 매회 새로운 에피소드로 웃음을 줍니다.',
+      },
+      {
+        id: 'melodrama',
+        label: '막장 / 치정 (Soap Opera / Melodrama)',
+        description:
+          '출생의 비밀, 불륜, 복수 등 극단적이고 자극적인 갈등 구조를 특징으로 합니다.',
+      },
+    ],
+  },
+  {
+    category: '시대 · 전문직 · 특수 배경 계열',
+    items: [
+      {
+        id: 'historical',
+        label: '사극 / 역사 (Historical / Period Drama)',
+        description:
+          '실제 역사적 사건이나 과거 시대를 배경으로 합니다. (정통 사극, 퓨전 사극, 대체 역사 등)',
+      },
+      {
+        id: 'biography',
+        label: '전기 / 실화 (Biography / Biopic)',
+        description:
+          '실존 인물의 일대기나 실제 일어났던 사건을 바탕으로 제작됩니다.',
+      },
+      {
+        id: 'war',
+        label: '전쟁 (War)',
+        description:
+          '실제 전쟁이나 가상의 전투를 배경으로 군인들의 사투와 전쟁의 참상을 그립니다.',
+      },
+      {
+        id: 'western',
+        label: '서부극 (Western)',
+        description:
+          '19세기 미국 서부 개척 시대를 배경으로 총잡이, 보안관, 무법자의 이야기를 다룹니다.',
+      },
+      {
+        id: 'medical',
+        label: '의학 / 메디컬 (Medical)',
+        description:
+          '병원을 배경으로 의사들의 수술, 환자 치료, 병원 내 권력 다툼을 다룹니다.',
+      },
+      {
+        id: 'workplace',
+        label: '오피스 / 직장 (Workplace / Office)',
+        description:
+          '회사나 특정 조직 내 직장인들의 애환, 프로젝트 성공기, 사내 정치를 다룹니다.',
+      },
+      {
+        id: 'sports',
+        label: '스포츠 (Sports)',
+        description:
+          '특정 스포츠 종목의 선수나 팀이 겪는 훈련, 경기, 승리와 좌절을 다룹니다.',
+      },
+      {
+        id: 'musical',
+        label: '음악 / 뮤지컬 (Music / Musical)',
+        description:
+          '노래와 춤이 서사의 핵심을 이루거나, 음악가의 삶을 다룹니다.',
+      },
+      {
+        id: 'culinary',
+        label: '요리 / 미식 (Culinary / Food)',
+        description:
+          '음식, 셰프, 식당을 중심으로 요리의 과정과 맛을 통한 감동을 전달합니다.',
+      },
+      {
+        id: 'road_movie',
+        label: '로드무비 (Road Movie)',
+        description:
+          '주인공이 길 위를 여행하며 겪는 사건과 내면의 변화를 따라가는 형식입니다.',
+      },
+    ],
+  },
+  {
+    category: 'SF · 판타지 세부 계열',
+    items: [
+      {
+        id: 'cyberpunk',
+        label: '사이버펑크 (Cyberpunk)',
+        description:
+          '첨단 과학 기술이 발달했지만 사회적으로는 피폐하고 억압적인 근미래를 그립니다.',
+      },
+      {
+        id: 'steampunk',
+        label: '스팀펑크 (Steampunk)',
+        description:
+          '증기기관 등 19세기 산업혁명 시대의 기술이 극도로 발달한 가상의 세계관입니다.',
+      },
+      {
+        id: 'space_opera',
+        label: '스페이스 오페라 (Space Opera)',
+        description:
+          '광활한 우주를 무대로 행성 간의 전쟁, 모험, 대서사시를 펼칩니다.',
+      },
+      {
+        id: 'urban_fantasy',
+        label: '어반 판타지 (Urban Fantasy)',
+        description:
+          '현대의 평범한 도시를 배경으로 마법, 뱀파이어, 도깨비 등 초자연적 존재가 공존하는 이야기입니다.',
+      },
+      {
+        id: 'dark_fantasy',
+        label: '다크 판타지 (Dark Fantasy)',
+        description:
+          '판타지 세계관에 공포, 잔혹함, 비극적이고 어두운 분위기를 결합한 장르입니다.',
+      },
+      {
+        id: 'time_loop',
+        label: '타임슬립 / 루프물 (Time Slip / Time Loop)',
+        description:
+          '과거·미래로의 시간 이동이나 특정 시간이 무한 반복되는 설정을 활용합니다.',
+      },
+      {
+        id: 'isekai',
+        label: '이세계 / 환생물 (Isekai / Reincarnation)',
+        description:
+          '주인공이 전혀 다른 차원의 세계로 넘어가거나 다른 인물로 다시 태어나는 설정입니다.',
+      },
+    ],
+  },
+];
+
+const ALL_GENRE_ITEMS: GenreOptionItem[] = GENRE_GROUPS.flatMap((g) => g.items);
 
 const HOOK_FALLBACK_TITLES = [
   '피 묻은 수트의 회귀자',
@@ -60,6 +314,27 @@ interface CopyrightConsentLog {
   charCount: number;
 }
 
+interface ProjectKeyMeta {
+  key: string;
+  title?: string;
+  genre?: string;
+  chapter?: number;
+  updatedAt?: string;
+}
+
+interface ChangeScopeModalState {
+  isOpen: boolean;
+  target: ChangeTargetType | null;
+  heading: string;
+  pendingGenres?: string[];
+  pendingWorldChar?: {
+    packages: WorldCharacterPackage[];
+    selectedPackageId: string | null;
+    expandedPackageId: string | null;
+  };
+  pendingOutlines?: ChapterOutlineItem[];
+}
+
 interface FriendlyModalState {
   isOpen: boolean;
   title: string;
@@ -102,6 +377,35 @@ function generateProjectKey12(): string {
     code += chars[Math.floor(Math.random() * chars.length)];
   }
   return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
+}
+
+function parseGenresFromString(raw: string): string[] {
+  if (!raw || !raw.trim()) return ['무협 / 마셜아츠 (Martial Arts / Wuxia)'];
+  const tokens = raw
+    .split(/[,/·|]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const matched: string[] = [];
+  for (const tok of tokens) {
+    const exact = ALL_GENRE_ITEMS.find((g) => g.label === tok);
+    if (exact && !matched.includes(exact.label)) {
+      matched.push(exact.label);
+      if (matched.length >= MAX_GENRE_SELECTION) break;
+      continue;
+    }
+    const partial = ALL_GENRE_ITEMS.find(
+      (g) =>
+        g.label.toLowerCase().includes(tok.toLowerCase()) ||
+        tok.toLowerCase().includes(g.label.split(' (')[0].toLowerCase())
+    );
+    if (partial && !matched.includes(partial.label)) {
+      matched.push(partial.label);
+      if (matched.length >= MAX_GENRE_SELECTION) break;
+    }
+  }
+
+  return matched.length > 0 ? matched : [tokens.slice(0, MAX_GENRE_SELECTION).join(', ')];
 }
 
 function isBusyOrTimeoutError(rawMessage: string): boolean {
@@ -393,6 +697,10 @@ export default function OneStopStudioPage() {
 
   const [projectKey12, setProjectKey12] = useState('');
   const [projectKeyInput, setProjectKeyInput] = useState('');
+  const [projectKeyHistory, setProjectKeyHistory] = useState<ProjectKeyMeta[]>([]);
+  const [showKeyPickerModal, setShowKeyPickerModal] = useState(false);
+  const [keyFilterQuery, setKeyFilterQuery] = useState('');
+
   const [driveConnected, setDriveConnected] = useState(false);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
   const [driveNotice, setDriveNotice] = useState('');
@@ -429,6 +737,12 @@ export default function OneStopStudioPage() {
   const [pendingExternalText, setPendingExternalText] = useState<string | null>(null);
   const [showCopyrightModal, setShowCopyrightModal] = useState(false);
 
+  const [changeScopeModal, setChangeScopeModal] = useState<ChangeScopeModalState>({
+    isOpen: false,
+    target: null,
+    heading: '',
+  });
+
   const [modalState, setModalState] = useState<FriendlyModalState>({
     isOpen: false,
     title: '',
@@ -446,7 +760,13 @@ export default function OneStopStudioPage() {
     folderInfo: '',
   });
 
-  const [genre, setGenre] = useState('회귀/판타지 무협');
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([
+    '무협 / 마셜아츠 (Martial Arts / Wuxia)',
+    '타임슬립 / 루프물 (Time Slip / Time Loop)',
+  ]);
+  const [genre, setGenre] = useState(
+    '무협 / 마셜아츠 (Martial Arts / Wuxia), 타임슬립 / 루프물 (Time Slip / Time Loop)'
+  );
   const [protagonist, setProtagonist] = useState(
     '검은 도포를 입은 20대 초반의 냉철한 검사, 오른쪽 눈 밑에 흉터'
   );
@@ -454,6 +774,7 @@ export default function OneStopStudioPage() {
 
   const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
+  const [confirmedOutlineSnapshot, setConfirmedOutlineSnapshot] = useState<ChapterOutlineItem[]>([]);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
@@ -481,13 +802,39 @@ export default function OneStopStudioPage() {
   const skipNextAutoSaveRef = useRef(false);
   const lastAutoSaveFingerprintRef = useRef('');
 
+  const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
+    ([chNum, entry]) => Number(chNum) >= 1 && Boolean(entry?.confirmed)
+  );
+
+  const registerProjectKeyHistory = (meta: ProjectKeyMeta) => {
+    const cleanedKey = (meta.key || '').trim().toUpperCase();
+    if (!cleanedKey) return;
+    setProjectKeyHistory((prev) => {
+      const existing = prev.find((p) => p.key === cleanedKey);
+      const merged: ProjectKeyMeta = {
+        key: cleanedKey,
+        title: meta.title || existing?.title || selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+        genre: meta.genre || existing?.genre || genre,
+        chapter: typeof meta.chapter === 'number' ? meta.chapter : existing?.chapter || currentChapter,
+        updatedAt: meta.updatedAt || new Date().toLocaleString('ko-KR'),
+      };
+      const next = [merged, ...prev.filter((p) => p.key !== cleanedKey)].slice(0, 30);
+      try {
+        localStorage.setItem(PROJECT_KEY_HISTORY_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const applyProjectSnapshot = (
     parsed: any,
     overrideKey?: string,
     options?: { preserveCurrentChapter?: boolean }
   ) => {
     const src = parsed?.snapshot || parsed || {};
-    const resolvedKey = overrideKey || src.projectKey12 || src.projectKey || projectKey12;
+    const resolvedKey = (overrideKey || src.projectKey12 || src.projectKey || projectKey12 || '')
+      .trim()
+      .toUpperCase();
     if (resolvedKey) {
       setProjectKey12(resolvedKey);
       setProjectKeyInput(resolvedKey);
@@ -497,11 +844,22 @@ export default function OneStopStudioPage() {
     if (src.activeStage) setActiveStage(src.activeStage);
     if (src.viewLayout) setViewLayout(src.viewLayout);
     if (src.split2Pair) setSplit2Pair(src.split2Pair);
-    if (src.genre) setGenre(src.genre);
+
+    if (Array.isArray(src.selectedGenres) && src.selectedGenres.length > 0) {
+      const sliced = src.selectedGenres.slice(0, MAX_GENRE_SELECTION);
+      setSelectedGenres(sliced);
+      setGenre(src.genre || sliced.join(', '));
+    } else if (typeof src.genre === 'string' && src.genre.trim()) {
+      setGenre(src.genre);
+      setSelectedGenres(parseGenresFromString(src.genre));
+    }
+
     if (src.protagonist) setProtagonist(src.protagonist);
     if (typeof src.ifVariable === 'string') setIfVariable(src.ifVariable);
     if (typeof src.outlineIntent === 'string') setOutlineIntent(src.outlineIntent);
     if (Array.isArray(src.outlineList)) setOutlineList(src.outlineList);
+    if (Array.isArray(src.confirmedOutlineSnapshot))
+      setConfirmedOutlineSnapshot(src.confirmedOutlineSnapshot);
     if (typeof src.outlineVersion === 'number') setOutlineVersion(src.outlineVersion);
     if (typeof src.showOutlineList === 'boolean') setShowOutlineList(src.showOutlineList);
     if (typeof src.isOutlineConfirmed === 'boolean')
@@ -555,6 +913,15 @@ export default function OneStopStudioPage() {
     if (src.storyboards) setStoryboards(src.storyboards);
     if (typeof src.selectedSceneIdx === 'number') setSelectedSceneIdx(src.selectedSceneIdx);
     if (src.videoClipsByScene) setVideoClipsByScene(src.videoClipsByScene);
+
+    if (resolvedKey) {
+      registerProjectKeyHistory({
+        key: resolvedKey,
+        title: src.selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+        genre: src.genre || '',
+        chapter: src.currentChapter || 1,
+      });
+    }
   };
 
   useEffect(() => {
@@ -563,6 +930,16 @@ export default function OneStopStudioPage() {
       const params = new URLSearchParams(window.location.search);
       isDriveConnectedFromUrl = params.get('drive') === 'connected';
     }
+
+    try {
+      const rawHistory = localStorage.getItem(PROJECT_KEY_HISTORY_KEY);
+      if (rawHistory) {
+        const parsedHist = JSON.parse(rawHistory);
+        if (Array.isArray(parsedHist)) {
+          setProjectKeyHistory(parsedHist);
+        }
+      }
+    } catch {}
 
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -616,11 +993,13 @@ export default function OneStopStudioPage() {
       activeStage,
       viewLayout,
       split2Pair,
+      selectedGenres,
       genre,
       protagonist,
       ifVariable,
       outlineIntent,
       outlineList,
+      confirmedOutlineSnapshot,
       outlineVersion,
       showOutlineList,
       isOutlineConfirmed,
@@ -644,6 +1023,14 @@ export default function OneStopStudioPage() {
       videoClipsByScene,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+    if (projectKey12) {
+      registerProjectKeyHistory({
+        key: projectKey12,
+        title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+        genre,
+        chapter: currentChapter,
+      });
+    }
   }, [
     isHydrated,
     projectKey12,
@@ -652,11 +1039,13 @@ export default function OneStopStudioPage() {
     activeStage,
     viewLayout,
     split2Pair,
+    selectedGenres,
     genre,
     protagonist,
     ifVariable,
     outlineIntent,
     outlineList,
+    confirmedOutlineSnapshot,
     outlineVersion,
     showOutlineList,
     isOutlineConfirmed,
@@ -797,11 +1186,13 @@ export default function OneStopStudioPage() {
         activeStage,
         viewLayout,
         split2Pair,
+        selectedGenres,
         genre,
         protagonist,
         ifVariable,
         outlineIntent,
         outlineList,
+        confirmedOutlineSnapshot,
         outlineVersion,
         showOutlineList,
         isOutlineConfirmed,
@@ -827,11 +1218,12 @@ export default function OneStopStudioPage() {
     };
   };
 
-  const handleLoadProjectKey = async () => {
-    const cleaned = (projectKeyInput || projectKey12).trim().toUpperCase();
+  const executeLoadForKey = async (targetKeyRaw: string) => {
+    const cleaned = (targetKeyRaw || '').trim().toUpperCase();
     if (!cleaned) return;
     setProjectKey12(cleaned);
     setProjectKeyInput(cleaned);
+    setShowKeyPickerModal(false);
     setIsDriveSyncing(true);
 
     try {
@@ -881,17 +1273,37 @@ export default function OneStopStudioPage() {
         return;
       }
 
+      registerProjectKeyHistory({ key: cleaned });
       setDriveNotice(
         json?.message ||
           `프로젝트 키 [${cleaned}]가 활성화되었습니다. 구글 드라이브에 저장된 항목이 있으면 연동 후 불러옵니다.`
       );
     } catch {
+      registerProjectKeyHistory({ key: cleaned });
       setDriveNotice(
         `프로젝트 키 [${cleaned}]가 활성화되었습니다. 드라이브 API 라우트(/api/drive/load) 연결 시 자동 조회됩니다.`
       );
     } finally {
       setIsDriveSyncing(false);
     }
+  };
+
+  const handleLoadProjectKey = async () => {
+    const allKnownKeys = Array.from(
+      new Set<string>([
+        ...projectKeyHistory.map((k) => k.key),
+        ...(projectKey12 ? [projectKey12.toUpperCase()] : []),
+      ])
+    );
+
+    if (allKnownKeys.length > 1) {
+      setKeyFilterQuery('');
+      setShowKeyPickerModal(true);
+      return;
+    }
+
+    const cleaned = (projectKeyInput || projectKey12).trim().toUpperCase();
+    await executeLoadForKey(cleaned);
   };
 
   const handleSaveToGoogleDrive = async (
@@ -937,6 +1349,13 @@ export default function OneStopStudioPage() {
         setDriveConnected(true);
         lastAutoSaveFingerprintRef.current = JSON.stringify(payload.snapshot);
         setLastDriveSavedLabel(`${fileLabel} · ${keyToUse} (${nowTime})`);
+        registerProjectKeyHistory({
+          key: keyToUse,
+          title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+          genre,
+          chapter: currentChapter,
+          updatedAt: nowTime,
+        });
         if (!options?.silentAutoSave) {
           setDriveNotice(
             `[${fileLabel}] 포함 프로젝트 전체 데이터가 키 [${keyToUse}]로 내 구글 드라이브에 일괄 저장되었습니다. (${nowTime})`
@@ -946,6 +1365,13 @@ export default function OneStopStudioPage() {
       }
 
       setLastDriveSavedLabel(`${fileLabel} (대기 기록 ${nowTime})`);
+      registerProjectKeyHistory({
+        key: keyToUse,
+        title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+        genre,
+        chapter: currentChapter,
+        updatedAt: nowTime,
+      });
       if (!options?.silentAutoSave) {
         setDriveNotice(
           json?.error ||
@@ -959,6 +1385,13 @@ export default function OneStopStudioPage() {
         second: '2-digit',
       });
       setLastDriveSavedLabel(`${fileLabel} (미연동 기록 ${nowTime})`);
+      registerProjectKeyHistory({
+        key: keyToUse,
+        title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+        genre,
+        chapter: currentChapter,
+        updatedAt: nowTime,
+      });
       if (!options?.silentAutoSave) {
         setDriveNotice(
           `[${fileLabel}] 항목은 아직 실제 구글 드라이브 파일로 업로드되지 않았습니다(/api/drive/save 연결 전). 프로젝트 키 [${keyToUse}]에 기록만 남겼으며, 실제 파일 보관은 [다운로드] 버튼을 이용해 주세요. (${nowTime})`
@@ -993,11 +1426,13 @@ export default function OneStopStudioPage() {
     activeStage,
     viewLayout,
     split2Pair,
+    selectedGenres,
     genre,
     protagonist,
     ifVariable,
     outlineIntent,
     outlineList,
+    confirmedOutlineSnapshot,
     outlineVersion,
     showOutlineList,
     isOutlineConfirmed,
@@ -1020,6 +1455,141 @@ export default function OneStopStudioPage() {
     selectedSceneIdx,
     videoClipsByScene,
   ]);
+
+  const applyGenreSelectionState = (nextGenres: string[]) => {
+    setSelectedGenres(nextGenres);
+    setGenre(nextGenres.join(', '));
+    setIsSeriesTitleConfirmed(false);
+  };
+
+  const handleToggleGenreCheckbox = (genreLabel: string) => {
+    const exists = selectedGenres.includes(genreLabel);
+    let nextGenres: string[];
+
+    if (exists) {
+      if (selectedGenres.length === 1) {
+        openFriendlyPopup(
+          '최소 1개 이상의 장르를 선택해 주세요.',
+          selectedTier,
+          undefined,
+          '🎭 장르 선택 안내'
+        );
+        return;
+      }
+      nextGenres = selectedGenres.filter((g) => g !== genreLabel);
+    } else {
+      if (selectedGenres.length >= MAX_GENRE_SELECTION) {
+        openFriendlyPopup(
+          '최대 선택은 4개까지 입니다',
+          selectedTier,
+          undefined,
+          '🎭 장르 선택 제한 안내'
+        );
+        return;
+      }
+      nextGenres = [...selectedGenres, genreLabel];
+    }
+
+    if (hasConfirmedChapter1OrMore) {
+      setChangeScopeModal({
+        isOpen: true,
+        target: 'GENRE',
+        heading: '장르 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+        pendingGenres: nextGenres,
+      });
+      return;
+    }
+
+    applyGenreSelectionState(nextGenres);
+  };
+
+  const applyWorldCharState = (nextState: {
+    packages: WorldCharacterPackage[];
+    selectedPackageId: string | null;
+    expandedPackageId: string | null;
+    confirmed?: boolean;
+  }) => {
+    setWorldCharPackages(nextState.packages);
+    setSelectedPackageId(nextState.selectedPackageId);
+    setExpandedPackageId(nextState.expandedPackageId);
+    setIsWorldCharConfirmed(Boolean(nextState.confirmed));
+  };
+
+  const restoreConfirmedOutlineIntoList = (
+    candidateList: ChapterOutlineItem[],
+    snapshotToPreserve: ChapterOutlineItem[]
+  ): ChapterOutlineItem[] => {
+    if (!snapshotToPreserve || snapshotToPreserve.length === 0) return candidateList;
+    const snapMap = new Map<number, ChapterOutlineItem>();
+    for (const item of snapshotToPreserve) {
+      snapMap.set(item.chapter, { ...item });
+    }
+    return candidateList.map((item) => {
+      const locked = snapMap.get(item.chapter);
+      return locked ? { ...locked } : item;
+    });
+  };
+
+  const handleApplyChangeScopeChoice = (mode: 'RESTART_FROM_1' | 'CONTINUE_FROM_NOW') => {
+    const modal = changeScopeModal;
+    setChangeScopeModal({ isOpen: false, target: null, heading: '' });
+    if (!modal.target) return;
+
+    if (mode === 'RESTART_FROM_1') {
+      if (modal.target === 'GENRE' && modal.pendingGenres) {
+        applyGenreSelectionState(modal.pendingGenres);
+      } else if (modal.target === 'WORLD_CHAR' && modal.pendingWorldChar) {
+        applyWorldCharState({
+          ...modal.pendingWorldChar,
+          confirmed: true,
+        });
+      } else if (modal.target === 'OUTLINE' && modal.pendingOutlines) {
+        setOutlineList(modal.pendingOutlines);
+        setConfirmedOutlineSnapshot(modal.pendingOutlines.map((o) => ({ ...o })));
+        setIsOutlineConfirmed(true);
+        setShowOutlineList(true);
+      }
+
+      setCurrentChapter(1);
+      setChapterVersion(1);
+      setNovelContent('');
+      setChapterArchive({});
+      setStoryboards([]);
+      setSelectedSceneIdx(0);
+      setVideoClipsByScene({});
+      setDriveNotice(
+        '1장부터 새로 시작하도록 설정되었습니다. 기존 회차·컷·영상 진행 내역이 초기화되었습니다.'
+      );
+      return;
+    }
+
+    if (modal.target === 'GENRE' && modal.pendingGenres) {
+      applyGenreSelectionState(modal.pendingGenres);
+      setDriveNotice(
+        `이후 진행부터 변경된 장르(${modal.pendingGenres.join(', ')}) 기준으로 이어서 진행합니다.`
+      );
+    } else if (modal.target === 'WORLD_CHAR' && modal.pendingWorldChar) {
+      applyWorldCharState({
+        ...modal.pendingWorldChar,
+        confirmed: true,
+      });
+      setDriveNotice(
+        '이후 진행부터 변경된 세계관 & 캐릭터 시트 기준으로 이어서 진행합니다.'
+      );
+    } else if (modal.target === 'OUTLINE' && modal.pendingOutlines) {
+      const preserved = restoreConfirmedOutlineIntoList(
+        modal.pendingOutlines,
+        confirmedOutlineSnapshot
+      );
+      setOutlineList(preserved);
+      setConfirmedOutlineSnapshot(preserved.map((o) => ({ ...o })));
+      setIsOutlineConfirmed(true);
+      setShowOutlineList(true);
+      setDriveNotice(
+        '이미 확정된 인덱스는 그대로 유지·복원되었으며, 이후 진행부터 변경된 인덱스로 이어집니다.'
+      );
+    }
+  };
 
   const handleApplyBulkOutline = () => {
     if (!bulkOutlineText.trim()) return;
@@ -1411,10 +1981,26 @@ export default function OneStopStudioPage() {
         : [];
 
       if (pkgs.length > 0) {
+        const nextSelectedId = selectedPackageId || pkgs[0].id;
+        const nextExpandedId = pkgs[0].id;
+
+        if (hasConfirmedChapter1OrMore && isWorldCharConfirmed) {
+          setChangeScopeModal({
+            isOpen: true,
+            target: 'WORLD_CHAR',
+            heading: '세계관&케릭터 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+            pendingWorldChar: {
+              packages: pkgs,
+              selectedPackageId: nextSelectedId,
+              expandedPackageId: nextExpandedId,
+            },
+          });
+          return;
+        }
+
         setWorldCharPackages(pkgs);
-        const firstId = pkgs[0].id;
-        setSelectedPackageId((prev) => prev || firstId);
-        setExpandedPackageId(firstId);
+        setSelectedPackageId(nextSelectedId);
+        setExpandedPackageId(nextExpandedId);
       }
       setIsWorldCharConfirmed(false);
     } catch (e: any) {
@@ -1436,6 +2022,21 @@ export default function OneStopStudioPage() {
       );
       return;
     }
+
+    if (hasConfirmedChapter1OrMore) {
+      setChangeScopeModal({
+        isOpen: true,
+        target: 'WORLD_CHAR',
+        heading: '세계관&케릭터 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+        pendingWorldChar: {
+          packages: worldCharPackages,
+          selectedPackageId,
+          expandedPackageId,
+        },
+      });
+      return;
+    }
+
     setIsWorldCharConfirmed(true);
   };
 
@@ -1484,7 +2085,12 @@ export default function OneStopStudioPage() {
         throw new Error('30장 인덱스 데이터가 비어 있습니다.');
       }
 
-      setOutlineList(normalized);
+      const finalList =
+        hasConfirmedChapter1OrMore && confirmedOutlineSnapshot.length > 0
+          ? restoreConfirmedOutlineIntoList(normalized, confirmedOutlineSnapshot)
+          : normalized;
+
+      setOutlineList(finalList);
       setOutlineVersion((prev) => prev + 1);
       setShowOutlineList(true);
       setIsOutlineConfirmed(false);
@@ -1500,17 +2106,30 @@ export default function OneStopStudioPage() {
 
   const handleConfirmOutline = async () => {
     if (outlineList.length === 0) return;
+
+    if (hasConfirmedChapter1OrMore) {
+      setChangeScopeModal({
+        isOpen: true,
+        target: 'OUTLINE',
+        heading: '인덱스(목차) 변경을 선택하셨습니다. 다음중 하나를 선택해 주시기 바랍니다',
+        pendingOutlines: outlineList.map((o) => ({ ...o })),
+      });
+      return;
+    }
+
+    const snap = outlineList.map((o) => ({ ...o }));
+    setConfirmedOutlineSnapshot(snap);
     setIsOutlineConfirmed(true);
     setShowOutlineList(true);
 
     if (seriesTitleCandidates.length === 0) {
-      await handleRecommendSeriesTitles(outlineList);
+      await handleRecommendSeriesTitles(snap);
     }
     if (!selectedSeriesTitle) {
       setSelectedSeriesTitle(HOOK_FALLBACK_TITLES[0]);
     }
     if (worldCharPackages.length === 0) {
-      await handleGenerateWorldCharPackages(outlineList);
+      await handleGenerateWorldCharPackages(snap);
     }
   };
 
@@ -1857,6 +2476,36 @@ export default function OneStopStudioPage() {
   const displayBookTitle = (selectedSeriesTitle || HOOK_FALLBACK_TITLES[0]).trim();
   const isCurrentChapterConfirmed = Boolean(chapterArchive[currentChapter]?.confirmed);
 
+  const knownKeyList = Array.from(
+    new Map<string, ProjectKeyMeta>([
+      ...(projectKey12
+        ? [
+            [
+              projectKey12.toUpperCase(),
+              {
+                key: projectKey12.toUpperCase(),
+                title: selectedSeriesTitle || HOOK_FALLBACK_TITLES[0],
+                genre,
+                chapter: currentChapter,
+                updatedAt: '현재 작업 중',
+              },
+            ] as [string, ProjectKeyMeta],
+          ]
+        : []),
+      ...projectKeyHistory.map((k) => [k.key.toUpperCase(), k] as [string, ProjectKeyMeta]),
+    ]).values()
+  );
+
+  const filteredKeyList = knownKeyList.filter((item) => {
+    const q = keyFilterQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.key.toLowerCase().includes(q) ||
+      (item.title || '').toLowerCase().includes(q) ||
+      (item.genre || '').toLowerCase().includes(q)
+    );
+  });
+
   const isStageVisible = (stage: ActiveStage): boolean => {
     if (viewLayout === 'SINGLE') {
       return activeStage === stage;
@@ -1930,6 +2579,15 @@ export default function OneStopStudioPage() {
                 className="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-1.5 py-0.5 rounded"
               >
                 복사
+              </button>
+              <button
+                onClick={() =>
+                  handleSaveToGoogleDrive(`상태저장 (제${currentChapter}장 · 전체 스냅샷)`)
+                }
+                disabled={isDriveSyncing}
+                className="text-[11px] bg-indigo-700 hover:bg-indigo-600 text-white px-2 py-0.5 rounded font-semibold disabled:opacity-40"
+              >
+                상태저장
               </button>
             </div>
 
@@ -2190,23 +2848,72 @@ export default function OneStopStudioPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-              <div className="space-y-1">
-                <label className="block text-slate-400">장르 설정</label>
-                <input
-                  value={genre}
-                  onChange={(e) => setGenre(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-slate-200"
-                />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-emerald-300">
+                    🎭 장르 선택 (최대 4개까지 중복선택 가능)
+                  </div>
+                  <div className="text-[11px] text-amber-300 font-medium">
+                    최대 4개까지 중복선택 가능 (현재 {selectedGenres.length}/{MAX_GENRE_SELECTION}개 선택됨)
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  선택 장르: <span className="text-emerald-200 font-semibold">{genre}</span>
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="block text-slate-400">주인공 마스터 외형/설정</label>
-                <input
-                  value={protagonist}
-                  onChange={(e) => setProtagonist(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-slate-200"
-                />
+
+              <div className="max-h-60 overflow-y-auto pr-1 space-y-3">
+                {GENRE_GROUPS.map((group) => (
+                  <div key={group.category} className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-cyan-300 sticky top-0 bg-slate-950 py-1 border-b border-slate-800/80">
+                      {group.category}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                      {group.items.map((item) => {
+                        const checked = selectedGenres.includes(item.label);
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex items-start gap-2 p-2 rounded border cursor-pointer transition ${
+                              checked
+                                ? 'bg-emerald-950/35 border-emerald-500/80 text-emerald-100'
+                                : 'bg-slate-900/70 border-slate-800 hover:border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleGenreCheckbox(item.label)}
+                              className="mt-0.5 w-3.5 h-3.5 accent-emerald-500 rounded-none shrink-0 cursor-pointer"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-[11px] text-white">
+                                {item.label}
+                              </div>
+                              <div className="text-[10px] text-slate-400 leading-snug mt-0.5">
+                                {item.description}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <label className="block text-slate-400">주인공 마스터 외형/설정</label>
+              <input
+                value={protagonist}
+                onChange={(e) => setProtagonist(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-slate-200"
+              />
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
@@ -2643,6 +3350,9 @@ export default function OneStopStudioPage() {
                     {outlineList.map((item) => {
                       const isCurrent = item.chapter === currentChapter;
                       const hasSaved = Boolean(chapterArchive[item.chapter]?.content?.trim());
+                      const isLockedByConfirm = confirmedOutlineSnapshot.some(
+                        (s) => s.chapter === item.chapter
+                      );
                       return (
                         <div
                           key={item.chapter}
@@ -2657,7 +3367,14 @@ export default function OneStopStudioPage() {
                           }`}
                         >
                           <div className="font-semibold text-cyan-300 flex items-center justify-between gap-2">
-                            <span>제{item.chapter}장</span>
+                            <span>
+                              제{item.chapter}장{' '}
+                              {isLockedByConfirm && (
+                                <span className="text-[10px] text-amber-300 font-normal">
+                                  (확정 이력 있음)
+                                </span>
+                              )}
+                            </span>
                             {hasSaved && (
                               <span className="text-[10px] text-emerald-400 font-normal">
                                 본문 저장됨
@@ -3222,6 +3939,101 @@ export default function OneStopStudioPage() {
           </section>
         )}
       </main>
+
+      {showKeyPickerModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-slate-900 border border-amber-500/70 rounded-xl p-5 shadow-2xl space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-amber-300">
+                🔑 불러올 프로젝트 키 선택
+              </h3>
+              <button
+                onClick={() => setShowKeyPickerModal(false)}
+                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded"
+              >
+                닫기
+              </button>
+            </div>
+            <p className="text-xs text-slate-300">
+              선택 가능한 프로젝트 키가 여러 개 있습니다. 필터로 검색하거나 목록에서 원하는 키를 선택해 불러오세요.
+            </p>
+            <input
+              value={keyFilterQuery}
+              onChange={(e) => setKeyFilterQuery(e.target.value)}
+              placeholder="프로젝트 키, 작품명, 장르로 필터 검색..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+            <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+              {filteredKeyList.length === 0 ? (
+                <div className="text-center text-xs text-slate-500 py-8">
+                  일치하는 프로젝트 키가 없습니다.
+                </div>
+              ) : (
+                filteredKeyList.map((item) => (
+                  <button
+                    key={item.key}
+                    onClick={() => executeLoadForKey(item.key)}
+                    className="w-full text-left bg-slate-950 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/70 rounded-lg p-3 transition flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-mono text-xs font-bold text-amber-300">
+                        {item.key}
+                      </div>
+                      <div className="text-xs font-semibold text-white truncate">
+                        {item.title || HOOK_FALLBACK_TITLES[0]}
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {item.genre || '장르 미지정'} · 제{item.chapter || 1}장
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-slate-400 shrink-0 text-right">
+                      <div>{item.updatedAt || ''}</div>
+                      <div className="text-amber-300 font-semibold mt-0.5">불러오기 ➔</div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {changeScopeModal.isOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-amber-500/80 rounded-xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-bold text-amber-300">
+                ⚠️ 변경 범위 선택 안내
+              </h3>
+              <button
+                onClick={() =>
+                  setChangeScopeModal({ isOpen: false, target: null, heading: '' })
+                }
+                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded"
+              >
+                닫기
+              </button>
+            </div>
+            <p className="text-sm font-semibold text-white leading-relaxed">
+              {changeScopeModal.heading}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <button
+                onClick={() => handleApplyChangeScopeChoice('RESTART_FROM_1')}
+                className="bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg transition"
+              >
+                1장부터 새로 시작하기
+              </button>
+              <button
+                onClick={() => handleApplyChangeScopeChoice('CONTINUE_FROM_NOW')}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3.5 py-2.5 rounded-lg transition"
+              >
+                이후부터 바뀐 선택으로 진행하기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {driveNotice && (
         <div className="fixed bottom-4 right-4 z-40 max-w-md bg-indigo-950 border border-indigo-500/80 rounded-lg px-4 py-3 text-xs text-indigo-100 shadow-2xl flex items-start justify-between gap-3">
