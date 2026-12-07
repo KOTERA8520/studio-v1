@@ -10,7 +10,8 @@
   },
   "vars": {
     "GOOGLE_CLIENT_ID": "605166860480-srmpe5jnp2mv070m5m0qi50e00kj22kh.apps.googleusercontent.com",
-    "GOOGLE_REDIRECT_URI": "https://ai.kotera.or.kr/api/drive/callback"
+    "GOOGLE_REDIRECT_URI": "https://ai.kotera.or.kr/api/drive/callback",
+    "GEMINI_API_KEY": ""
   },
   "find_additional_modules": true,
   "rules": [
