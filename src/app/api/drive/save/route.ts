@@ -5,7 +5,7 @@ export const runtime = 'edge';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
-const ROOT_APP_FOLDER_NAME = 'N스튜디오';
+const ROOT_APP_FOLDER_NAME = '엔스튜디오';
 
 function sanitizeFolderName(raw?: string): string {
   const cleaned = (raw || '')
@@ -110,6 +110,7 @@ async function findOrCreateFolder(
     `mimeType = 'application/vnd.google-apps.folder'`,
     `trashed = false`,
   ];
+
   if (parentId) {
     clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
   } else {
@@ -149,13 +150,16 @@ async function findOrCreateFolder(
 
   if (!createRes.ok) {
     const errText = await createRes.text().catch(() => '');
-    throw new Error(`구글 드라이브 폴더(${folderName}) 생성 실패: ${errText || createRes.status}`);
+    throw new Error(
+      `구글 드라이브 폴더(${folderName}) 생성 실패: ${errText || createRes.status}`
+    );
   }
 
   const created = await createRes.json();
   if (!created?.id) {
-    throw new Error(`구글 드라이브 폴더(${folderName}) ID가 반환되지 않았습니다.`);
+    throw new Error(`구글 드라이브 폴더(${folderName}) ID를 받지 못했습니다.`);
   }
+
   return { id: created.id, created: true };
 }
 
@@ -165,8 +169,8 @@ async function upsertJsonFileInFolder(
   fileName: string,
   contentStr: string
 ) {
-  if (!parentFolderId) {
-    throw new Error('대상 프로젝트 폴더 ID가 없어 파일을 저장할 수 없습니다.');
+  if (!parentFolderId || parentFolderId === 'root') {
+    throw new Error('프로젝트 하위 폴더 ID가 유효하지 않아 루트 저장을 차단했습니다.');
   }
 
   const safeFile = escapeDriveQueryValue(fileName);
@@ -250,11 +254,12 @@ export async function POST(req: NextRequest) {
     );
 
     const fileName = `${projectFolderName}_workspace.json`;
+    const folderPath = `${ROOT_APP_FOLDER_NAME} / ${projectFolderName}`;
     const serialized = JSON.stringify(
       {
         projectTitle: projectFolderName,
         projectId: body?.projectId || body?.projectKey || null,
-        folderPath: `${ROOT_APP_FOLDER_NAME} / ${projectFolderName}`,
+        folderPath,
         rootFolderId: rootFolder.id,
         projectFolderId: projectSubFolder.id,
         fileLabel: body?.fileLabel || '저장',
@@ -272,7 +277,6 @@ export async function POST(req: NextRequest) {
       serialized
     );
 
-    const folderPath = `${ROOT_APP_FOLDER_NAME} / ${projectFolderName}`;
     const isSecure = req.nextUrl.origin.startsWith('https://');
     const response = NextResponse.json({
       success: true,
