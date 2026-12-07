@@ -5,7 +5,7 @@
   "compatibility_date": "2024-09-23",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "GOOGLE_CLIENT_ID": "여기에_정확한_구글_클라이언트_ID_입력",
+    "GOOGLE_CLIENT_ID": "605166860480-srmpe5jnp2mv070m5m0qi50e00kj22kh.apps.googleusercontent.com",
     "GOOGLE_REDIRECT_URI": "https://ai.kotera.or.kr/api/drive/callback"
   },
   "assets": {
