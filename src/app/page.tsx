@@ -312,7 +312,6 @@ export default function OneStopStudioPage() {
     []
   );
 
-  // 로컬 복원 시에는 현재 장(currentChapter)을 강제로 뒤집지 않도록 기본값 유지
   const applyLocalSnapshot = useCallback(
     (parsed: Record<string, unknown>, keepCurrentChapter = false) => {
       if (typeof parsed.driveConnected === 'boolean') {
@@ -394,7 +393,6 @@ export default function OneStopStudioPage() {
     []
   );
 
-  // 구글 드라이브 프로젝트키 전체 일괄 불러오기 (현재 보고 있는 장 유지)
   const handleBatchLoadedFromDrive = useCallback(
     (loaded: ProjectBatchBundle, keepChapter: number) => {
       if (typeof loaded.genre === 'string') setGenre(loaded.genre);
@@ -434,7 +432,6 @@ export default function OneStopStudioPage() {
 
       if (nextArchive) {
         setChapterArchive(nextArchive);
-        // 현재 보고 있는 장(keepChapter)의 저장된 본문이 있으면 그 장의 본문을 표시
         if (nextArchive[keepChapter]?.content !== undefined) {
           setNovelContent(nextArchive[keepChapter].content);
           setChapterVersion(nextArchive[keepChapter].version || 1);
@@ -455,7 +452,6 @@ export default function OneStopStudioPage() {
         setVideoClipsByScene(loaded.videoClipsByScene as Record<number, VideoClipUnit[]>);
       }
 
-      // 제2장에서 불러왔다면 제3장으로 넘어가지 않고 제2장을 유지
       setCurrentChapter(keepChapter);
       setDriveConnected(true);
       setDriveNotice(
@@ -648,6 +644,19 @@ export default function OneStopStudioPage() {
     setModalState((prev) => ({ ...prev, isOpen: false, authUrl: null }));
   };
 
+  const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
+    setActiveStage(targetStage);
+    if (viewLayout === 'SPLIT_2') {
+      if (targetStage === 'STORYBOARD' && split2Pair === 'NOVEL_VIDEO') {
+        setSplit2Pair('NOVEL_STORYBOARD');
+      } else if (targetStage === 'VIDEO' && split2Pair === 'NOVEL_STORYBOARD') {
+        setSplit2Pair('NOVEL_VIDEO');
+      } else if (targetStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
+        setSplit2Pair('NOVEL_STORYBOARD');
+      }
+    }
+  };
+
   const handleApplyProjectKey = () => {
     const cleaned = projectKeyInput.trim().toUpperCase();
     if (!cleaned) return;
@@ -670,7 +679,6 @@ export default function OneStopStudioPage() {
 
   const handleSelectChapter = (targetCh: number) => {
     if (targetCh < 1 || targetCh > TOTAL_CHAPTERS) return;
-    // 이동 직전 현재 장의 본문 보관
     if (novelContent.trim().length > 0) {
       saveChapterToArchive(currentChapter, novelContent, chapterVersion, false);
     }
@@ -770,7 +778,6 @@ export default function OneStopStudioPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
       <div className="mx-auto max-w-6xl space-y-4">
-        {/* 상단 헤더 */}
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
           <div>
             <h1 className="text-xl font-bold text-white">엔스튜디오 (STUDIO-V1)</h1>
@@ -823,7 +830,6 @@ export default function OneStopStudioPage() {
           </div>
         </header>
 
-        {/* 프로젝트키 바 */}
         <section className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3">
           <span className="text-xs font-semibold text-slate-300">프로젝트키</span>
           <input
@@ -852,7 +858,6 @@ export default function OneStopStudioPage() {
           </span>
         </section>
 
-        {/* 구글 드라이브 전체 일괄 저장 / 일괄 불러오기 / 오토세이브 */}
         <DriveBatchAutoSave
           projectKey={projectKey12}
           activeChapter={currentChapter}
@@ -868,7 +873,6 @@ export default function OneStopStudioPage() {
           </div>
         )}
 
-        {/* 저작권 책임 확인 */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3 text-xs">
           <span className="text-slate-300">
             직접 작성·변경·외부 원고 저작권 책임 확인:
@@ -914,7 +918,6 @@ export default function OneStopStudioPage() {
           </div>
         </section>
 
-        {/* 1~30장 선택 및 본문 편집 */}
         <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -957,7 +960,6 @@ export default function OneStopStudioPage() {
             </div>
           </div>
 
-          {/* 1~30장 빠른 이동 버튼 */}
           <div className="flex flex-wrap gap-1">
             {Array.from({ length: TOTAL_CHAPTERS }, (_, idx) => idx + 1).map((ch) => {
               const isSelected = ch === currentChapter;
@@ -991,7 +993,6 @@ export default function OneStopStudioPage() {
         </section>
       </div>
 
-      {/* 안내 모달 */}
       {modalState.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100">
