@@ -9,6 +9,11 @@ const HOME_URL = 'https://ai.kotera.or.kr';
 const MAX_GENRE_SELECTION = 4;
 const MAX_PROJECTS = 20;
 const PROJECTS_PER_ROW = 5;
+const MAX_CHARACTERS = 10;
+const EDIT_GUIDE_NOTICE =
+  "추천된 내용은 직접 수정/편집 후 '확정'할 수 있습니다";
+const ONE_POINT_PLACEHOLDER =
+  '이번 장에서 특별히 바꾸고 싶은 전개, 사건, 상황이 있으면 입력해 주세요';
 
 type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
 type ViewLayoutMode = 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
@@ -464,6 +469,18 @@ function createBlankProject(id?: string): ProjectWorkspaceData {
   };
 }
 
+function createManualCharacterSlot(indexNumber: number): CharacterProfile {
+  return {
+    name: `인물 ${indexNumber}`,
+    role: '조연/주요 인물',
+    ageGender: '미상',
+    job: '서사 역할',
+    appearanceAndExpression: '',
+    personality: '',
+    tasteAndDesire: '',
+  };
+}
+
 function resolveProjectDisplayTitle(proj: Partial<ProjectWorkspaceData>): string {
   const explicitTitle = (proj.selectedSeriesTitle || '').trim();
   if (explicitTitle) return explicitTitle;
@@ -649,6 +666,115 @@ function parseBulkOutlineText(
   return Array.from({ length: totalChapters }, (_, idx) => baseMap.get(idx + 1)!);
 }
 
+function parseCharactersFromBulkText(
+  rawText: string,
+  existingChars: CharacterProfile[]
+): CharacterProfile[] {
+  const parsedChars: CharacterProfile[] = [];
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let current: CharacterProfile | null = null;
+
+  const commitCurrent = () => {
+    if (!current) return;
+    const trimmedName = current.name.trim();
+    if (!trimmedName || NON_NAME_WORDS.has(trimmedName)) {
+      current = null;
+      return;
+    }
+    parsedChars.push({
+      name: trimmedName,
+      role: current.role.trim() || '등장인물',
+      ageGender: current.ageGender.trim() || '미상',
+      job: current.job.trim() || '서사 인물',
+      appearanceAndExpression: current.appearanceAndExpression.trim(),
+      personality: current.personality.trim(),
+      tasteAndDesire: current.tasteAndDesire.trim(),
+    });
+    current = null;
+  };
+
+  for (const line of lines) {
+    const charHeaderMatch = line.match(
+      /^(?:인물\s*\d+|캐릭터\s*\d+|등장인물\s*\d+|이름)\s*[:：\-|]?\s*(.*)$/i
+    );
+    const roleMatch = line.match(/^(?:역할|포지션)\s*[:：\-]\s*(.+)$/i);
+    const ageGenderMatch = line.match(/^(?:나이\s*\/\s*성별|나이|성별)\s*[:：\-]\s*(.+)$/i);
+    const jobMatch = line.match(/^(?:직업|신분)\s*[:：\-]\s*(.+)$/i);
+    const appearanceMatch = line.match(
+      /^(?:외형\s*\/\s*표정|외형|표정)\s*[:：\-]\s*(.+)$/i
+    );
+    const personalityMatch = line.match(/^(?:성격)\s*[:：\-]\s*(.+)$/i);
+    const desireMatch = line.match(
+      /^(?:취향\s*\/\s*욕망|취향|욕망|목표)\s*[:：\-]\s*(.+)$/i
+    );
+
+    if (charHeaderMatch && charHeaderMatch[1].trim()) {
+      commitCurrent();
+      const firstSegment = charHeaderMatch[1].trim();
+      const parts = firstSegment.split(/\s*\|\s*|\s*\/\s*/);
+      current = {
+        name: parts[0]?.trim() || `인물 ${parsedChars.length + 1}`,
+        role: parts[1]?.trim() || '등장인물',
+        ageGender: parts[2]?.trim() || '미상',
+        job: parts[3]?.trim() || '서사 인물',
+        appearanceAndExpression: '',
+        personality: '',
+        tasteAndDesire: '',
+      };
+    } else if (roleMatch && current) {
+      current.role = roleMatch[1].trim();
+    } else if (ageGenderMatch && current) {
+      current.ageGender = ageGenderMatch[1].trim();
+    } else if (jobMatch && current) {
+      current.job = jobMatch[1].trim();
+    } else if (appearanceMatch && current) {
+      current.appearanceAndExpression = appearanceMatch[1].trim();
+    } else if (personalityMatch && current) {
+      current.personality = personalityMatch[1].trim();
+    } else if (desireMatch && current) {
+      current.tasteAndDesire = desireMatch[1].trim();
+    } else if (line.includes('|')) {
+      commitCurrent();
+      const cols = line.split('|').map((c) => c.trim());
+      if (cols[0] && !NON_NAME_WORDS.has(cols[0])) {
+        parsedChars.push({
+          name: cols[0],
+          role: cols[1] || '등장인물',
+          ageGender: cols[2] || '미상',
+          job: cols[3] || '서사 인물',
+          appearanceAndExpression: cols[4] || '',
+          personality: cols[5] || '',
+          tasteAndDesire: cols[6] || '',
+        });
+      }
+    } else if (current) {
+      current.personality = [current.personality, line].filter(Boolean).join(' ');
+    } else {
+      const nameOnly = line.split(/[,/]/)[0].trim();
+      if (nameOnly && !NON_NAME_WORDS.has(nameOnly)) {
+        parsedChars.push({
+          name: nameOnly,
+          role: '등장인물',
+          ageGender: '미상',
+          job: '서사 인물',
+          appearanceAndExpression: '',
+          personality: line,
+          tasteAndDesire: '',
+        });
+      }
+    }
+  }
+
+  commitCurrent();
+
+  if (parsedChars.length === 0) return existingChars;
+  return parsedChars.slice(0, MAX_CHARACTERS);
+}
+
 function parseBulkWorldviewText(
   rawText: string,
   currentPkg: WorldCharacterPackage
@@ -661,12 +787,20 @@ function parseBulkWorldviewText(
 
   let hasLabeledLine = false;
   const unlabeledValues: string[] = [];
+  const characterLines: string[] = [];
+  let inCharacterSection = false;
 
   for (const line of lines) {
+    if (/^(등장인물|캐릭터\s*목록|인물\s*시트|캐릭터\s*시트)\s*[:：]?$/i.test(line)) {
+      inCharacterSection = true;
+      continue;
+    }
+
     const labeled = line.match(
       /^(세트명|제목|세계관\s*제목|시대|배경\s*\/\s*환경|배경|환경|가치관|추구\s*\/\s*규칙|추구|규칙)\s*[:：\-]\s*(.+)$/i
     );
-    if (labeled) {
+
+    if (labeled && !inCharacterSection) {
       hasLabeledLine = true;
       const key = labeled[1].replace(/\s+/g, '').toLowerCase();
       const val = labeled[2].trim();
@@ -682,6 +816,14 @@ function parseBulkWorldviewText(
       } else if (key === '추구/규칙' || key === '추구' || key === '규칙') {
         patch.goalAndRule = val;
       }
+    } else if (
+      inCharacterSection ||
+      /^(이름|인물\s*\d+|캐릭터\s*\d+|역할|나이\s*\/\s*성별|직업|외형\s*\/\s*표정|성격|취향\s*\/\s*욕망)\s*[:：\-]/i.test(
+        line
+      )
+    ) {
+      inCharacterSection = true;
+      characterLines.push(line);
     } else {
       unlabeledValues.push(line);
     }
@@ -698,6 +840,13 @@ function parseBulkWorldviewText(
     patch.goalAndRule = [currentPkg.goalAndRule, ...unlabeledValues]
       .filter(Boolean)
       .join(' / ');
+  }
+
+  if (characterLines.length > 0) {
+    patch.characters = parseCharactersFromBulkText(
+      characterLines.join('\n'),
+      currentPkg.characters
+    );
   }
 
   return patch;
@@ -720,10 +869,9 @@ function buildFallbackCharacterFromSetting(
     role: '주인공',
     ageGender: '서사 중심 인물',
     job: genre || '핵심 서사 인물',
-    appearanceAndExpression:
-      cleanedSetting || '상황 변화에 따라 표정과 시선이 달라지는 인물',
-    personality: '주어진 조건과 위기 속에서 선택을 밀어붙이는 성격',
-    tasteAndDesire: '핵심 목표 달성과 국면 전환',
+    appearanceAndExpression: cleanedSetting,
+    personality: '',
+    tasteAndDesire: '',
   };
 }
 
@@ -746,19 +894,13 @@ function sanitizeCharacterProfiles(
       role: String(item.role || '등장인물').trim(),
       ageGender: String(item.ageGender || '미상').trim(),
       job: String(item.job || '서사 인물').trim(),
-      appearanceAndExpression: String(
-        item.appearanceAndExpression || '상황 변화에 따라 표정과 시선이 드러나는 모습'
-      ).trim(),
-      personality: String(
-        item.personality || '목표와 이해관계에 따라 행동하는 인물'
-      ).trim(),
-      tasteAndDesire: String(
-        item.tasteAndDesire || '국면을 주도하려는 의지'
-      ).trim(),
+      appearanceAndExpression: String(item.appearanceAndExpression || '').trim(),
+      personality: String(item.personality || '').trim(),
+      tasteAndDesire: String(item.tasteAndDesire || '').trim(),
     });
   }
 
-  return cleaned.length > 0 ? cleaned : [fallbackMain];
+  return cleaned.length > 0 ? cleaned.slice(0, MAX_CHARACTERS) : [fallbackMain];
 }
 
 function normalizeProjectData(raw: any): ProjectWorkspaceData {
@@ -784,10 +926,10 @@ function normalizeProjectData(raw: any): ProjectWorkspaceData {
     ? raw.worldCharPackages.map((pkg: any, idx: number) => ({
         id: String(pkg?.id || `pkg-${idx + 1}`),
         title: String(pkg?.title || `통합 세트 #${idx + 1}`),
-        era: String(pkg?.era || '시대 설정'),
-        environment: String(pkg?.environment || '배경/환경 설정'),
-        valuesAndEthos: String(pkg?.valuesAndEthos || '가치관 설정'),
-        goalAndRule: String(pkg?.goalAndRule || '추구/규칙 설정'),
+        era: String(pkg?.era || ''),
+        environment: String(pkg?.environment || ''),
+        valuesAndEthos: String(pkg?.valuesAndEthos || ''),
+        goalAndRule: String(pkg?.goalAndRule || ''),
         characters: sanitizeCharacterProfiles(pkg?.characters, fallbackMain),
       }))
     : [];
@@ -899,6 +1041,8 @@ export default function OneStopStudioPage() {
   const [bulkOutlineText, setBulkOutlineText] = useState('');
   const [showBulkWorldBox, setShowBulkWorldBox] = useState<Record<string, boolean>>({});
   const [bulkWorldText, setBulkWorldText] = useState<Record<string, string>>({});
+  const [showBulkCharBox, setShowBulkCharBox] = useState<Record<string, boolean>>({});
+  const [bulkCharText, setBulkCharText] = useState<Record<string, string>>({});
   const [showTopBulkWorldBox, setShowTopBulkWorldBox] = useState(false);
   const [topBulkWorldText, setTopBulkWorldText] = useState('');
 
@@ -1004,6 +1148,8 @@ export default function OneStopStudioPage() {
     setBulkOutlineText('');
     setShowBulkWorldBox({});
     setBulkWorldText({});
+    setShowBulkCharBox({});
+    setBulkCharText({});
     setShowTopBulkWorldBox(false);
     setTopBulkWorldText('');
     setCopiedNovel(false);
@@ -1292,17 +1438,6 @@ export default function OneStopStudioPage() {
     setModalState((prev) => ({ ...prev, isOpen: false, authUrl: null }));
   };
 
-  const handleResetWorkspace = () => {
-    if (!confirm('저장된 모든 프로젝트 데이터를 초기화하시겠습니까?')) return;
-    localStorage.removeItem(STORAGE_KEY);
-    const blank = createBlankProject();
-    setProjects([]);
-    setActiveProjectId(blank.id);
-    activeProjectIdRef.current = blank.id;
-    hydrateEditorFromProject(blank);
-    setDriveNotice('전체 프로젝트 데이터가 초기화되었습니다. [새프로젝트]를 눌러 시작하세요.');
-  };
-
   const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
     setActiveStage(targetStage);
     if (viewLayout === 'SINGLE') {
@@ -1341,8 +1476,10 @@ export default function OneStopStudioPage() {
     const currentId = activeProjectId || createBlankProject().id;
     const snap = buildEditorProjectSnapshot(currentId, Date.now());
     return {
+      projectKey: currentId,
       projectId: currentId,
       projectTitle: snap.title,
+      projectFolderName: snap.title,
       targetFolderName: snap.title,
       fileLabel,
       batchSave: true,
@@ -1375,7 +1512,7 @@ export default function OneStopStudioPage() {
         setDriveConnected(false);
         if (!options?.silentAutoSave) {
           openFriendlyPopup(
-            `[${fileLabel}]을(를) 구글 드라이브 [${projectLabel}] 프로젝트에 저장하려면 구글 드라이브 계정 연동이 필요합니다.`,
+            `[${fileLabel}]을(를) 구글 드라이브 [${projectLabel}] 프로젝트 폴더에 저장하려면 구글 드라이브 계정 연동이 필요합니다.`,
             selectedTier,
             undefined,
             '☁️ 구글 드라이브 연결 안내',
@@ -1393,7 +1530,7 @@ export default function OneStopStudioPage() {
         setLastDriveSavedLabel(`${savedFolder} (${nowTime})`);
         if (!options?.silentAutoSave) {
           setDriveNotice(
-            `구글 드라이브 [${savedFolder}]${savedFileName}에 [${fileLabel}] 저장이 완료되었습니다. (${nowTime})`
+            `구글 드라이브 [${savedFolder}] 폴더${savedFileName}에 [${fileLabel}] 저장이 완료되었습니다. (${nowTime})`
           );
         }
         return;
@@ -1402,7 +1539,7 @@ export default function OneStopStudioPage() {
       if (!options?.silentAutoSave) {
         openFriendlyPopup(
           json?.error ||
-            `구글 드라이브 [${projectLabel}] 저장이 완료되지 않았습니다. 연결 상태와 /api/drive/save 설정을 확인해 주세요.`,
+            `구글 드라이브 [${projectLabel}] 폴더 저장이 완료되지 않았습니다. 연결 상태와 /api/drive/save 설정을 확인해 주세요.`,
           selectedTier,
           () => handleSaveToGoogleDriveProjectFolder(fileLabel, options),
           '☁️ 구글 드라이브 저장 안내'
@@ -1411,7 +1548,7 @@ export default function OneStopStudioPage() {
     } catch {
       if (!options?.silentAutoSave) {
         openFriendlyPopup(
-          `네트워크 또는 드라이브 저장 서버 연결 문제로 [${projectLabel}] 프로젝트에 저장하지 못했습니다. 다시 시도해 주세요.`,
+          `네트워크 또는 드라이브 저장 서버 연결 문제로 [${projectLabel}] 프로젝트 폴더에 저장하지 못했습니다. 다시 시도해 주세요.`,
           selectedTier,
           () => handleSaveToGoogleDriveProjectFolder(fileLabel, options),
           '☁️ 구글 드라이브 저장 재시도 안내'
@@ -1561,9 +1698,9 @@ export default function OneStopStudioPage() {
         'WORLD_CHAR_PACKAGES',
         {
           genre,
-          seriesTitle: selectedSeriesTitle,
+          seriesTitle: currentProjectTitle === '무제' ? '' : currentProjectTitle,
           protagonistSetting: protagonist,
-          ifEvent: ifVariable,
+          ifEvent: ifVariable.trim(),
           outlineSummary: outlinesSnapshot
             .slice(0, 12)
             .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
@@ -1576,10 +1713,10 @@ export default function OneStopStudioPage() {
         ? data.packages.slice(0, 4).map((pkg: any, idx: number) => ({
             id: String(pkg?.id || `pkg-${idx + 1}`),
             title: String(pkg?.title || `통합 세트 #${idx + 1}`),
-            era: String(pkg?.era || '시대 설정'),
-            environment: String(pkg?.environment || '배경/환경 설정'),
-            valuesAndEthos: String(pkg?.valuesAndEthos || '가치관 설정'),
-            goalAndRule: String(pkg?.goalAndRule || '추구/규칙 설정'),
+            era: String(pkg?.era || ''),
+            environment: String(pkg?.environment || ''),
+            valuesAndEthos: String(pkg?.valuesAndEthos || ''),
+            goalAndRule: String(pkg?.goalAndRule || ''),
             characters: sanitizeCharacterProfiles(pkg?.characters, fallbackMain),
           }))
         : [];
@@ -1625,9 +1762,6 @@ export default function OneStopStudioPage() {
   ) => {
     setActiveStage('NOVEL');
     const tierToUse = overrideTier || selectedTier;
-    if (overrideTier && overrideTier !== selectedTier) {
-      setSelectedTier(overrideTier);
-    }
 
     setIsOutlineLoading(true);
     try {
@@ -1642,7 +1776,7 @@ export default function OneStopStudioPage() {
         {
           genre,
           protagonistSetting: protagonist,
-          ifEvent: ifVariable,
+          ifEvent: ifVariable.trim(),
           totalChapters: TOTAL_CHAPTERS,
           writtenChaptersCount,
           existingNovelContext,
@@ -1785,7 +1919,7 @@ export default function OneStopStudioPage() {
     );
     setIsWorldCharConfirmed(false);
     setShowBulkWorldBox((prev) => ({ ...prev, [pkgId]: false }));
-    setDriveNotice('세계관 일괄 붙여넣기 내용이 해당 세트 필드에 반영되었습니다.');
+    setDriveNotice('세계관 및 캐릭터 일괄 붙여넣기 내용이 해당 세트에 반영되었습니다.');
   };
 
   const handleApplyTopBulkWorldview = () => {
@@ -1800,10 +1934,10 @@ export default function OneStopStudioPage() {
         const basePkg: WorldCharacterPackage = {
           id: targetId,
           title: `${currentProjectTitle} · 통합 세트`,
-          era: '시대 설정',
-          environment: '배경/환경 설정',
-          valuesAndEthos: '가치관 설정',
-          goalAndRule: '추구/규칙 설정',
+          era: '',
+          environment: '',
+          valuesAndEthos: '',
+          goalAndRule: '',
           characters: [fallbackMain],
         };
         const patch = parseBulkWorldviewText(raw, basePkg);
@@ -1822,6 +1956,64 @@ export default function OneStopStudioPage() {
     setIsWorldCharConfirmed(false);
     setShowTopBulkWorldBox(false);
     setDriveNotice('세계관 & 캐릭터 시트에 일괄 붙여넣기 내용이 반영되었습니다.');
+  };
+
+  const handleApplyBulkCharacters = (pkgId: string) => {
+    const raw = (bulkCharText[pkgId] || '').trim();
+    if (!raw) return;
+
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== pkgId) return pkg;
+        const nextChars = parseCharactersFromBulkText(raw, pkg.characters);
+        return { ...pkg, characters: nextChars };
+      })
+    );
+    setIsWorldCharConfirmed(false);
+    setShowBulkCharBox((prev) => ({ ...prev, [pkgId]: false }));
+    setDriveNotice('캐릭터 일괄 붙여넣기 내용이 등장인물 시트에 반영되었습니다.');
+  };
+
+  const handleAddCharacterSlot = (pkgId: string) => {
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== pkgId) return pkg;
+        if (pkg.characters.length >= MAX_CHARACTERS) return pkg;
+        const nextSlot = createManualCharacterSlot(pkg.characters.length + 1);
+        return { ...pkg, characters: [...pkg.characters, nextSlot] };
+      })
+    );
+    setIsWorldCharConfirmed(false);
+  };
+
+  const handleRemoveCharacterSlot = (pkgId: string, charIdx: number) => {
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== pkgId) return pkg;
+        if (pkg.characters.length <= 1) return pkg;
+        const nextChars = pkg.characters.filter((_, i) => i !== charIdx);
+        return { ...pkg, characters: nextChars };
+      })
+    );
+    setIsWorldCharConfirmed(false);
+  };
+
+  const handleUpdateCharacterField = (
+    pkgId: string,
+    charIdx: number,
+    field: keyof CharacterProfile,
+    value: string
+  ) => {
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== pkgId) return pkg;
+        const nextChars = pkg.characters.map((ch, i) =>
+          i === charIdx ? { ...ch, [field]: value } : ch
+        );
+        return { ...pkg, characters: nextChars };
+      })
+    );
+    setIsWorldCharConfirmed(false);
   };
 
   const recordCopyrightAgreement = (sourceLabel: string, textSample: string) => {
@@ -2068,7 +2260,7 @@ export default function OneStopStudioPage() {
         {
           genre,
           protagonistSetting: protagonist,
-          ifEvent: ifVariable,
+          ifEvent: ifVariable.trim(),
           outlineSummary: outlinesSnapshot
             .slice(0, 10)
             .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
@@ -2085,6 +2277,7 @@ export default function OneStopStudioPage() {
         setSeriesTitleCandidates(candidates);
         if (!selectedSeriesTitle.trim()) {
           setSelectedSeriesTitle(candidates[0]);
+          setCustomTitleInput(candidates[0]);
         }
         setIsCustomTitleMode(false);
       }
@@ -2129,7 +2322,7 @@ export default function OneStopStudioPage() {
 
   const handleConfirmSeriesTitle = () => {
     const finalTitle = (
-      isCustomTitleMode ? customTitleInput : selectedSeriesTitle
+      isCustomTitleMode ? customTitleInput : selectedSeriesTitle || customTitleInput
     ).trim();
     if (!finalTitle) return;
 
@@ -2145,9 +2338,6 @@ export default function OneStopStudioPage() {
   ) => {
     setActiveStage('NOVEL');
     const tierToUse = overrideTier || selectedTier;
-    if (overrideTier && overrideTier !== selectedTier) {
-      setSelectedTier(overrideTier);
-    }
 
     setIsNovelLoading(true);
     try {
@@ -2206,13 +2396,15 @@ export default function OneStopStudioPage() {
             .join('\n')
         : '';
 
+      const cleanedIfEvent = ifVariable.trim();
+
       const data = await requestApi(
         'NOVEL',
         {
           genre,
-          seriesTitle: selectedSeriesTitle,
+          seriesTitle: currentProjectTitle === '무제' ? '' : currentProjectTitle,
           protagonistSetting: protagonist,
-          ifEvent: ifVariable,
+          ifEvent: cleanedIfEvent,
           chapterNumber: targetChapter,
           totalChapters: TOTAL_CHAPTERS,
           previousContent,
@@ -2253,9 +2445,6 @@ export default function OneStopStudioPage() {
   const handleGenerateStoryboards = async (overrideTier?: ModelTier) => {
     setActiveStage('STORYBOARD');
     const tierToUse = overrideTier || selectedTier;
-    if (overrideTier && overrideTier !== selectedTier) {
-      setSelectedTier(overrideTier);
-    }
 
     if (!novelContent.trim()) {
       openFriendlyPopup(
@@ -2274,7 +2463,7 @@ export default function OneStopStudioPage() {
         {
           novelContent,
           protagonistSetting: protagonist,
-          ifEvent: ifVariable,
+          ifEvent: ifVariable.trim(),
           chapterNumber: currentChapter,
         },
         tierToUse
@@ -2293,9 +2482,6 @@ export default function OneStopStudioPage() {
   const handleGenerateStoryboardImage = async (idx: number, overrideTier?: ModelTier) => {
     setActiveStage('STORYBOARD');
     const tierToUse = overrideTier || selectedTier;
-    if (overrideTier && overrideTier !== selectedTier) {
-      setSelectedTier(overrideTier);
-    }
 
     const targetSb = storyboards[idx];
     if (!targetSb) return;
@@ -2556,10 +2742,15 @@ export default function OneStopStudioPage() {
             )}
 
             <button
-              onClick={handleResetWorkspace}
-              className="text-xs bg-rose-950 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1.5 rounded transition"
+              onClick={() =>
+                handleSaveToGoogleDriveProjectFolder(
+                  `${currentProjectTitle} · 제${currentChapter}장 프로젝트 저장`
+                )
+              }
+              disabled={isDriveSyncing}
+              className="text-xs bg-indigo-700 hover:bg-indigo-600 text-white border border-indigo-400/50 px-3 py-1.5 rounded font-semibold transition disabled:opacity-40"
             >
-              전체 초기화
+              {isDriveSyncing ? '구글드라이브 저장 중...' : '구글드라이브에저장하기'}
             </button>
 
             <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded">
@@ -2941,15 +3132,20 @@ export default function OneStopStudioPage() {
                 className="lg:col-span-6 border rounded-lg p-3 space-y-2.5 text-xs bg-slate-950 border-indigo-800/70"
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-bold text-indigo-300">
-                      🎭 세계관 & 캐릭터 시트 (통합 세트)
-                    </span>
-                    {isWorldCharConfirmed && (
-                      <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
-                        ✓ 세트 확정됨
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-indigo-300">
+                        🎭 세계관 & 캐릭터 시트 (통합 세트)
                       </span>
-                    )}
+                      {isWorldCharConfirmed && (
+                        <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
+                          ✓ 세트 확정됨
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-amber-300 font-medium">
+                      {EDIT_GUIDE_NOTICE}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -2994,13 +3190,13 @@ export default function OneStopStudioPage() {
                     className="bg-slate-900 border border-cyan-700/70 rounded p-2.5 space-y-2"
                   >
                     <div className="text-[11px] text-cyan-200 font-semibold">
-                      세계관 · 캐릭터 설정 일괄 붙여넣기 (`세트명:`, `시대:`, `배경/환경:`, `가치관:`, `추구/규칙:` 형식)
+                      세계관 · 캐릭터 일괄 붙여넣기 (`세트명:`, `시대:`, `배경/환경:`, `가치관:`, `추구/규칙:` 및 `이름:`, `역할:`, `나이/성별:`, `직업:`, `외형/표정:`, `성격:`, `취향/욕망:`)
                     </div>
                     <textarea
                       value={topBulkWorldText}
                       onChange={(e) => setTopBulkWorldText(e.target.value)}
-                      rows={4}
-                      placeholder={`세트명: 통합 세계관 세트\n시대: 시대 설정\n배경/환경: 배경 및 공간 설정\n가치관: 핵심 가치관 및 갈등 축\n추구/규칙: 세계관 규칙 및 핵심 목표`}
+                      rows={6}
+                      placeholder={`세트명: 통합 세계관 세트\n시대: 시대 설정\n배경/환경: 배경 및 공간 설정\n가치관: 핵심 가치관 및 갈등 축\n추구/규칙: 세계관 규칙 및 핵심 목표\n이름: 인물명 | 역할 | 나이/성별 | 직업\n외형/표정: 외형 및 표정 특징\n성격: 성격 특징\n취향/욕망: 취향 및 욕망`}
                       className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
                     />
                     <button
@@ -3010,7 +3206,7 @@ export default function OneStopStudioPage() {
                       }}
                       className="w-full py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold"
                     >
-                      세계관 시트에 한 번에 반영
+                      세계관 & 캐릭터 시트에 한 번에 반영
                     </button>
                   </div>
                 )}
@@ -3029,12 +3225,13 @@ export default function OneStopStudioPage() {
                 ) : (
                   <div className="space-y-2">
                     <div className="text-[11px] text-slate-400">
-                      후보 제목을 클릭해 펼치거나 직접 수정·일괄 붙여넣기한 뒤 [세트 확정]을 눌러 주세요.
+                      후보 제목을 클릭해 펼치거나 각 항목을 직접 수정·추가·일괄 붙여넣기한 뒤 [세트 확정]을 눌러 주세요.
                     </div>
                     {worldCharPackages.slice(0, 4).map((pkg, idx) => {
                       const isExpanded = expandedPackageId === pkg.id;
                       const isSelected = selectedPackageId === pkg.id;
-                      const isBulkOpen = Boolean(showBulkWorldBox[pkg.id]);
+                      const isBulkWorldOpen = Boolean(showBulkWorldBox[pkg.id]);
+                      const isBulkCharOpen = Boolean(showBulkCharBox[pkg.id]);
                       const charsToShow = sanitizeCharacterProfiles(
                         pkg.characters,
                         buildFallbackCharacterFromSetting(protagonist, genre)
@@ -3073,7 +3270,7 @@ export default function OneStopStudioPage() {
                           {isExpanded && (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-2.5 text-[11px] text-slate-300 leading-relaxed"
+                              className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-3 text-[11px] text-slate-300 leading-relaxed"
                             >
                               <div className="bg-slate-950/90 border border-slate-800 rounded p-2.5 space-y-1.5">
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -3090,11 +3287,11 @@ export default function OneStopStudioPage() {
                                     }}
                                     className="px-2 py-0.5 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 text-[10px] font-semibold"
                                   >
-                                    {isBulkOpen ? '일괄 입력 닫기' : '세계관 일괄 붙여넣기'}
+                                    {isBulkWorldOpen ? '일괄 입력 닫기' : '세계관 일괄 붙여넣기'}
                                   </button>
                                 </div>
 
-                                {isBulkOpen && (
+                                {isBulkWorldOpen && (
                                   <div className="bg-slate-900 border border-cyan-800/60 rounded p-2 space-y-1.5">
                                     <textarea
                                       value={bulkWorldText[pkg.id] || ''}
@@ -3125,30 +3322,33 @@ export default function OneStopStudioPage() {
                                   onChange={(e) =>
                                     handleUpdatePackageField(pkg.id, 'title', e.target.value)
                                   }
+                                  placeholder="세계관 세트명"
                                   className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-100 font-semibold"
                                 />
                                 <div>
-                                  <span className="text-slate-400 font-semibold">시대:</span>{' '}
+                                  <span className="text-slate-400 font-semibold">시대:</span>
                                   <input
                                     value={pkg.era}
                                     onChange={(e) =>
                                       handleUpdatePackageField(pkg.id, 'era', e.target.value)
                                     }
+                                    placeholder="시대 배경을 직접 입력하세요"
                                     className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
                                   />
                                 </div>
                                 <div>
-                                  <span className="text-slate-400 font-semibold">배경/환경:</span>{' '}
+                                  <span className="text-slate-400 font-semibold">배경/환경:</span>
                                   <input
                                     value={pkg.environment}
                                     onChange={(e) =>
                                       handleUpdatePackageField(pkg.id, 'environment', e.target.value)
                                     }
+                                    placeholder="주요 공간 및 환경 설정을 입력하세요"
                                     className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
                                   />
                                 </div>
                                 <div>
-                                  <span className="text-slate-400 font-semibold">가치관:</span>{' '}
+                                  <span className="text-slate-400 font-semibold">가치관:</span>
                                   <input
                                     value={pkg.valuesAndEthos}
                                     onChange={(e) =>
@@ -3158,46 +3358,224 @@ export default function OneStopStudioPage() {
                                         e.target.value
                                       )
                                     }
+                                    placeholder="세계관 핵심 가치관 및 갈등 축을 입력하세요"
                                     className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
                                   />
                                 </div>
                                 <div>
-                                  <span className="text-slate-400 font-semibold">추구/규칙:</span>{' '}
+                                  <span className="text-slate-400 font-semibold">추구/규칙:</span>
                                   <input
                                     value={pkg.goalAndRule}
                                     onChange={(e) =>
                                       handleUpdatePackageField(pkg.id, 'goalAndRule', e.target.value)
                                     }
+                                    placeholder="세계관 규칙 및 핵심 목표를 입력하세요"
                                     className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
                                   />
                                 </div>
                               </div>
 
-                              <div className="space-y-1.5">
-                                <div className="font-bold text-amber-300 text-[11px]">
-                                  👤 등장인물 캐릭터 시트
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="font-bold text-amber-300 text-[11px]">
+                                    👤 등장인물 캐릭터 시트 ({charsToShow.length}/{MAX_CHARACTERS}명 · 이름·항목 직접 수정 가능)
+                                  </span>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setShowBulkCharBox((prev) => ({
+                                          ...prev,
+                                          [pkg.id]: !prev[pkg.id],
+                                        }));
+                                      }}
+                                      className="px-2 py-0.5 rounded bg-amber-900/60 hover:bg-amber-800 text-amber-200 text-[10px] font-semibold"
+                                    >
+                                      {isBulkCharOpen ? '캐릭터 일괄 닫기' : '캐릭터 일괄 붙여넣기'}
+                                    </button>
+                                    {charsToShow.length >= 3 &&
+                                      charsToShow.length < MAX_CHARACTERS && (
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleAddCharacterSlot(pkg.id);
+                                          }}
+                                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold"
+                                          title="4번째부터 등장인물 직접 추가 (+)"
+                                        >
+                                          + 인물 추가
+                                        </button>
+                                      )}
+                                  </div>
                                 </div>
+
+                                {isBulkCharOpen && (
+                                  <div className="bg-slate-900 border border-amber-800/60 rounded p-2 space-y-1.5">
+                                    <div className="text-[10px] text-amber-200">
+                                      인물별 블록(`이름:`, `역할:`, `나이/성별:`, `직업:`, `외형/표정:`, `성격:`, `취향/욕망:`) 또는 `이름 | 역할 | 나이/성별 | 직업 | 외형 | 성격 | 욕망` 형식으로 붙여넣으세요.
+                                    </div>
+                                    <textarea
+                                      value={bulkCharText[pkg.id] || ''}
+                                      onChange={(e) =>
+                                        setBulkCharText((prev) => ({
+                                          ...prev,
+                                          [pkg.id]: e.target.value,
+                                        }))
+                                      }
+                                      rows={5}
+                                      placeholder={`이름: 서진우 | 역할: 주인공 | 나이/성별: 24세/남 | 직업: 검사\n외형/표정: 날카로운 눈매와 차분한 표정\n성격: 침착하고 결단력이 빠름\n취향/욕망: 진실 규명과 판도 역전`}
+                                      className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
+                                    />
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleApplyBulkCharacters(pkg.id);
+                                      }}
+                                      className="w-full py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold"
+                                    >
+                                      캐릭터 시트에 한 번에 반영
+                                    </button>
+                                  </div>
+                                )}
+
                                 {charsToShow.map((ch, cIdx) => (
                                   <div
-                                    key={`${ch.name}-${cIdx}`}
-                                    className="bg-slate-950/90 border border-slate-800 rounded p-2 space-y-0.5"
+                                    key={`char-${pkg.id}-${cIdx}`}
+                                    className="bg-slate-950/90 border border-slate-800 rounded p-2 space-y-1.5"
                                   >
-                                    <div className="font-bold text-amber-200">
-                                      {ch.name} · {ch.role}{' '}
-                                      <span className="font-normal text-slate-400">
-                                        ({ch.ageGender} · {ch.job})
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10px] font-bold text-amber-300">
+                                        인물 #{cIdx + 1} {cIdx >= 3 ? '(직접 추가 슬롯)' : ''}
                                       </span>
+                                      {charsToShow.length > 1 && (
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleRemoveCharacterSlot(pkg.id, cIdx);
+                                          }}
+                                          className="text-[10px] text-rose-300 hover:text-rose-200 px-1.5 py-0.5 rounded bg-rose-950/60"
+                                        >
+                                          삭제
+                                        </button>
+                                      )}
                                     </div>
-                                    <div>
-                                      <span className="text-slate-400">외형/표정:</span>{' '}
-                                      {ch.appearanceAndExpression}
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                      <div>
+                                        <span className="text-[10px] text-slate-400">이름</span>
+                                        <input
+                                          value={ch.name}
+                                          onChange={(e) =>
+                                            handleUpdateCharacterField(
+                                              pkg.id,
+                                              cIdx,
+                                              'name',
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="인물 이름 입력"
+                                          className="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-amber-200 font-bold"
+                                        />
+                                      </div>
+                                      <div>
+                                        <span className="text-[10px] text-slate-400">역할</span>
+                                        <input
+                                          value={ch.role}
+                                          onChange={(e) =>
+                                            handleUpdateCharacterField(
+                                              pkg.id,
+                                              cIdx,
+                                              'role',
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="역할 (예: 주인공, 조력자, 대립자)"
+                                          className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                        />
+                                      </div>
+                                      <div>
+                                        <span className="text-[10px] text-slate-400">나이/성별</span>
+                                        <input
+                                          value={ch.ageGender}
+                                          onChange={(e) =>
+                                            handleUpdateCharacterField(
+                                              pkg.id,
+                                              cIdx,
+                                              'ageGender',
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="나이/성별"
+                                          className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                        />
+                                      </div>
+                                      <div>
+                                        <span className="text-[10px] text-slate-400">직업</span>
+                                        <input
+                                          value={ch.job}
+                                          onChange={(e) =>
+                                            handleUpdateCharacterField(
+                                              pkg.id,
+                                              cIdx,
+                                              'job',
+                                              e.target.value
+                                            )
+                                          }
+                                          placeholder="직업/신분"
+                                          className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                        />
+                                      </div>
                                     </div>
+
                                     <div>
-                                      <span className="text-slate-400">성격:</span> {ch.personality}
+                                      <span className="text-[10px] text-slate-400">외형/표정</span>
+                                      <input
+                                        value={ch.appearanceAndExpression}
+                                        onChange={(e) =>
+                                          handleUpdateCharacterField(
+                                            pkg.id,
+                                            cIdx,
+                                            'appearanceAndExpression',
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="외형 및 표정 특징 입력"
+                                        className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                      />
                                     </div>
+
                                     <div>
-                                      <span className="text-slate-400">취향/욕망:</span>{' '}
-                                      {ch.tasteAndDesire}
+                                      <span className="text-[10px] text-slate-400">성격</span>
+                                      <input
+                                        value={ch.personality}
+                                        onChange={(e) =>
+                                          handleUpdateCharacterField(
+                                            pkg.id,
+                                            cIdx,
+                                            'personality',
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="성격 및 행동 성향 입력"
+                                        className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <span className="text-[10px] text-slate-400">취향/욕망</span>
+                                      <input
+                                        value={ch.tasteAndDesire}
+                                        onChange={(e) =>
+                                          handleUpdateCharacterField(
+                                            pkg.id,
+                                            cIdx,
+                                            'tasteAndDesire',
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder="취향, 욕망, 목표 입력"
+                                        className="w-full mt-0.5 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-200"
+                                      />
                                     </div>
                                   </div>
                                 ))}
@@ -3219,14 +3597,19 @@ export default function OneStopStudioPage() {
 
               <div className="lg:col-span-6 bg-slate-950 border border-cyan-900/60 rounded-lg p-3 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="font-semibold text-cyan-300">
-                    🗺️ 1~30장 인덱스(목차) {outlineVersion > 0 ? `(안 #${outlineVersion})` : ''}
-                    {isOutlineConfirmed && (
-                      <span className="ml-2 text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
-                        ✓ 인덱스 확정됨
-                      </span>
-                    )}
-                  </span>
+                  <div className="space-y-0.5">
+                    <span className="font-semibold text-cyan-300">
+                      🗺️ 1~30장 인덱스(목차) {outlineVersion > 0 ? `(안 #${outlineVersion})` : ''}
+                      {isOutlineConfirmed && (
+                        <span className="ml-2 text-[11px] bg-emerald-950 text-emerald-300 border border-emerald-700 px-2 py-0.5 rounded">
+                          ✓ 인덱스 확정됨
+                        </span>
+                      )}
+                    </span>
+                    <div className="text-[11px] text-amber-300 font-medium">
+                      {EDIT_GUIDE_NOTICE}
+                    </div>
+                  </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       onClick={(e) => {
@@ -3418,9 +3801,14 @@ export default function OneStopStudioPage() {
 
             <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
-                <span className="font-semibold text-emerald-300">
-                  🔥 타이틀명(제목) 추천 (소설·웹툰·숏폼)
-                </span>
+                <div className="space-y-0.5">
+                  <span className="font-semibold text-emerald-300">
+                    🔥 타이틀명(제목) 추천 (소설·웹툰·숏폼)
+                  </span>
+                  <div className="text-[11px] text-amber-300 font-medium">
+                    {EDIT_GUIDE_NOTICE}
+                  </div>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={(e) => {
@@ -3451,52 +3839,48 @@ export default function OneStopStudioPage() {
                 </div>
               </div>
 
-              <div className="bg-slate-900 border border-slate-800 rounded px-3 py-2 text-xs flex items-center justify-between gap-2">
-                <span className="text-slate-400">선택 타이틀명:</span>
-                <span className="font-bold text-white truncate">《{currentProjectTitle}》</span>
-                {isSeriesTitleConfirmed && (
-                  <span className="text-[11px] text-emerald-400 shrink-0">✓ 확정</span>
-                )}
-              </div>
-
-              {isCustomTitleMode ? (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-slate-400">
+                  타이틀명 직접 편집 입력창
+                </label>
                 <input
-                  value={customTitleInput}
+                  value={customTitleInput || selectedSeriesTitle}
                   onChange={(e) => {
-                    setCustomTitleInput(e.target.value);
-                    setSelectedSeriesTitle(e.target.value);
+                    const nextVal = e.target.value;
+                    setCustomTitleInput(nextVal);
+                    setSelectedSeriesTitle(nextVal);
                     setIsSeriesTitleConfirmed(false);
                   }}
                   onClick={(e) => e.stopPropagation()}
-                  placeholder="작품 전체 타이틀명을 직접 입력하세요"
-                  className="w-full bg-slate-900 border border-amber-500/70 rounded px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                  placeholder="추천된 제목을 클릭해 불러오거나 직접 수정·입력하세요"
+                  className="w-full bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded px-3 py-2 text-xs font-bold text-white placeholder:text-slate-500"
                 />
-              ) : (
-                seriesTitleCandidates.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {seriesTitleCandidates.slice(0, 4).map((titleCand, idx) => {
-                      const isPicked = selectedSeriesTitle === titleCand;
-                      return (
-                        <button
-                          key={`${titleCand}-${idx}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedSeriesTitle(titleCand);
-                            setCustomTitleInput(titleCand);
-                            setIsSeriesTitleConfirmed(false);
-                          }}
-                          className={`w-full text-left px-3 py-2 rounded border text-xs font-semibold transition ${
-                            isPicked
-                              ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
-                              : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200'
-                          }`}
-                        >
-                          {idx + 1}. {titleCand}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )
+              </div>
+
+              {seriesTitleCandidates.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {seriesTitleCandidates.slice(0, 4).map((titleCand, idx) => {
+                    const isPicked = selectedSeriesTitle === titleCand;
+                    return (
+                      <button
+                        key={`${titleCand}-${idx}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedSeriesTitle(titleCand);
+                          setCustomTitleInput(titleCand);
+                          setIsSeriesTitleConfirmed(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded border text-xs font-semibold transition ${
+                          isPicked
+                            ? 'bg-emerald-950/60 border-emerald-500 text-emerald-200'
+                            : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200'
+                        }`}
+                      >
+                        {idx + 1}. {titleCand}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
 
               <button
@@ -3504,9 +3888,7 @@ export default function OneStopStudioPage() {
                   e.stopPropagation();
                   handleConfirmSeriesTitle();
                 }}
-                disabled={
-                  !(isCustomTitleMode ? customTitleInput.trim() : selectedSeriesTitle.trim())
-                }
+                disabled={!(customTitleInput || selectedSeriesTitle).trim()}
                 className={`w-full py-2 rounded text-xs font-semibold transition disabled:opacity-40 ${
                   isSeriesTitleConfirmed
                     ? 'bg-emerald-700 text-emerald-100 border border-emerald-500'
@@ -3522,7 +3904,7 @@ export default function OneStopStudioPage() {
               <input
                 value={ifVariable}
                 onChange={(e) => setIfVariable(e.target.value)}
-                placeholder="원포인트 변경 요소를 입력하세요"
+                placeholder={ONE_POINT_PLACEHOLDER}
                 className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-slate-200 placeholder:text-slate-500"
               />
               {currentOutline && (
@@ -3677,7 +4059,7 @@ export default function OneStopStudioPage() {
                   onClick={(e) => {
                     e.stopPropagation();
                     handleSaveToGoogleDriveProjectFolder(
-                      `제${currentChapter}장 원고`
+                      `${currentProjectTitle} · 제${currentChapter}장 원고`
                     );
                   }}
                   disabled={!novelContent.trim() || isDriveSyncing}
@@ -3798,7 +4180,9 @@ export default function OneStopStudioPage() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleSaveToGoogleDriveProjectFolder(`웹툰 컷 #${sb.sceneNumber}`);
+                            handleSaveToGoogleDriveProjectFolder(
+                              `${currentProjectTitle} · 웹툰 컷 #${sb.sceneNumber}`
+                            );
                           }}
                           disabled={isDriveSyncing}
                           className="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded text-[11px] text-indigo-200 disabled:opacity-40"
@@ -3926,7 +4310,9 @@ export default function OneStopStudioPage() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleSaveToGoogleDriveProjectFolder(`숏폼 클립 #${clip.clipIndex}`);
+                            handleSaveToGoogleDriveProjectFolder(
+                              `${currentProjectTitle} · 숏폼 클립 #${clip.clipIndex}`
+                            );
                           }}
                           disabled={isDriveSyncing}
                           className="text-[11px] bg-indigo-900/70 hover:bg-indigo-800 px-2.5 py-1 rounded text-indigo-100 disabled:opacity-40"
