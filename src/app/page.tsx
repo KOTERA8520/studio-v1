@@ -1881,16 +1881,24 @@ export default function OneStopStudioPage() {
               </button>
             </div>
 
-            <a
-              href={`/api/drive/auth?state=${encodeURIComponent(projectKey12)}`}
-              className={`text-xs px-2.5 py-1.5 rounded border font-semibold transition ${
-                driveConnected
-                  ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700'
-                  : 'bg-indigo-950/70 hover:bg-indigo-900 text-indigo-200 border-indigo-700'
-              }`}
-            >
-              {driveConnected ? '✓ 구글 드라이브 연결됨' : '구글 드라이브 연결'}
-            </a>
+            {driveConnected ? (
+              <a
+                href="https://drive.google.com"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border-emerald-700"
+                title="구글 드라이브 열기"
+              >
+                ✓ 구글 드라이브 연결됨
+              </a>
+            ) : (
+              <a
+                href={`/api/drive/auth?state=${encodeURIComponent(projectKey12)}`}
+                className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-indigo-950/70 hover:bg-indigo-900 text-indigo-200 border-indigo-700"
+              >
+                구글 드라이브 연결
+              </a>
+            )}
 
             <button
               onClick={handleResetWorkspace}
