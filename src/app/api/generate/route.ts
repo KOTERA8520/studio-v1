@@ -5,9 +5,9 @@ export const runtime = 'edge';
 type TierKey = 'FLASH' | 'PRO' | 'ULTRA';
 
 const TIER_MODEL_MAP: Record<TierKey, string> = {
-  FLASH: process.env.GEMINI_FLASH_MODEL || 'gemini-3.5-flash',
-  PRO: process.env.GEMINI_PRO_MODEL || 'gemini-3.8-flash',
-  ULTRA: process.env.GEMINI_ULTRA_MODEL || 'gemini-4-hydrogen',
+  FLASH: 'gemini-3.5-flash',
+  PRO: 'gemini-3.8-flash',
+  ULTRA: 'gemini-4-hydrogen',
 };
 
 const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
@@ -18,46 +18,46 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
 
 let roundRobinCursor = 0;
 
+function parseKeyList(raw: unknown): string[] {
+  if (!raw) return [];
+  return String(raw)
+    .split(/[\s,;\n]+/)
+    .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+    .filter(Boolean);
+}
+
 function collectServerApiKeys(): { keys: string[]; detectedEnvNames: string[] } {
   const candidates: string[] = [];
   const detectedEnvNames: string[] = [];
 
-  const pushFromEnvName = (envName: string) => {
-    const raw = process.env[envName];
-    if (!raw) return;
-    const parts = String(raw)
-      .split(/[\s,;\n]+/)
-      .map((s) => s.trim().replace(/^["']|["']$/g, ''))
-      .filter(Boolean);
+  const staticEntries: Array<[string, string | undefined]> = [
+    ['GEMINI_API_KEY', process.env.GEMINI_API_KEY],
+    ['GOOGLE_GENERATIVE_AI_API_KEY', process.env.GOOGLE_GENERATIVE_AI_API_KEY],
+    ['GOOGLE_API_KEY', process.env.GOOGLE_API_KEY],
+    ['NEXT_PUBLIC_GEMINI_API_KEY', process.env.NEXT_PUBLIC_GEMINI_API_KEY],
+    ['GEMINI_API_KEYS', process.env.GEMINI_API_KEYS],
+    ['GEMINI_API_KEY_1', process.env.GEMINI_API_KEY_1],
+    ['GEMINI_API_KEY_2', process.env.GEMINI_API_KEY_2],
+    ['GEMINI_API_KEY_3', process.env.GEMINI_API_KEY_3],
+    ['GEMINI_API_KEY_4', process.env.GEMINI_API_KEY_4],
+    ['GEMINI_API_KEY_5', process.env.GEMINI_API_KEY_5],
+    ['GEMINI_API_KEY_6', process.env.GEMINI_API_KEY_6],
+    ['GEMINI_API_KEY_7', process.env.GEMINI_API_KEY_7],
+    ['GEMINI_API_KEY_8', process.env.GEMINI_API_KEY_8],
+    ['GEMINI_API_KEY_9', process.env.GEMINI_API_KEY_9],
+    ['GEMINI_API_KEY_10', process.env.GEMINI_API_KEY_10],
+  ];
 
+  for (const [envName, rawValue] of staticEntries) {
+    const parts = parseKeyList(rawValue);
     if (parts.length > 0 && !detectedEnvNames.includes(envName)) {
       detectedEnvNames.push(envName);
     }
-
     for (const p of parts) {
       if (!candidates.includes(p)) {
         candidates.push(p);
       }
     }
-  };
-
-  const fixedNames = [
-    'GEMINI_API_KEY',
-    'GOOGLE_GENERATIVE_AI_API_KEY',
-    'GOOGLE_API_KEY',
-    'NEXT_PUBLIC_GEMINI_API_KEY',
-    'GEMINI_API_KEYS',
-    'GOOGLE_API_KEYS',
-    'GEMINI_API_KEY_0',
-  ];
-
-  for (const name of fixedNames) {
-    pushFromEnvName(name);
-  }
-
-  for (let i = 1; i <= 30; i++) {
-    pushFromEnvName(`GEMINI_API_KEY_${i}`);
-    pushFromEnvName(`GOOGLE_API_KEY_${i}`);
   }
 
   return { keys: candidates, detectedEnvNames };
@@ -122,9 +122,13 @@ async function callGeminiTextWithPool(params: {
     const timeoutId = setTimeout(() => controller.abort(), 55000);
 
     try {
-      const modelPath = encodeURIComponent(params.model);
-      const keyParam = encodeURIComponent(key);
-      const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){modelPath}:generateContent?key=${keyParam}`;
+      const modelPath = encodeURIComponent(String(params.model || 'gemini-3.5-flash').trim());
+      const keyParam = encodeURIComponent(String(key || '').trim());
+      const endpoint =
+        '[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)' +
+        modelPath +
+        ':generateContent?key=' +
+        keyParam;
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -152,7 +156,7 @@ async function callGeminiTextWithPool(params: {
       if (!res.ok) {
         const apiErrMsg =
           data?.error?.message ||
-          `Gemini API 오류 (HTTP ${res.status}, 모델: ${params.model})`;
+          'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + params.model + ')';
         const err = new Error(apiErrMsg);
         lastError = err;
 
@@ -165,7 +169,7 @@ async function callGeminiTextWithPool(params: {
       const text = extractTextFromGeminiResponse(data);
       if (!text) {
         const emptyErr = new Error(
-          `모델(${params.model})에서 빈 응답이 반환되었습니다.`
+          '모델(' + params.model + ')에서 빈 응답이 반환되었습니다.'
         );
         lastError = emptyErr;
         if (idx < orderedKeys.length - 1) {
@@ -210,9 +214,12 @@ export async function POST(req: NextRequest) {
           tier,
           modelUsed,
           detectedEnvNames,
-          error: `서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (감지된 키 변수: ${
-            detectedEnvNames.length > 0 ? detectedEnvNames.join(', ') : '없음'
-          }) (${modelUsed})`,
+          error:
+            '서버 환경 변수에 Gemini API 키가 설정되지 않았습니다. (감지된 키 변수: ' +
+            (detectedEnvNames.length > 0 ? detectedEnvNames.join(', ') : '없음') +
+            ') (' +
+            modelUsed +
+            ')',
         },
         { status: 400 }
       );
@@ -228,13 +235,13 @@ export async function POST(req: NextRequest) {
         systemPrompt:
           '당신은 웹소설·웹툰·숏폼 스토리 아키텍트입니다. 반드시 JSON 객체 {"outlines":[{"chapter":1,"title":"...","summary":"..."}]} 형태로만 답하세요.',
         userPrompt: [
-          `총 ${totalChapters}장의 목차(인덱스)를 작성하세요.`,
-          `장르: ${payload.genre || '미지정'}`,
-          `주인공 설정: ${payload.protagonistSetting || '미지정'}`,
-          payload.ifEvent ? `원포인트 시나리오 변경: ${payload.ifEvent}` : '',
-          payload.changeIntent ? `전개/반전/분위기 의도: ${payload.changeIntent}` : '',
+          '총 ' + totalChapters + '장의 목차(인덱스)를 작성하세요.',
+          '장르: ' + (payload.genre || '미지정'),
+          '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+          payload.changeIntent ? '전개/반전/분위기 의도: ' + payload.changeIntent : '',
           payload.existingNovelContext
-            ? `기존 작성 맥락:\n${payload.existingNovelContext}`
+            ? '기존 작성 맥락:\n' + payload.existingNovelContext
             : '',
         ]
           .filter(Boolean)
@@ -254,146 +261,4 @@ export async function POST(req: NextRequest) {
       const raw = await callGeminiTextWithPool({
         apiKeys,
         model: modelUsed,
-        maxOutputTokens: maxTokens,
-        jsonMode: true,
-        systemPrompt:
-          '당신은 세계관 및 캐릭터 설계 전문가입니다. 반드시 {"packages":[{"id":"pkg-1","title":"...","era":"...","environment":"...","valuesAndEthos":"...","goalAndRule":"...","characters":[{"name":"...","role":"...","ageGender":"...","job":"...","appearanceAndExpression":"...","personality":"...","tasteAndDesire":"..."}]}]} JSON 형태로만 답하세요.',
-        userPrompt: [
-          `장르: ${payload.genre || '미지정'}`,
-          payload.seriesTitle ? `작품명: ${payload.seriesTitle}` : '',
-          `주인공 설정: ${payload.protagonistSetting || '미지정'}`,
-          payload.ifEvent ? `원포인트 시나리오 변경: ${payload.ifEvent}` : '',
-          payload.outlineSummary ? `목차 요약:\n${payload.outlineSummary}` : '',
-          '통합 세트 후보 3개를 제안하고, 각 세트에 주요 등장인물 3~4명을 포함하세요.',
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      });
-
-      const parsed = parseJsonSafe(raw);
-      return NextResponse.json({
-        success: true,
-        tier,
-        modelUsed,
-        data: { packages: Array.isArray(parsed?.packages) ? parsed.packages : [] },
-      });
-    }
-
-    if (step === 'SERIES_TITLES') {
-      const raw = await callGeminiTextWithPool({
-        apiKeys,
-        model: modelUsed,
-        maxOutputTokens: 1024,
-        jsonMode: true,
-        systemPrompt:
-          '당신은 웹소설·웹툰·숏폼 타이틀 카피라이터입니다. 반드시 {"titles":["제목1","제목2","제목3","제목4"]} JSON 형태로만 답하세요.',
-        userPrompt: [
-          `장르: ${payload.genre || '미지정'}`,
-          `주인공 설정: ${payload.protagonistSetting || '미지정'}`,
-          payload.ifEvent ? `원포인트 시나리오 변경: ${payload.ifEvent}` : '',
-          payload.outlineSummary ? `목차 요약:\n${payload.outlineSummary}` : '',
-          '클릭을 부르는 매력적인 제목 후보 4개를 추천하세요.',
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      });
-
-      const parsed = parseJsonSafe(raw);
-      return NextResponse.json({
-        success: true,
-        tier,
-        modelUsed,
-        data: { titles: Array.isArray(parsed?.titles) ? parsed.titles : [] },
-      });
-    }
-
-    if (step === 'NOVEL') {
-      const chNum = Number(payload.chapterNumber || 1);
-      const text = await callGeminiTextWithPool({
-        apiKeys,
-        model: modelUsed,
-        maxOutputTokens: maxTokens,
-        jsonMode: false,
-        systemPrompt:
-          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요.',
-        userPrompt: [
-          `작품명: ${payload.seriesTitle || '무제'}`,
-          `장르: ${payload.genre || '미지정'}`,
-          `현재 회차: 제${chNum}장 / 총 ${payload.totalChapters || 30}장`,
-          payload.worldviewContext ? `세계관 설정: ${payload.worldviewContext}` : '',
-          payload.characterContext ? `등장인물 설정:\n${payload.characterContext}` : '',
-          payload.protagonistSetting ? `주인공 마스터 설정: ${payload.protagonistSetting}` : '',
-          payload.chapterOutline
-            ? `이번 장 인덱스: ${payload.chapterOutline.title} - ${payload.chapterOutline.summary}`
-            : '',
-          payload.ifEvent ? `원포인트 시나리오 변경: ${payload.ifEvent}` : '',
-          payload.previousContent
-            ? `직전 장 요약/맥락:\n${String(payload.previousContent).slice(-1200)}`
-            : '',
-          '자연스럽고 흡입력 있는 제' + chNum + '장 본문을 작성해 주세요.',
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-      });
-
-      return NextResponse.json({
-        success: true,
-        tier,
-        modelUsed,
-        data: { content: text },
-      });
-    }
-
-    if (step === 'STORYBOARD') {
-      const raw = await callGeminiTextWithPool({
-        apiKeys,
-        model: modelUsed,
-        maxOutputTokens: maxTokens,
-        jsonMode: true,
-        systemPrompt:
-          '당신은 웹툰 콘티 연출가입니다. 반드시 {"storyboards":[{"id":"sb-1","sceneNumber":1,"cameraAngle":"...","narrationOrDialogue":"...","visualPrompt":"...","imageStatus":"IDLE"}]} JSON 형태로 10컷을 구성하세요.',
-        userPrompt: [
-          `제${payload.chapterNumber || 1}장 본문:\n${String(payload.novelContent || '').slice(0, 3500)}`,
-          payload.protagonistSetting ? `주인공 외형: ${payload.protagonistSetting}` : '',
-          payload.ifEvent ? `원포인트 시나리오 변경: ${payload.ifEvent}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-      });
-
-      const parsed = parseJsonSafe(raw);
-      return NextResponse.json({
-        success: true,
-        tier,
-        modelUsed,
-        data: { storyboards: Array.isArray(parsed?.storyboards) ? parsed.storyboards : [] },
-      });
-    }
-
-    return NextResponse.json(
-      {
-        success: false,
-        tier,
-        modelUsed,
-        error: `지원하지 않는 단계(${step})입니다.`,
-      },
-      { status: 400 }
-    );
-  } catch (err: any) {
-    const isAbort = err?.name === 'AbortError';
-    const message = isAbort
-      ? `${tier}(${modelUsed}) 응답 대기 시간이 초과되었습니다.`
-      : err?.message || `${tier}(${modelUsed}) 생성 처리 중 오류가 발생했습니다.`;
-
-    return NextResponse.json(
-      {
-        success: false,
-        tier,
-        modelUsed,
-        error: message,
-        detail: `tier=${tier}, model=${modelUsed}`,
-      },
-      { status: isAbort ? 504 : 500 }
-    );
-  }
-}
+        maxOutput
