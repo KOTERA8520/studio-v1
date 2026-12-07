@@ -583,14 +583,10 @@ try {
 setDriveNotice(
           '구글 드라이브 계정이 연결되었습니다. 프로젝트 키 기준 전체 일괄 저장·오토세이브와 [불러오기]가 활성화됩니다.'
         );
-        window.history.replaceState({}, '', window.location.pathname);
-      } else if (driveStatus === 'error') {
-        setDriveNotice('구글 드라이브 인증 중 문제가 발생했습니다. 다시 시도해 주세요.');
-        window.history.replaceState({}, '', window.location.pathname);
+window.history.replaceState({}, '', window.location.pathname);
       }
     }
   }, []);
-
   useEffect(() => {
     if (!isHydrated) return;
     const stateToSave = {
