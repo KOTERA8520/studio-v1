@@ -18,11 +18,25 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
 
 let roundRobinCursor = 0;
 
+function cleanToken(raw: unknown): string {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/[\r\n\t\s"'`]/g, '')
+    .trim();
+}
+
+function cleanModelName(raw: unknown, fallback: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[^A-Za-z0-9._-]/g, '')
+    .trim();
+  return cleaned || fallback;
+}
+
 function parseKeyList(raw: unknown): string[] {
   if (!raw) return [];
   return String(raw)
-    .split(/[\s,;\n]+/)
-    .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+    .split(/[,;\n\r]+/)
+    .map((s) => cleanToken(s))
     .filter(Boolean);
 }
 
@@ -106,7 +120,7 @@ function parseJsonSafe(raw: string): any {
 }
 
 function sanitizeErrorText(raw: unknown): string {
-  const str = String(raw || '');
+  const str = String(raw || '').replace(/[\r\n]+/g, ' ').trim();
   const markdownLinkFixed = str.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$2');
   return markdownLinkFixed.replace(
     /(https:\/\/generativelanguage\.googleapis\.com\/[^\s"']+?)\1+/g,
@@ -124,26 +138,30 @@ async function callGeminiTextWithPool(params: {
 }) {
   const orderedKeys = getOrderedApiKeys(params.apiKeys);
   let lastError: Error | null = null;
+  const safeModel = cleanModelName(params.model, 'gemini-3.5-flash');
 
   for (let idx = 0; idx < orderedKeys.length; idx++) {
-    const key = orderedKeys[idx];
+    const key = cleanToken(orderedKeys[idx]);
+    if (!key) continue;
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 55000);
 
     try {
-      const modelPath = encodeURIComponent(
-        String(params.model || 'gemini-3.5-flash').trim()
-      );
-      const keyParam = encodeURIComponent(String(key || '').trim());
       const endpoint =
         '[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)' +
-        modelPath +
-        ':generateContent?key=' +
-        keyParam;
+        safeModel +
+        ':generateContent';
+
+      // URL 유효성 사전 검증
+      new URL(endpoint);
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           systemInstruction: {
@@ -167,7 +185,7 @@ async function callGeminiTextWithPool(params: {
       if (!res.ok) {
         const apiErrMsg =
           data?.error?.message ||
-          'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + params.model + ')';
+          'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + safeModel + ')';
         const err = new Error(sanitizeErrorText(apiErrMsg));
         lastError = err;
 
@@ -180,7 +198,7 @@ async function callGeminiTextWithPool(params: {
       const text = extractTextFromGeminiResponse(data);
       if (!text) {
         const emptyErr = new Error(
-          '모델(' + params.model + ')에서 빈 응답이 반환되었습니다.'
+          '모델(' + safeModel + ')에서 빈 응답이 반환되었습니다.'
         );
         lastError = emptyErr;
         if (idx < orderedKeys.length - 1) {
@@ -215,7 +233,7 @@ export async function POST(req: NextRequest) {
     const step = String(body?.step || '');
     const rawTier = String(body?.tier || 'FLASH').toUpperCase();
     tier = rawTier === 'PRO' || rawTier === 'ULTRA' ? rawTier : 'FLASH';
-    modelUsed = TIER_MODEL_MAP[tier];
+    modelUsed = cleanModelName(TIER_MODEL_MAP[tier], TIER_MODEL_MAP.FLASH);
     const maxTokens = TIER_TOKEN_LIMITS[tier];
     const payload = body?.payload || {};
     const { keys: apiKeys, detectedEnvNames } = collectServerApiKeys();
