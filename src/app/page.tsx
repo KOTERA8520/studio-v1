@@ -5,6 +5,7 @@ import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 
 const STORAGE_KEY = 'ONE_STOP_STUDIO_V1_STATE';
 const TOTAL_CHAPTERS = 30;
+const HOME_URL = 'https://ai.kotera.or.kr';
 
 type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
 type ViewLayoutMode = 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
@@ -420,6 +421,8 @@ export default function OneStopStudioPage() {
   const [bulkOutlineText, setBulkOutlineText] = useState('');
   const [showBulkWorldBox, setShowBulkWorldBox] = useState<Record<string, boolean>>({});
   const [bulkWorldText, setBulkWorldText] = useState<Record<string, string>>({});
+  const [showTopBulkWorldBox, setShowTopBulkWorldBox] = useState(false);
+  const [topBulkWorldText, setTopBulkWorldText] = useState('');
 
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
   const [copyrightLogs, setCopyrightLogs] = useState<CopyrightConsentLog[]>([]);
@@ -1044,6 +1047,49 @@ export default function OneStopStudioPage() {
     setIsWorldCharConfirmed(false);
     setShowBulkWorldBox((prev) => ({ ...prev, [pkgId]: false }));
     setDriveNotice('세계관 일괄 붙여넣기 내용이 해당 세트 필드에 반영되었습니다.');
+  };
+
+  const handleApplyTopBulkWorldview = () => {
+    const raw = topBulkWorldText.trim();
+    if (!raw) return;
+
+    const fallbackChars = extractCharactersFromContext({
+      protagonistSetting: protagonist,
+      genre,
+      outlines: outlineList,
+      archive: chapterArchive,
+      currentNovel: novelContent,
+    });
+
+    const targetId = selectedPackageId || worldCharPackages[0]?.id || 'bulk-world-pkg';
+
+    setWorldCharPackages((prev) => {
+      if (prev.length === 0) {
+        const basePkg: WorldCharacterPackage = {
+          id: targetId,
+          title: `${selectedSeriesTitle || genre} · 통합 세트`,
+          era: '현재 서사 시대',
+          environment: '핵심 사건 무대',
+          valuesAndEthos: '갈등과 반전이 교차하는 서사 규칙',
+          goalAndRule: '확정된 목차와 회차 전개 기준 준수',
+          characters: fallbackChars,
+        };
+        const patch = parseBulkWorldviewText(raw, basePkg);
+        return [{ ...basePkg, ...patch }];
+      }
+
+      return prev.map((pkg) => {
+        if (pkg.id !== targetId) return pkg;
+        const patch = parseBulkWorldviewText(raw, pkg);
+        return { ...pkg, ...patch };
+      });
+    });
+
+    setSelectedPackageId(targetId);
+    setExpandedPackageId(targetId);
+    setIsWorldCharConfirmed(false);
+    setShowTopBulkWorldBox(false);
+    setDriveNotice('세계관 & 캐릭터 시트에 일괄 붙여넣기 내용이 반영되었습니다.');
   };
 
   const recordCopyrightAgreement = (sourceLabel: string, textSample: string) => {
@@ -1850,11 +1896,17 @@ export default function OneStopStudioPage() {
       <header className="border-b border-slate-800 bg-[#121824] px-4 sm:px-6 py-3 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center space-x-3 flex-wrap gap-y-2">
-            <img
-              src="/nstudio_logo2.jpg"
-              alt="N스튜디오"
-              className="h-11 w-auto max-w-[320px] object-contain rounded-lg"
-            />
+            <a
+              href={HOME_URL}
+              title="홈페이지 초기화면으로 이동"
+              className="inline-flex items-center rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            >
+              <img
+                src="/nstudio_logo2.jpg"
+                alt="N스튜디오 홈"
+                className="h-11 w-auto max-w-[320px] object-contain rounded-lg"
+              />
+            </a>
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3 text-xs flex-wrap gap-y-2">
@@ -2174,7 +2226,16 @@ export default function OneStopStudioPage() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowTopBulkWorldBox((prev) => !prev);
+                      }}
+                      className="px-2.5 py-1 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 text-[11px] font-semibold transition"
+                    >
+                      {showTopBulkWorldBox ? '일괄 입력 닫기' : '일괄 붙여넣기'}
+                    </button>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -2201,6 +2262,33 @@ export default function OneStopStudioPage() {
                   </div>
                 </div>
 
+                {showTopBulkWorldBox && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="bg-slate-900 border border-cyan-700/70 rounded p-2.5 space-y-2"
+                  >
+                    <div className="text-[11px] text-cyan-200 font-semibold">
+                      세계관 · 캐릭터 설정 일괄 붙여넣기 (`세트명:`, `시대:`, `배경/환경:`, `가치관:`, `추구/규칙:` 형식)
+                    </div>
+                    <textarea
+                      value={topBulkWorldText}
+                      onChange={(e) => setTopBulkWorldText(e.target.value)}
+                      rows={4}
+                      placeholder={`세트명: 회귀 검사 통합 세트\n시대: 혼돈과 각성이 교차하는 전환기\n배경/환경: 폐쇄된 문파와 도심의 어두운 이면\n가치관: 힘과 정보의 독점이 계급을 가르는 세계\n추구/규칙: 금기를 깨는 순간 대가를 치름`}
+                      className="w-full bg-slate-950 border border-slate-700 rounded p-2 text-[11px] text-slate-200"
+                    />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleApplyTopBulkWorldview();
+                      }}
+                      className="w-full py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold"
+                    >
+                      세계관 시트에 한 번에 반영
+                    </button>
+                  </div>
+                )}
+
                 {isPackageLoading ? (
                   <div className="py-8 text-center space-y-1.5">
                     <div className="text-xl animate-bounce">🎭</div>
@@ -2210,7 +2298,7 @@ export default function OneStopStudioPage() {
                   </div>
                 ) : worldCharPackages.length === 0 ? (
                   <div className="py-6 text-center text-[11px] text-slate-400">
-                    [세트 추천] 버튼을 누르거나 목차·회차 원고를 입력하면 주인공 및 등장인물 시트가 구성됩니다.
+                    [일괄 붙여넣기] 또는 [세트 추천] 버튼을 누르거나 목차·회차 원고를 입력하면 주인공 및 등장인물 시트가 구성됩니다.
                   </div>
                 ) : (
                   <div className="space-y-2">
