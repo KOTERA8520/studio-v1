@@ -12,6 +12,8 @@ const PROJECTS_PER_ROW = 5;
 const MAX_CHARACTERS = 10;
 const EDIT_GUIDE_NOTICE =
   "추천된 내용은 직접 수정/편집 후 '확정'할 수 있습니다";
+const CHARACTER_EDIT_NOTICE =
+  '이름·항목 직접 수정 가능. 단, 확정된 이야기(장)은 변경사항이 적용 불가';
 const ONE_POINT_PLACEHOLDER =
   '이번 장에서 특별히 바꾸고 싶은 전개, 사건, 상황이 있으면 입력해 주세요';
 
@@ -395,6 +397,13 @@ interface DeleteConfirmModalState {
   projectTitle: string;
 }
 
+interface CharacterDeleteConfirmModalState {
+  isOpen: boolean;
+  pkgId: string;
+  charIdx: number;
+  charName: string;
+}
+
 interface ChangeScopeModalState {
   isOpen: boolean;
   target: ChangeTargetType | null;
@@ -406,6 +415,7 @@ interface FriendlyModalState {
   isOpen: boolean;
   title: string;
   message: string;
+  detailMessage?: string;
   suggestedTiers: ModelTier[];
   retryAction: ((overrideTier?: ModelTier) => Promise<void> | void) | null;
   authUrl?: string | null;
@@ -575,10 +585,10 @@ function formatFriendlyErrorMessage(rawMessage: string, tier: ModelTier): string
   }
 
   if (tier === 'ULTRA') {
-    return '지금은 AI 요청 한도 또는 접속이 몰려 잠시 대기 중이에요. 잠시 뒤 다시 시도하거나 PRO·FLASH 모드로 전환해 보세요.';
+    return 'ULTRA 호출 중 지연 또는 한도 응답이 발생했습니다. 다시 시도하거나 PRO·FLASH 전환을 선택할 수 있습니다.';
   }
   if (tier === 'PRO') {
-    return '지금은 AI 요청 한도 또는 접속이 몰려 잠시 대기 중이에요. 잠시 뒤 다시 시도하거나 FLASH 모드로 전환해 보세요.';
+    return 'PRO 호출 중 지연 또는 한도 응답이 발생했습니다. 다시 시도하거나 FLASH 전환을 선택할 수 있습니다.';
   }
   return '지금은 AI 요청 한도 또는 사용자가 많아 잠시 후 다시 시도해 주세요.';
 }
@@ -1012,6 +1022,13 @@ export default function OneStopStudioPage() {
     projectId: '',
     projectTitle: '',
   });
+  const [charDeleteModal, setCharDeleteModal] =
+    useState<CharacterDeleteConfirmModalState>({
+      isOpen: false,
+      pkgId: '',
+      charIdx: -1,
+      charName: '',
+    });
 
   const [driveConnected, setDriveConnected] = useState(false);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
@@ -1061,6 +1078,7 @@ export default function OneStopStudioPage() {
     isOpen: false,
     title: '',
     message: '',
+    detailMessage: '',
     suggestedTiers: [],
     retryAction: null,
     authUrl: null,
@@ -1099,11 +1117,16 @@ export default function OneStopStudioPage() {
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
 
   const activeProjectIdRef = useRef<string | null>(null);
+  const driveConnectedRef = useRef(false);
   const lastAutoSaveFingerprintRef = useRef('');
 
   useEffect(() => {
     activeProjectIdRef.current = activeProjectId;
   }, [activeProjectId]);
+
+  useEffect(() => {
+    driveConnectedRef.current = driveConnected;
+  }, [driveConnected]);
 
   const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     ([chNum, entry]) => Number(chNum) >= 1 && Boolean(entry?.confirmed)
@@ -1204,15 +1227,22 @@ export default function OneStopStudioPage() {
     let isDriveConnectedFromUrl = false;
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      isDriveConnectedFromUrl = params.get('drive') === 'connected';
+      const statusParam = params.get('drive');
+      isDriveConnectedFromUrl =
+        statusParam === 'connected' ||
+        statusParam === 'success' ||
+        statusParam === 'ok' ||
+        statusParam === 'true' ||
+        params.get('drive_connected') === '1';
     }
 
+    let restoredDrive = false;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (typeof parsed.driveConnected === 'boolean') {
-          setDriveConnected(parsed.driveConnected);
+          restoredDrive = parsed.driveConnected;
         }
         const loadedList: ProjectWorkspaceData[] = Array.isArray(parsed.projects)
           ? parsed.projects
@@ -1223,20 +1253,21 @@ export default function OneStopStudioPage() {
         setProjects(loadedList);
 
         if (loadedList.length > 0) {
-          const sorted = [...loadedList].sort((a, b) => b.lastUsedAt - a.lastUsedAt);
           const target =
-            sorted.find((p) => p.id === parsed.activeProjectId) || sorted[0];
+            loadedList.find((p) => p.id === parsed.activeProjectId) || loadedList[0];
           setActiveProjectId(target.id);
           activeProjectIdRef.current = target.id;
           hydrateEditorFromProject(target);
         } else {
           const blank = createBlankProject();
+          setProjects([blank]);
           setActiveProjectId(blank.id);
           activeProjectIdRef.current = blank.id;
           hydrateEditorFromProject(blank);
         }
       } else {
         const blank = createBlankProject();
+        setProjects([blank]);
         setActiveProjectId(blank.id);
         activeProjectIdRef.current = blank.id;
         hydrateEditorFromProject(blank);
@@ -1244,14 +1275,18 @@ export default function OneStopStudioPage() {
     } catch (e) {
       console.error('스튜디오 복원 실패:', e);
       const blank = createBlankProject();
+      setProjects([blank]);
       setActiveProjectId(blank.id);
       activeProjectIdRef.current = blank.id;
       hydrateEditorFromProject(blank);
     } finally {
-      if (isDriveConnectedFromUrl) {
-        setDriveConnected(true);
+      const finalDrive = isDriveConnectedFromUrl ? true : restoredDrive;
+      setDriveConnected(finalDrive);
+      driveConnectedRef.current = finalDrive;
+
+      if (isDriveConnectedFromUrl && typeof window !== 'undefined') {
         setDriveNotice(
-          '구글 드라이브 계정이 연결되었습니다. 프로젝트 오토세이브와 저장 기능이 활성화됩니다.'
+          '구글 드라이브 계정이 연결되었습니다. 프로젝트 하위 폴더 자동 저장 및 저장 기능이 활성화되었습니다.'
         );
         window.history.replaceState({}, '', window.location.pathname);
       }
@@ -1270,16 +1305,15 @@ export default function OneStopStudioPage() {
       existingObj?.lastUsedAt || Date.now()
     );
 
-    const nextProjects = [
-      updatedCurrent,
-      ...projects.filter((p) => p.id !== currentId),
-    ].slice(0, MAX_PROJECTS);
+    const nextProjects = projects.some((p) => p.id === currentId)
+      ? projects.map((p) => (p.id === currentId ? updatedCurrent : p)).slice(0, MAX_PROJECTS)
+      : [...projects, updatedCurrent].slice(0, MAX_PROJECTS);
 
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          driveConnected,
+          driveConnected: driveConnectedRef.current || driveConnected,
           activeProjectId: currentId,
           projects: nextProjects,
         })
@@ -1331,7 +1365,7 @@ export default function OneStopStudioPage() {
 
   const handleCreateNewProject = () => {
     const fresh = createBlankProject();
-    const nextList = [fresh, ...projects].slice(0, MAX_PROJECTS);
+    const nextList = [...projects, fresh].slice(0, MAX_PROJECTS);
     setProjects(nextList);
     setActiveProjectId(fresh.id);
     activeProjectIdRef.current = fresh.id;
@@ -1344,18 +1378,14 @@ export default function OneStopStudioPage() {
   const handleSwitchProject = (targetId: string) => {
     const found = projects.find((p) => p.id === targetId);
     if (!found) return;
-    const now = Date.now();
     const touched: ProjectWorkspaceData = {
       ...found,
-      lastUsedAt: now,
+      lastUsedAt: Date.now(),
       title: resolveProjectDisplayTitle(found),
     };
-    const reordered = [
-      touched,
-      ...projects.filter((p) => p.id !== targetId),
-    ].slice(0, MAX_PROJECTS);
+    const fixedOrderList = projects.map((p) => (p.id === targetId ? touched : p));
 
-    setProjects(reordered);
+    setProjects(fixedOrderList);
     setActiveProjectId(touched.id);
     activeProjectIdRef.current = touched.id;
     hydrateEditorFromProject(touched);
@@ -1363,14 +1393,25 @@ export default function OneStopStudioPage() {
   };
 
   const handleCopyProject = (sourceId: string) => {
+    const sourceIdx = projects.findIndex((p) => p.id === sourceId);
     const target =
-      projects.find((p) => p.id === sourceId) ||
-      (activeProjectId ? buildEditorProjectSnapshot(activeProjectId, Date.now()) : null);
+      sourceIdx >= 0
+        ? projects[sourceIdx]
+        : activeProjectId
+        ? buildEditorProjectSnapshot(activeProjectId, Date.now())
+        : null;
     if (!target) return;
 
     const duplicated = cloneProjectForCopy(target);
-    const nextList = [duplicated, ...projects].slice(0, MAX_PROJECTS);
-    setProjects(nextList);
+    const nextList = [...projects];
+    if (sourceIdx >= 0) {
+      nextList.splice(sourceIdx + 1, 0, duplicated);
+    } else {
+      nextList.push(duplicated);
+    }
+    const capped = nextList.slice(0, MAX_PROJECTS);
+
+    setProjects(capped);
     setActiveProjectId(duplicated.id);
     activeProjectIdRef.current = duplicated.id;
     hydrateEditorFromProject(duplicated);
@@ -1399,12 +1440,13 @@ export default function OneStopStudioPage() {
 
     if (activeProjectId === targetId) {
       if (remaining.length > 0) {
-        const nextActive = [...remaining].sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+        const nextActive = remaining[0];
         setActiveProjectId(nextActive.id);
         activeProjectIdRef.current = nextActive.id;
         hydrateEditorFromProject(nextActive);
       } else {
         const blank = createBlankProject();
+        setProjects([blank]);
         setActiveProjectId(blank.id);
         activeProjectIdRef.current = blank.id;
         hydrateEditorFromProject(blank);
@@ -1419,7 +1461,8 @@ export default function OneStopStudioPage() {
     tierAtError: ModelTier,
     retryAction?: (overrideTier?: ModelTier) => Promise<void> | void,
     customTitle?: string,
-    authUrl?: string | null
+    authUrl?: string | null,
+    detailMessage?: string
   ) => {
     const busy = isBusyOrTimeoutError(rawMessage);
     setModalState({
@@ -1428,6 +1471,7 @@ export default function OneStopStudioPage() {
         customTitle ||
         (busy ? '✨ 창작 엔진이 요청 한도·속도를 조절 중이에요' : '💬 안내해 드릴 말씀이 있어요'),
       message: formatFriendlyErrorMessage(rawMessage, tierAtError),
+      detailMessage: detailMessage || (busy ? rawMessage : ''),
       suggestedTiers: busy ? getSuggestedTiersForError(tierAtError) : [],
       retryAction: retryAction || null,
       authUrl: authUrl || null,
@@ -1435,7 +1479,7 @@ export default function OneStopStudioPage() {
   };
 
   const closeFriendlyPopup = () => {
-    setModalState((prev) => ({ ...prev, isOpen: false, authUrl: null }));
+    setModalState((prev) => ({ ...prev, isOpen: false, authUrl: null, detailMessage: '' }));
   };
 
   const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
@@ -1481,6 +1525,7 @@ export default function OneStopStudioPage() {
       projectTitle: snap.title,
       projectFolderName: snap.title,
       targetFolderName: snap.title,
+      subFolderName: snap.title,
       fileLabel,
       batchSave: true,
       savedAt: new Date().toISOString(),
@@ -1499,6 +1544,7 @@ export default function OneStopStudioPage() {
       const res = await fetch('/api/drive/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
@@ -1509,28 +1555,33 @@ export default function OneStopStudioPage() {
       });
 
       if (res.status === 401 || json?.needAuth) {
-        setDriveConnected(false);
         if (!options?.silentAutoSave) {
           openFriendlyPopup(
-            `[${fileLabel}]을(를) 구글 드라이브 [${projectLabel}] 프로젝트 폴더에 저장하려면 구글 드라이브 계정 연동이 필요합니다.`,
+            `[${fileLabel}]을(를) 구글 드라이브 [${projectLabel}] 하위 폴더에 저장하려면 구글 드라이브 계정 연결이 필요합니다.`,
             selectedTier,
             undefined,
             '☁️ 구글 드라이브 연결 안내',
-            json?.authUrl || '/api/drive/auth'
+            json?.authUrl || '/api/drive/auth',
+            json?.error || '세션 쿠키 또는 OAuth 토큰을 다시 확인해 주세요.'
           );
         }
         return;
       }
 
       if (res.ok && json?.success) {
-        const savedFolder = json?.folderName || json?.folderTitle || projectLabel;
-        const savedFileName = json?.fileName ? ` · ${json.fileName}` : '';
+        const folderPath =
+          json?.folderPath ||
+          (json?.parentFolderName && json?.folderName
+            ? `${json.parentFolderName} / ${json.folderName}`
+            : json?.folderName || projectLabel);
+        const savedFileName = json?.fileName ? ` (${json.fileName})` : '';
         setDriveConnected(true);
+        driveConnectedRef.current = true;
         lastAutoSaveFingerprintRef.current = JSON.stringify(payload.snapshot);
-        setLastDriveSavedLabel(`${savedFolder} (${nowTime})`);
+        setLastDriveSavedLabel(`${folderPath} · ${nowTime}`);
         if (!options?.silentAutoSave) {
           setDriveNotice(
-            `구글 드라이브 [${savedFolder}] 폴더${savedFileName}에 [${fileLabel}] 저장이 완료되었습니다. (${nowTime})`
+            `구글 드라이브 하위 폴더 [${folderPath}]${savedFileName}에 [${fileLabel}] 저장이 완료되었습니다. (${nowTime})`
           );
         }
         return;
@@ -1539,19 +1590,23 @@ export default function OneStopStudioPage() {
       if (!options?.silentAutoSave) {
         openFriendlyPopup(
           json?.error ||
-            `구글 드라이브 [${projectLabel}] 폴더 저장이 완료되지 않았습니다. 연결 상태와 /api/drive/save 설정을 확인해 주세요.`,
+            `구글 드라이브 [${projectLabel}] 하위 폴더 저장이 완료되지 않았습니다. 연결 상태와 /api/drive/save 설정을 확인해 주세요.`,
           selectedTier,
           () => handleSaveToGoogleDriveProjectFolder(fileLabel, options),
-          '☁️ 구글 드라이브 저장 안내'
+          '☁️ 구글 드라이브 저장 안내',
+          undefined,
+          json?.detail || ''
         );
       }
-    } catch {
+    } catch (err: any) {
       if (!options?.silentAutoSave) {
         openFriendlyPopup(
-          `네트워크 또는 드라이브 저장 서버 연결 문제로 [${projectLabel}] 프로젝트 폴더에 저장하지 못했습니다. 다시 시도해 주세요.`,
+          `네트워크 또는 드라이브 저장 서버 연결 문제로 [${projectLabel}] 하위 폴더에 저장하지 못했습니다. 다시 시도해 주세요.`,
           selectedTier,
           () => handleSaveToGoogleDriveProjectFolder(fileLabel, options),
-          '☁️ 구글 드라이브 저장 재시도 안내'
+          '☁️ 구글 드라이브 저장 재시도 안내',
+          undefined,
+          err?.message || ''
         );
       }
     } finally {
@@ -1569,7 +1624,7 @@ export default function OneStopStudioPage() {
       handleSaveToGoogleDriveProjectFolder('오토세이브', {
         silentAutoSave: true,
       });
-    }, 1200);
+    }, 1500);
 
     return () => clearTimeout(timer);
   }, [
@@ -1974,19 +2029,86 @@ export default function OneStopStudioPage() {
     setDriveNotice('캐릭터 일괄 붙여넣기 내용이 등장인물 시트에 반영되었습니다.');
   };
 
-  const handleAddCharacterSlot = (pkgId: string) => {
-    setWorldCharPackages((prev) =>
-      prev.map((pkg) => {
-        if (pkg.id !== pkgId) return pkg;
-        if (pkg.characters.length >= MAX_CHARACTERS) return pkg;
-        const nextSlot = createManualCharacterSlot(pkg.characters.length + 1);
-        return { ...pkg, characters: [...pkg.characters, nextSlot] };
-      })
-    );
-    setIsWorldCharConfirmed(false);
+  const ensureTargetPackageForCharacterAdd = (): string => {
+    if (selectedPackageId && worldCharPackages.some((p) => p.id === selectedPackageId)) {
+      setExpandedPackageId(selectedPackageId);
+      return selectedPackageId;
+    }
+    if (worldCharPackages.length > 0) {
+      const firstId = worldCharPackages[0].id;
+      setSelectedPackageId(firstId);
+      setExpandedPackageId(firstId);
+      return firstId;
+    }
+    const fallbackMain = buildFallbackCharacterFromSetting(protagonist, genre);
+    const newPkgId = 'manual-world-pkg';
+    const newPkg: WorldCharacterPackage = {
+      id: newPkgId,
+      title: `${currentProjectTitle} · 캐릭터 시트`,
+      era: '',
+      environment: '',
+      valuesAndEthos: '',
+      goalAndRule: '',
+      characters: [fallbackMain],
+    };
+    setWorldCharPackages([newPkg]);
+    setSelectedPackageId(newPkgId);
+    setExpandedPackageId(newPkgId);
+    return newPkgId;
   };
 
-  const handleRemoveCharacterSlot = (pkgId: string, charIdx: number) => {
+  const handleAddCharacterSlot = (pkgId?: string, insertAfterIdx?: number) => {
+    const targetPkgId = pkgId || ensureTargetPackageForCharacterAdd();
+    let added = false;
+
+    setWorldCharPackages((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== targetPkgId) return pkg;
+        if (pkg.characters.length >= MAX_CHARACTERS) return pkg;
+        added = true;
+        const nextSlot = createManualCharacterSlot(pkg.characters.length + 1);
+        const nextChars = [...pkg.characters];
+        if (typeof insertAfterIdx === 'number' && insertAfterIdx >= 0) {
+          nextChars.splice(insertAfterIdx + 1, 0, nextSlot);
+        } else {
+          nextChars.push(nextSlot);
+        }
+        return { ...pkg, characters: nextChars };
+      })
+    );
+
+    setExpandedPackageId(targetPkgId);
+    setSelectedPackageId(targetPkgId);
+
+    if (added) {
+      setIsWorldCharConfirmed(false);
+      setDriveNotice(
+        '새 등장인물이 추가되었습니다. 확정된 이야기(장)에는 소급 적용되지 않습니다.'
+      );
+    } else {
+      openFriendlyPopup(
+        `등장인물은 최대 ${MAX_CHARACTERS}명까지 등록할 수 있습니다.`,
+        selectedTier,
+        undefined,
+        '👤 등장인물 인원 안내'
+      );
+    }
+  };
+
+  const requestRemoveCharacterSlot = (pkgId: string, charIdx: number, charName: string) => {
+    setCharDeleteModal({
+      isOpen: true,
+      pkgId,
+      charIdx,
+      charName: charName.trim() || `인물 #${charIdx + 1}`,
+    });
+  };
+
+  const executeRemoveCharacterSlot = () => {
+    const { pkgId, charIdx, charName } = charDeleteModal;
+    setCharDeleteModal({ isOpen: false, pkgId: '', charIdx: -1, charName: '' });
+    if (!pkgId || charIdx < 0) return;
+
     setWorldCharPackages((prev) =>
       prev.map((pkg) => {
         if (pkg.id !== pkgId) return pkg;
@@ -1996,6 +2118,7 @@ export default function OneStopStudioPage() {
       })
     );
     setIsWorldCharConfirmed(false);
+    setDriveNotice(`[${charName}] 인물이 시트에서 삭제되었습니다.`);
   };
 
   const handleUpdateCharacterField = (
@@ -2142,6 +2265,7 @@ export default function OneStopStudioPage() {
     const res = await fetch('/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({
         step,
         tier: tierToUse,
@@ -2151,7 +2275,10 @@ export default function OneStopStudioPage() {
     });
     const json = await res.json().catch(() => null);
     if (!res.ok || !json?.success) {
-      throw new Error(json?.error || `HTTP ${res.status} API 호출 오류`);
+      const errMsg = json?.error || `HTTP ${res.status} API 호출 오류`;
+      const detail = json?.detail || json?.modelUsed || '';
+      const combined = detail ? `${errMsg} (${detail})` : errMsg;
+      throw new Error(combined);
     }
     return json.data;
   };
@@ -2192,7 +2319,7 @@ export default function OneStopStudioPage() {
   const handleSwitchChapter = (targetChapterNum: number) => {
     const clamped = Math.max(1, Math.min(TOTAL_CHAPTERS, targetChapterNum));
 
-    let nextArchive = { ...chapterArchive };
+    const nextArchive = { ...chapterArchive };
     if (novelContent.trim()) {
       const prevEntry = nextArchive[currentChapter];
       nextArchive[currentChapter] = {
@@ -2656,9 +2783,7 @@ export default function OneStopStudioPage() {
   const currentClips = videoClipsByScene[currentSceneNumber] || [];
   const isCurrentChapterConfirmed = Boolean(chapterArchive[currentChapter]?.confirmed);
 
-  const visibleProjects = [...projects]
-    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
-    .slice(0, MAX_PROJECTS);
+  const visibleProjects = projects.slice(0, MAX_PROJECTS);
 
   const projectRows: ProjectWorkspaceData[][] = [];
   for (let i = 0; i < visibleProjects.length; i += PROJECTS_PER_ROW) {
@@ -2723,15 +2848,24 @@ export default function OneStopStudioPage() {
 
           <div className="flex items-center space-x-2 sm:space-x-3 text-xs flex-wrap gap-y-2">
             {driveConnected ? (
-              <a
-                href="https://drive.google.com"
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border-emerald-700"
-                title="구글 드라이브 열기"
-              >
-                ✓ 구글 드라이브 연결됨
-              </a>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href="https://drive.google.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border-emerald-700"
+                  title="구글 드라이브 열기"
+                >
+                  ✓ 구글 드라이브 연결됨
+                </a>
+                <a
+                  href="/api/drive/auth"
+                  className="text-[11px] px-2 py-1.5 rounded border bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+                  title="계정 다시 연결"
+                >
+                  재연결
+                </a>
+              </div>
             ) : (
               <a
                 href="/api/drive/auth"
@@ -2791,9 +2925,9 @@ export default function OneStopStudioPage() {
         <div className="bg-slate-950/95 border border-slate-800 rounded-lg p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-400">
             <span>
-              프로젝트 상자 ({visibleProjects.length}/{MAX_PROJECTS}개 · 5개 단위 행 구성)
+              프로젝트 상자 ({visibleProjects.length}/{MAX_PROJECTS}개 · 고정 순서 · 5개 단위 행 구성)
             </span>
-            <span>오토세이브 활성화됨 (제목 미지정 시 &apos;무제&apos;로 자동 반영)</span>
+            <span>오토세이브 활성화됨 (제목 미지정 시 &apos;무제&apos; 하위 폴더로 자동 반영)</span>
           </div>
 
           <div className="flex items-start gap-2">
@@ -2811,7 +2945,8 @@ export default function OneStopStudioPage() {
                     key={`proj-row-${rowIdx}`}
                     className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2"
                   >
-                    {row.map((proj) => {
+                    {row.map((proj, colIdx) => {
+                      const slotNumber = rowIdx * PROJECTS_PER_ROW + colIdx + 1;
                       const titleText = resolveProjectDisplayTitle(proj);
                       const isCurrent = proj.id === activeProjectId;
                       return (
@@ -2819,20 +2954,21 @@ export default function OneStopStudioPage() {
                           key={proj.id}
                           className={`rounded-lg border p-1.5 flex flex-col gap-1 transition ${
                             isCurrent
-                              ? 'bg-emerald-950/40 border-emerald-400'
+                              ? 'bg-emerald-950/50 border-emerald-400 ring-1 ring-emerald-400/60'
                               : 'bg-slate-900 border-slate-800 hover:border-slate-700'
                           }`}
                         >
                           <button
                             onClick={() => handleSwitchProject(proj.id)}
-                            title={`${titleText} 프로젝트로 전환`}
-                            className={`w-full px-2 py-1.5 rounded text-left text-xs font-bold truncate transition ${
+                            title={`${slotNumber}번 상자 · ${titleText} 프로젝트로 전환`}
+                            className={`w-full px-2 py-1.5 rounded text-left text-xs font-bold truncate transition flex items-center gap-1.5 ${
                               isCurrent
-                                ? 'bg-emerald-700/80 text-white'
+                                ? 'bg-emerald-600 text-white'
                                 : 'bg-slate-800/80 hover:bg-slate-800 text-slate-200'
                             }`}
                           >
-                            {titleText}
+                            <span className="text-[10px] opacity-80 shrink-0">#{slotNumber}</span>
+                            <span className="truncate">{titleText}</span>
                           </button>
                           <div className="grid grid-cols-2 gap-1">
                             <button
@@ -3152,6 +3288,15 @@ export default function OneStopStudioPage() {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        handleAddCharacterSlot(selectedPackageId || worldCharPackages[0]?.id);
+                      }}
+                      className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold transition"
+                    >
+                      인물추가하기
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setShowTopBulkWorldBox((prev) => !prev);
                       }}
                       className="px-2.5 py-1 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 text-[11px] font-semibold transition"
@@ -3220,7 +3365,7 @@ export default function OneStopStudioPage() {
                   </div>
                 ) : worldCharPackages.length === 0 ? (
                   <div className="py-6 text-center text-[11px] text-slate-400">
-                    [일괄 붙여넣기] 또는 [세트 추천] 버튼을 누르거나 목차를 확정한 뒤 세계관 및 캐릭터 세트를 구성해 주세요.
+                    [인물추가하기], [일괄 붙여넣기], [세트 추천] 버튼을 누르거나 목차를 확정한 뒤 세계관 및 캐릭터 세트를 구성해 주세요.
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -3378,7 +3523,7 @@ export default function OneStopStudioPage() {
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
                                   <span className="font-bold text-amber-300 text-[11px]">
-                                    👤 등장인물 캐릭터 시트 ({charsToShow.length}/{MAX_CHARACTERS}명 · 이름·항목 직접 수정 가능)
+                                    👤 등장인물 캐릭터 시트 ({charsToShow.length}/{MAX_CHARACTERS}명 · {CHARACTER_EDIT_NOTICE})
                                   </span>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <button
@@ -3393,19 +3538,17 @@ export default function OneStopStudioPage() {
                                     >
                                       {isBulkCharOpen ? '캐릭터 일괄 닫기' : '캐릭터 일괄 붙여넣기'}
                                     </button>
-                                    {charsToShow.length >= 3 &&
-                                      charsToShow.length < MAX_CHARACTERS && (
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleAddCharacterSlot(pkg.id);
-                                          }}
-                                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold"
-                                          title="4번째부터 등장인물 직접 추가 (+)"
-                                        >
-                                          + 인물 추가
-                                        </button>
-                                      )}
+                                    {charsToShow.length < MAX_CHARACTERS && (
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleAddCharacterSlot(pkg.id);
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold"
+                                      >
+                                        인물추가하기
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
 
@@ -3445,19 +3588,32 @@ export default function OneStopStudioPage() {
                                   >
                                     <div className="flex items-center justify-between gap-2">
                                       <span className="text-[10px] font-bold text-amber-300">
-                                        인물 #{cIdx + 1} {cIdx >= 3 ? '(직접 추가 슬롯)' : ''}
+                                        인물 #{cIdx + 1} · {ch.name || `인물 ${cIdx + 1}`}
                                       </span>
-                                      {charsToShow.length > 1 && (
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleRemoveCharacterSlot(pkg.id, cIdx);
-                                          }}
-                                          className="text-[10px] text-rose-300 hover:text-rose-200 px-1.5 py-0.5 rounded bg-rose-950/60"
-                                        >
-                                          삭제
-                                        </button>
-                                      )}
+                                      <div className="flex items-center gap-1">
+                                        {charsToShow.length < MAX_CHARACTERS && (
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleAddCharacterSlot(pkg.id, cIdx);
+                                            }}
+                                            className="text-[10px] text-emerald-200 hover:text-white px-1.5 py-0.5 rounded bg-emerald-800/80 hover:bg-emerald-700 font-semibold"
+                                          >
+                                            인물추가하기
+                                          </button>
+                                        )}
+                                        {charsToShow.length > 1 && (
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              requestRemoveCharacterSlot(pkg.id, cIdx, ch.name);
+                                            }}
+                                            className="text-[10px] text-rose-300 hover:text-rose-200 px-1.5 py-0.5 rounded bg-rose-950/60 hover:bg-rose-900 font-semibold"
+                                          >
+                                            삭제
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
 
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -4339,6 +4495,35 @@ export default function OneStopStudioPage() {
         )}
       </main>
 
+      {charDeleteModal.isOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-rose-500/80 rounded-xl p-5 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-rose-300">
+              👤 등장인물 삭제 확인
+            </h3>
+            <p className="text-sm font-semibold text-white leading-relaxed">
+              정말 {charDeleteModal.charName} 인물을 삭제하겠습니까?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                onClick={() =>
+                  setCharDeleteModal({ isOpen: false, pkgId: '', charIdx: -1, charName: '' })
+                }
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+              >
+                취소
+              </button>
+              <button
+                onClick={executeRemoveCharacterSlot}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+              >
+                삭제 확인
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {deleteConfirmModal.isOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-slate-900 border border-rose-500/80 rounded-xl p-5 shadow-2xl space-y-4">
@@ -4458,6 +4643,12 @@ export default function OneStopStudioPage() {
             </div>
 
             <p className="text-sm text-slate-200 leading-relaxed">{modalState.message}</p>
+
+            {modalState.detailMessage && (
+              <div className="bg-slate-950 border border-slate-800 rounded p-2.5 text-[11px] text-amber-200/90 break-all">
+                {modalState.detailMessage}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               {modalState.authUrl && (
