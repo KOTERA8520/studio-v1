@@ -1,21 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getRequestContext } from '@cloudflare/next-on-pages';
 
 export const runtime = 'edge';
 
 function readEnv(req: NextRequest, key: string): string | undefined {
-  if (process.env?.[key]) return process.env[key];
+  try {
+    const ctxEnv = (getRequestContext() as any)?.env;
+    if (ctxEnv?.[key]) return String(ctxEnv[key]).trim();
+  } catch {
+    // getRequestContext 미사용 환경 무시
+  }
+
+  if (process.env?.[key]) return String(process.env[key]).trim();
+
   const g = globalThis as any;
-  if (g?.[key]) return g[key];
-  if (g?.__env__?.[key]) return g.__env__[key];
-  if (g?.process?.env?.[key]) return g.process.env[key];
+  if (g?.[key]) return String(g[key]).trim();
+  if (g?.__env__?.[key]) return String(g.__env__[key]).trim();
+  if (g?.process?.env?.[key]) return String(g.process.env[key]).trim();
+
   const reqAny = req as any;
   for (const sym of Object.getOwnPropertySymbols(reqAny)) {
     const val = reqAny[sym];
     if (val && typeof val === 'object') {
-      if (val.env?.[key]) return val.env[key];
-      if (val[key]) return val[key];
+      if (val.env?.[key]) return String(val.env[key]).trim();
+      if (val[key]) return String(val[key]).trim();
     }
   }
+
   return undefined;
 }
 
@@ -25,6 +36,7 @@ export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
 
   if (error || !code) {
+    console.error('[drive/callback] missing code or oauth error:', { error, hasCode: !!code });
     return NextResponse.redirect(`${origin}/?drive=error`);
   }
 
@@ -34,6 +46,11 @@ export async function GET(req: NextRequest) {
     readEnv(req, 'GOOGLE_REDIRECT_URI') || `${origin}/api/drive/callback`;
 
   if (!clientId || !clientSecret) {
+    console.error('[drive/callback] missing env:', {
+      hasClientId: !!clientId,
+      hasClientSecret: !!clientSecret,
+      redirectUri,
+    });
     return NextResponse.redirect(`${origin}/?drive=error`);
   }
 
@@ -52,6 +69,11 @@ export async function GET(req: NextRequest) {
 
     const tokens = await tokenRes.json();
     if (!tokenRes.ok || !tokens.access_token) {
+      console.error('[drive/callback] token exchange failed:', {
+        status: tokenRes.status,
+        redirectUri,
+        googleError: tokens,
+      });
       return NextResponse.redirect(`${origin}/?drive=error`);
     }
 
@@ -77,7 +99,8 @@ export async function GET(req: NextRequest) {
     }
 
     return res;
-  } catch {
+  } catch (err) {
+    console.error('[drive/callback] unexpected exception:', err);
     return NextResponse.redirect(`${origin}/?drive=error`);
   }
 }
