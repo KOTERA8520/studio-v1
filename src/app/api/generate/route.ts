@@ -24,6 +24,7 @@ function resolveGeminiApiKey(keyConfig: any): string | null {
   return (
     process.env.GEMINI_API_KEY ||
     process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
     null
   );
 }
