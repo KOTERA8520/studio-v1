@@ -378,6 +378,7 @@ function extractCharactersFromContext(params: {
 
   return profiles;
 }
+
 export default function OneStopStudioPage() {
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -432,38 +433,32 @@ export default function OneStopStudioPage() {
   );
   const [ifVariable, setIfVariable] = useState('');
 
-  // 1~30장 인덱스(목차)
   const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
   const [outlineVersion, setOutlineVersion] = useState(0);
   const [showOutlineList, setShowOutlineList] = useState(true);
   const [isOutlineConfirmed, setIsOutlineConfirmed] = useState(false);
 
-  // 세계관 + 캐릭터 통합 세트
   const [worldCharPackages, setWorldCharPackages] = useState<WorldCharacterPackage[]>([]);
   const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
   const [selectedPackageId, setSelectedPackageId] = useState<string | null>(null);
   const [isWorldCharConfirmed, setIsWorldCharConfirmed] = useState(false);
 
-  // 타이틀명(제목) 추천 후보 및 확정
   const [seriesTitleCandidates, setSeriesTitleCandidates] = useState<string[]>([]);
   const [selectedSeriesTitle, setSelectedSeriesTitle] = useState('');
   const [customTitleInput, setCustomTitleInput] = useState('');
   const [isCustomTitleMode, setIsCustomTitleMode] = useState(false);
   const [isSeriesTitleConfirmed, setIsSeriesTitleConfirmed] = useState(false);
 
-  // 본문 및 회차 아카이브
   const [currentChapter, setCurrentChapter] = useState(1);
   const [chapterVersion, setChapterVersion] = useState(1);
   const [novelContent, setNovelContent] = useState('');
   const [chapterArchive, setChapterArchive] = useState<Record<number, ChapterArchiveEntry>>({});
 
-  // 웹툰(10컷) & 숏폼 클립
   const [storyboards, setStoryboards] = useState<StoryboardItem[]>([]);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
 
-  // 구글 드라이브 일괄 오토세이브 제어용 ref
   const skipNextAutoSaveRef = useRef(false);
   const lastAutoSaveFingerprintRef = useRef('');
 
@@ -472,45 +467,46 @@ export default function OneStopStudioPage() {
     overrideKey?: string,
     options?: { preserveCurrentChapter?: boolean }
   ) => {
-    const resolvedKey = overrideKey || parsed.projectKey12 || projectKey12;
+    const src = parsed?.snapshot || parsed || {};
+    const resolvedKey = overrideKey || src.projectKey12 || src.projectKey || projectKey12;
     if (resolvedKey) {
       setProjectKey12(resolvedKey);
       setProjectKeyInput(resolvedKey);
     }
-    if (typeof parsed.driveConnected === 'boolean') setDriveConnected(parsed.driveConnected);
-    if (parsed.selectedTier) setSelectedTier(parsed.selectedTier);
-    if (parsed.activeStage) setActiveStage(parsed.activeStage);
-    if (parsed.viewLayout) setViewLayout(parsed.viewLayout);
-    if (parsed.split2Pair) setSplit2Pair(parsed.split2Pair);
-    if (parsed.genre) setGenre(parsed.genre);
-    if (parsed.protagonist) setProtagonist(parsed.protagonist);
-    if (typeof parsed.ifVariable === 'string') setIfVariable(parsed.ifVariable);
-    if (typeof parsed.outlineIntent === 'string') setOutlineIntent(parsed.outlineIntent);
-    if (Array.isArray(parsed.outlineList)) setOutlineList(parsed.outlineList);
-    if (typeof parsed.outlineVersion === 'number') setOutlineVersion(parsed.outlineVersion);
-    if (typeof parsed.showOutlineList === 'boolean') setShowOutlineList(parsed.showOutlineList);
-    if (typeof parsed.isOutlineConfirmed === 'boolean')
-      setIsOutlineConfirmed(parsed.isOutlineConfirmed);
-    if (Array.isArray(parsed.worldCharPackages)) setWorldCharPackages(parsed.worldCharPackages);
-    if (typeof parsed.expandedPackageId === 'string' || parsed.expandedPackageId === null)
-      setExpandedPackageId(parsed.expandedPackageId);
-    if (typeof parsed.selectedPackageId === 'string' || parsed.selectedPackageId === null)
-      setSelectedPackageId(parsed.selectedPackageId);
-    if (typeof parsed.isWorldCharConfirmed === 'boolean')
-      setIsWorldCharConfirmed(parsed.isWorldCharConfirmed);
-    if (Array.isArray(parsed.seriesTitleCandidates))
-      setSeriesTitleCandidates(parsed.seriesTitleCandidates);
-    if (typeof parsed.selectedSeriesTitle === 'string')
-      setSelectedSeriesTitle(parsed.selectedSeriesTitle);
-    if (typeof parsed.customTitleInput === 'string') setCustomTitleInput(parsed.customTitleInput);
-    if (typeof parsed.isCustomTitleMode === 'boolean')
-      setIsCustomTitleMode(parsed.isCustomTitleMode);
-    if (typeof parsed.isSeriesTitleConfirmed === 'boolean')
-      setIsSeriesTitleConfirmed(parsed.isSeriesTitleConfirmed);
+    if (typeof src.driveConnected === 'boolean') setDriveConnected(src.driveConnected);
+    if (src.selectedTier) setSelectedTier(src.selectedTier);
+    if (src.activeStage) setActiveStage(src.activeStage);
+    if (src.viewLayout) setViewLayout(src.viewLayout);
+    if (src.split2Pair) setSplit2Pair(src.split2Pair);
+    if (src.genre) setGenre(src.genre);
+    if (src.protagonist) setProtagonist(src.protagonist);
+    if (typeof src.ifVariable === 'string') setIfVariable(src.ifVariable);
+    if (typeof src.outlineIntent === 'string') setOutlineIntent(src.outlineIntent);
+    if (Array.isArray(src.outlineList)) setOutlineList(src.outlineList);
+    if (typeof src.outlineVersion === 'number') setOutlineVersion(src.outlineVersion);
+    if (typeof src.showOutlineList === 'boolean') setShowOutlineList(src.showOutlineList);
+    if (typeof src.isOutlineConfirmed === 'boolean')
+      setIsOutlineConfirmed(src.isOutlineConfirmed);
+    if (Array.isArray(src.worldCharPackages)) setWorldCharPackages(src.worldCharPackages);
+    if (typeof src.expandedPackageId === 'string' || src.expandedPackageId === null)
+      setExpandedPackageId(src.expandedPackageId);
+    if (typeof src.selectedPackageId === 'string' || src.selectedPackageId === null)
+      setSelectedPackageId(src.selectedPackageId);
+    if (typeof src.isWorldCharConfirmed === 'boolean')
+      setIsWorldCharConfirmed(src.isWorldCharConfirmed);
+    if (Array.isArray(src.seriesTitleCandidates))
+      setSeriesTitleCandidates(src.seriesTitleCandidates);
+    if (typeof src.selectedSeriesTitle === 'string')
+      setSelectedSeriesTitle(src.selectedSeriesTitle);
+    if (typeof src.customTitleInput === 'string') setCustomTitleInput(src.customTitleInput);
+    if (typeof src.isCustomTitleMode === 'boolean')
+      setIsCustomTitleMode(src.isCustomTitleMode);
+    if (typeof src.isSeriesTitleConfirmed === 'boolean')
+      setIsSeriesTitleConfirmed(src.isSeriesTitleConfirmed);
 
     const nextArchive =
-      parsed.chapterArchive && typeof parsed.chapterArchive === 'object'
-        ? parsed.chapterArchive
+      src.chapterArchive && typeof src.chapterArchive === 'object'
+        ? src.chapterArchive
         : null;
     if (nextArchive) {
       setChapterArchive(nextArchive);
@@ -523,23 +519,23 @@ export default function OneStopStudioPage() {
       if (archivedForKept && typeof archivedForKept.content === 'string' && archivedForKept.content.trim()) {
         setNovelContent(archivedForKept.content);
         setChapterVersion(archivedForKept.version || 1);
-      } else if (typeof parsed.novelContent === 'string' && parsed.currentChapter === keptChapter) {
-        setNovelContent(parsed.novelContent);
-        if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
+      } else if (typeof src.novelContent === 'string' && src.currentChapter === keptChapter) {
+        setNovelContent(src.novelContent);
+        if (src.chapterVersion) setChapterVersion(src.chapterVersion);
       }
     } else {
-      if (typeof parsed.currentChapter === 'number') setCurrentChapter(parsed.currentChapter);
-      if (parsed.chapterVersion) setChapterVersion(parsed.chapterVersion);
-      if (typeof parsed.novelContent === 'string') setNovelContent(parsed.novelContent);
+      if (typeof src.currentChapter === 'number') setCurrentChapter(src.currentChapter);
+      if (src.chapterVersion) setChapterVersion(src.chapterVersion);
+      if (typeof src.novelContent === 'string') setNovelContent(src.novelContent);
     }
 
-    if (parsed.copyrightChoice === 'YES' || parsed.copyrightChoice === 'NO') {
-      setCopyrightChoice(parsed.copyrightChoice);
+    if (src.copyrightChoice === 'YES' || src.copyrightChoice === 'NO') {
+      setCopyrightChoice(src.copyrightChoice);
     }
-    if (Array.isArray(parsed.copyrightLogs)) setCopyrightLogs(parsed.copyrightLogs);
-    if (parsed.storyboards) setStoryboards(parsed.storyboards);
-    if (typeof parsed.selectedSceneIdx === 'number') setSelectedSceneIdx(parsed.selectedSceneIdx);
-    if (parsed.videoClipsByScene) setVideoClipsByScene(parsed.videoClipsByScene);
+    if (Array.isArray(src.copyrightLogs)) setCopyrightLogs(src.copyrightLogs);
+    if (src.storyboards) setStoryboards(src.storyboards);
+    if (typeof src.selectedSceneIdx === 'number') setSelectedSceneIdx(src.selectedSceneIdx);
+    if (src.videoClipsByScene) setVideoClipsByScene(src.videoClipsByScene);
   };
 
   useEffect(() => {
@@ -658,6 +654,7 @@ export default function OneStopStudioPage() {
     selectedSceneIdx,
     videoClipsByScene,
   ]);
+
   useEffect(() => {
     if (!isHydrated) return;
     const hasStoryContext =
@@ -760,46 +757,50 @@ export default function OneStopStudioPage() {
     }
   };
 
-  const buildCurrentProjectPayload = (fileLabel: string) => ({
-    projectKey: projectKey12,
-    projectKey12,
-    fileLabel,
-    batchSave: true,
-    savedAt: new Date().toISOString(),
-    snapshot: {
-      projectKey12,
-      selectedTier,
-      activeStage,
-      viewLayout,
-      split2Pair,
-      genre,
-      protagonist,
-      ifVariable,
-      outlineIntent,
-      outlineList,
-      outlineVersion,
-      showOutlineList,
-      isOutlineConfirmed,
-      worldCharPackages,
-      expandedPackageId,
-      selectedPackageId,
-      isWorldCharConfirmed,
-      seriesTitleCandidates,
-      selectedSeriesTitle,
-      customTitleInput,
-      isCustomTitleMode,
-      isSeriesTitleConfirmed,
-      currentChapter,
-      chapterVersion,
-      novelContent,
-      chapterArchive,
-      copyrightChoice,
-      copyrightLogs,
-      storyboards,
-      selectedSceneIdx,
-      videoClipsByScene,
-    },
-  });
+  const buildCurrentProjectPayload = (fileLabel: string, overrideKey?: string) => {
+    const resolvedKey = (overrideKey || projectKey12 || projectKeyInput || '').trim().toUpperCase();
+    return {
+      projectKey: resolvedKey,
+      projectKey12: resolvedKey,
+      fileLabel,
+      batchSave: true,
+      savedAt: new Date().toISOString(),
+      snapshot: {
+        projectKey12: resolvedKey,
+        driveConnected,
+        selectedTier,
+        activeStage,
+        viewLayout,
+        split2Pair,
+        genre,
+        protagonist,
+        ifVariable,
+        outlineIntent,
+        outlineList,
+        outlineVersion,
+        showOutlineList,
+        isOutlineConfirmed,
+        worldCharPackages,
+        expandedPackageId,
+        selectedPackageId,
+        isWorldCharConfirmed,
+        seriesTitleCandidates,
+        selectedSeriesTitle,
+        customTitleInput,
+        isCustomTitleMode,
+        isSeriesTitleConfirmed,
+        currentChapter,
+        chapterVersion,
+        novelContent,
+        chapterArchive,
+        copyrightChoice,
+        copyrightLogs,
+        storyboards,
+        selectedSceneIdx,
+        videoClipsByScene,
+      },
+    };
+  };
 
   const handleLoadProjectKey = async () => {
     const cleaned = (projectKeyInput || projectKey12).trim().toUpperCase();
@@ -829,7 +830,8 @@ export default function OneStopStudioPage() {
         return;
       }
 
-      const loadedSnapshot = json?.snapshot || json?.bundle?.snapshot || json?.data?.snapshot || json?.data;
+      const loadedSnapshot =
+        json?.snapshot || json?.bundle?.snapshot || json?.data?.snapshot || json?.data;
       if (res.ok && json?.success && loadedSnapshot) {
         setDriveConnected(true);
         skipNextAutoSaveRef.current = true;
@@ -870,7 +872,7 @@ export default function OneStopStudioPage() {
       setProjectKeyInput(keyToUse);
     }
 
-    const payload = buildCurrentProjectPayload(fileLabel);
+    const payload = buildCurrentProjectPayload(fileLabel, keyToUse);
     setIsDriveSyncing(true);
     try {
       const res = await fetch('/api/drive/save', {
@@ -986,6 +988,7 @@ export default function OneStopStudioPage() {
     selectedSceneIdx,
     videoClipsByScene,
   ]);
+
   const handleApplyBulkOutline = () => {
     if (!bulkOutlineText.trim()) return;
     const merged = parseBulkOutlineText(bulkOutlineText, outlineList, TOTAL_CHAPTERS);
