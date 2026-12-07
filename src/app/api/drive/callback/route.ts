@@ -1,16 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRequestContext } from '@cloudflare/next-on-pages';
 
 export const runtime = 'edge';
 
 function readEnv(req: NextRequest, key: string): string | undefined {
-  try {
-    const ctxEnv = (getRequestContext() as any)?.env;
-    if (ctxEnv?.[key]) return String(ctxEnv[key]).trim();
-  } catch {
-    // getRequestContext 미사용 환경 무시
-  }
-
   if (process.env?.[key]) return String(process.env[key]).trim();
 
   const g = globalThis as any;
@@ -30,14 +22,25 @@ function readEnv(req: NextRequest, key: string): string | undefined {
   return undefined;
 }
 
+function errorRedirect(origin: string, reason: string) {
+  return NextResponse.redirect(
+    `${origin}/?drive=error&reason=${encodeURIComponent(reason)}`
+  );
+}
+
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code');
   const error = req.nextUrl.searchParams.get('error');
   const origin = req.nextUrl.origin;
 
-  if (error || !code) {
-    console.error('[drive/callback] missing code or oauth error:', { error, hasCode: !!code });
-    return NextResponse.redirect(`${origin}/?drive=error`);
+  if (error) {
+    console.error('[drive/callback] oauth query error:', error);
+    return errorRedirect(origin, `oauth_${error}`);
+  }
+
+  if (!code) {
+    console.error('[drive/callback] missing authorization code');
+    return errorRedirect(origin, 'missing_code');
   }
 
   const clientId = readEnv(req, 'GOOGLE_CLIENT_ID');
@@ -45,13 +48,17 @@ export async function GET(req: NextRequest) {
   const redirectUri =
     readEnv(req, 'GOOGLE_REDIRECT_URI') || `${origin}/api/drive/callback`;
 
-  if (!clientId || !clientSecret) {
-    console.error('[drive/callback] missing env:', {
-      hasClientId: !!clientId,
-      hasClientSecret: !!clientSecret,
-      redirectUri,
-    });
-    return NextResponse.redirect(`${origin}/?drive=error`);
+  if (!clientId && !clientSecret) {
+    console.error('[drive/callback] missing both clientId and clientSecret');
+    return errorRedirect(origin, 'missing_id_and_secret');
+  }
+  if (!clientId) {
+    console.error('[drive/callback] missing GOOGLE_CLIENT_ID');
+    return errorRedirect(origin, 'missing_client_id');
+  }
+  if (!clientSecret) {
+    console.error('[drive/callback] missing GOOGLE_CLIENT_SECRET');
+    return errorRedirect(origin, 'missing_client_secret');
   }
 
   try {
@@ -67,14 +74,15 @@ export async function GET(req: NextRequest) {
       }),
     });
 
-    const tokens = await tokenRes.json();
+    const tokens = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !tokens.access_token) {
+      const googleErr = tokens?.error || `http_${tokenRes.status}`;
       console.error('[drive/callback] token exchange failed:', {
         status: tokenRes.status,
         redirectUri,
-        googleError: tokens,
+        tokens,
       });
-      return NextResponse.redirect(`${origin}/?drive=error`);
+      return errorRedirect(origin, `token_${googleErr}`);
     }
 
     const res = NextResponse.redirect(`${origin}/?drive=connected`);
@@ -99,8 +107,8 @@ export async function GET(req: NextRequest) {
     }
 
     return res;
-  } catch (err) {
-    console.error('[drive/callback] unexpected exception:', err);
-    return NextResponse.redirect(`${origin}/?drive=error`);
+  } catch (err: any) {
+    console.error('[drive/callback] exception:', err);
+    return errorRedirect(origin, `exception_${err?.message || 'unknown'}`);
   }
 }
