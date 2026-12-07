@@ -105,6 +105,15 @@ function parseJsonSafe(raw: string): any {
   return JSON.parse(cleaned);
 }
 
+function sanitizeErrorText(raw: unknown): string {
+  const str = String(raw || '');
+  const markdownLinkFixed = str.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$2');
+  return markdownLinkFixed.replace(
+    /(https:\/\/generativelanguage\.googleapis\.com\/[^\s"']+?)\1+/g,
+    '$1'
+  );
+}
+
 async function callGeminiTextWithPool(params: {
   apiKeys: string[];
   model: string;
@@ -122,7 +131,9 @@ async function callGeminiTextWithPool(params: {
     const timeoutId = setTimeout(() => controller.abort(), 55000);
 
     try {
-      const modelPath = encodeURIComponent(String(params.model || 'gemini-3.5-flash').trim());
+      const modelPath = encodeURIComponent(
+        String(params.model || 'gemini-3.5-flash').trim()
+      );
       const keyParam = encodeURIComponent(String(key || '').trim());
       const endpoint =
         '[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)' +
@@ -157,7 +168,7 @@ async function callGeminiTextWithPool(params: {
         const apiErrMsg =
           data?.error?.message ||
           'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + params.model + ')';
-        const err = new Error(apiErrMsg);
+        const err = new Error(sanitizeErrorText(apiErrMsg));
         lastError = err;
 
         if (idx < orderedKeys.length - 1 && isRetryableKeyError(res.status, apiErrMsg)) {
@@ -180,10 +191,12 @@ async function callGeminiTextWithPool(params: {
 
       return text;
     } catch (err: any) {
-      lastError = err;
+      const cleanedErr = new Error(sanitizeErrorText(err?.message || err));
+      cleanedErr.name = err?.name || 'Error';
+      lastError = cleanedErr;
       const isLast = idx === orderedKeys.length - 1;
       if (isLast) {
-        throw err;
+        throw cleanedErr;
       }
     } finally {
       clearTimeout(timeoutId);
@@ -388,9 +401,10 @@ export async function POST(req: NextRequest) {
     );
   } catch (err: any) {
     const isAbort = err?.name === 'AbortError';
-    const message = isAbort
+    const rawMsg = isAbort
       ? tier + '(' + modelUsed + ') 응답 대기 시간이 초과되었습니다.'
       : err?.message || tier + '(' + modelUsed + ') 생성 처리 중 오류가 발생했습니다.';
+    const message = sanitizeErrorText(rawMsg);
 
     return NextResponse.json(
       {
