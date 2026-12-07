@@ -42,6 +42,7 @@ function getAccessToken(req: NextRequest): string | undefined {
   }
 
   const cookieToken =
+    req.cookies.get('nstudio_gdrive_access')?.value ||
     req.cookies.get('gdrive_access_token')?.value ||
     req.cookies.get('google_drive_token')?.value ||
     req.cookies.get('drive_access_token')?.value;
@@ -61,14 +62,15 @@ async function refreshAccessTokenIfNeeded(
   }
 
   const refreshToken =
+    req.cookies.get('nstudio_gdrive_refresh')?.value ||
     req.cookies.get('gdrive_refresh_token')?.value ||
     req.cookies.get('google_drive_refresh_token')?.value ||
     req.cookies.get('drive_refresh_token')?.value;
 
   const clientId = readEnv(req, ['GOOGLE_CLIENT_ID', 'GDRIVE_CLIENT_ID']);
   const clientSecret = readEnv(req, [
-    'GDRIVE_CLIENT_SECRET',
     'GOOGLE_CLIENT_SECRET',
+    'GDRIVE_CLIENT_SECRET',
   ]);
 
   if (!refreshToken || !clientId || !clientSecret) {
@@ -242,7 +244,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (refreshedToken) {
-      response.cookies.set('gdrive_access_token', refreshedToken, {
+      response.cookies.set('nstudio_gdrive_access', refreshedToken, {
         httpOnly: true,
         sameSite: 'lax',
         secure: true,
