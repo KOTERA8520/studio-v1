@@ -244,6 +244,7 @@ export async function POST(req: NextRequest) {
       response.cookies.set('nstudio_drive_token', refreshedToken, {
         httpOnly: true,
         sameSite: 'lax',
+        secure: true,
         path: '/',
         maxAge: 3500,
       });
