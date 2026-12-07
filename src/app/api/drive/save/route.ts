@@ -102,8 +102,8 @@ async function getValidDriveToken(req: NextRequest): Promise<{
 async function findOrCreateFolder(
   token: string,
   folderName: string,
-  parentId?: string
-): Promise<{ id: string; created: boolean }> {
+  options?: { parentId?: string; isRootAppFolder?: boolean }
+): Promise<{ id: string; created: boolean; matchedCount: number }> {
   const safeName = escapeDriveQueryValue(folderName);
   const clauses = [
     `name = '${safeName}'`,
@@ -111,15 +111,15 @@ async function findOrCreateFolder(
     `trashed = false`,
   ];
 
-  if (parentId) {
-    clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
-  } else {
-    clauses.push(`'root' in parents`);
+  // 루트 앱 폴더('엔스튜디오')는 기존 폴더를 넓게 찾아 중복 생성을 막고,
+  // 프로젝트 하위 폴더는 반드시 지정된 상위 폴더('엔스튜디오') 안에서만 찾거나 만듭니다.
+  if (!options?.isRootAppFolder && options?.parentId) {
+    clauses.push(`'${escapeDriveQueryValue(options.parentId)}' in parents`);
   }
 
   const query = encodeURIComponent(clauses.join(' and '));
   const searchRes = await fetch(
-    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,parents)&pageSize=10`,
+    `${DRIVE_FILES_API}?q=${query}&fields=files(id,name,parents,createdTime)&orderBy=createdTime&pageSize=20`,
     {
       headers: { Authorization: `Bearer ${token}` },
     }
@@ -127,16 +127,27 @@ async function findOrCreateFolder(
 
   if (searchRes.ok) {
     const searchJson = await searchRes.json().catch(() => null);
-    const existing = searchJson?.files?.[0];
-    if (existing?.id) {
-      return { id: existing.id, created: false };
+    const files: Array<{ id?: string; createdTime?: string }> = Array.isArray(searchJson?.files)
+      ? searchJson.files
+      : [];
+    const validFiles = files.filter((f) => Boolean(f?.id));
+
+    if (validFiles.length > 0) {
+      validFiles.sort((a, b) =>
+        String(a.createdTime || '').localeCompare(String(b.createdTime || ''))
+      );
+      return {
+        id: validFiles[0].id as string,
+        created: false,
+        matchedCount: validFiles.length,
+      };
     }
   }
 
   const metadata: Record<string, any> = {
     name: folderName,
     mimeType: 'application/vnd.google-apps.folder',
-    parents: [parentId || 'root'],
+    parents: [options?.parentId || 'root'],
   };
 
   const createRes = await fetch(`${DRIVE_FILES_API}?fields=id,name,parents`, {
@@ -160,7 +171,7 @@ async function findOrCreateFolder(
     throw new Error(`구글 드라이브 폴더(${folderName}) ID를 받지 못했습니다.`);
   }
 
-  return { id: created.id, created: true };
+  return { id: created.id, created: true, matchedCount: 1 };
 }
 
 async function upsertJsonFileInFolder(
@@ -178,7 +189,7 @@ async function upsertJsonFileInFolder(
     `name = '${safeFile}' and '${escapeDriveQueryValue(parentFolderId)}' in parents and trashed = false`
   );
 
-  const findRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=id,name,parents`, {
+  const findRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=id,name,parents,createdTime&orderBy=createdTime`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const findJson = findRes.ok ? await findRes.json().catch(() => null) : null;
@@ -246,12 +257,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rootFolder = await findOrCreateFolder(token, ROOT_APP_FOLDER_NAME);
-    const projectSubFolder = await findOrCreateFolder(
-      token,
-      projectFolderName,
-      rootFolder.id
-    );
+    const rootFolder = await findOrCreateFolder(token, ROOT_APP_FOLDER_NAME, {
+      isRootAppFolder: true,
+    });
+    const projectSubFolder = await findOrCreateFolder(token, projectFolderName, {
+      parentId: rootFolder.id,
+    });
 
     const fileName = `${projectFolderName}_workspace.json`;
     const folderPath = `${ROOT_APP_FOLDER_NAME} / ${projectFolderName}`;
@@ -284,6 +295,7 @@ export async function POST(req: NextRequest) {
       folderName: projectFolderName,
       folderPath,
       rootFolderId: rootFolder.id,
+      rootFolderMatchedCount: rootFolder.matchedCount,
       folderId: projectSubFolder.id,
       fileName,
       fileId: uploaded?.id || null,
