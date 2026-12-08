@@ -16,13 +16,15 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
   ULTRA: 8192,
 };
 
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+
 let roundRobinCursor = 0;
 
 function cleanToken(raw: unknown): string {
   if (!raw) return '';
-  return String(raw)
-    .replace(/[\r\n\t\s"'`]/g, '')
-    .trim();
+  let text = String(raw).trim();
+  text = text.replace(/^(?:Bearer\s+|(?:GEMINI|GOOGLE)[A-Z0-9_]*\s*=\s*)/i, '');
+  return text.replace(/[\r\n\t\s"'`]/g, '').trim();
 }
 
 function cleanModelName(raw: unknown, fallback: string): string {
@@ -40,36 +42,54 @@ function parseKeyList(raw: unknown): string[] {
     .filter(Boolean);
 }
 
+function getCloudflareContextEnv(): Record<string, unknown> {
+  try {
+    const ctx = (globalThis as Record<symbol, any>)[
+      Symbol.for('__cloudflare-request-context__')
+    ];
+    if (ctx && ctx.env && typeof ctx.env === 'object') {
+      return ctx.env as Record<string, unknown>;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
 function collectServerApiKeys(): { keys: string[]; detectedEnvNames: string[] } {
   const candidates: string[] = [];
   const detectedEnvNames: string[] = [];
+  const cfEnv = getCloudflareContextEnv();
 
-  const staticEntries: Array<[string, string | undefined]> = [
-    ['GEMINI_API_KEY', process.env.GEMINI_API_KEY],
-    ['GOOGLE_GENERATIVE_AI_API_KEY', process.env.GOOGLE_GENERATIVE_AI_API_KEY],
-    ['GOOGLE_API_KEY', process.env.GOOGLE_API_KEY],
-    ['NEXT_PUBLIC_GEMINI_API_KEY', process.env.NEXT_PUBLIC_GEMINI_API_KEY],
-    ['GEMINI_API_KEYS', process.env.GEMINI_API_KEYS],
-    ['GEMINI_API_KEY_1', process.env.GEMINI_API_KEY_1],
-    ['GEMINI_API_KEY_2', process.env.GEMINI_API_KEY_2],
-    ['GEMINI_API_KEY_3', process.env.GEMINI_API_KEY_3],
-    ['GEMINI_API_KEY_4', process.env.GEMINI_API_KEY_4],
-    ['GEMINI_API_KEY_5', process.env.GEMINI_API_KEY_5],
-    ['GEMINI_API_KEY_6', process.env.GEMINI_API_KEY_6],
-    ['GEMINI_API_KEY_7', process.env.GEMINI_API_KEY_7],
-    ['GEMINI_API_KEY_8', process.env.GEMINI_API_KEY_8],
-    ['GEMINI_API_KEY_9', process.env.GEMINI_API_KEY_9],
-    ['GEMINI_API_KEY_10', process.env.GEMINI_API_KEY_10],
+  const keyVarNames = [
+    'GEMINI_API_KEY',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'GOOGLE_API_KEY',
+    'NEXT_PUBLIC_GEMINI_API_KEY',
+    'GEMINI_API_KEYS',
+    'GEMINI_API_KEY_1',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY_4',
+    'GEMINI_API_KEY_5',
+    'GEMINI_API_KEY_6',
+    'GEMINI_API_KEY_7',
+    'GEMINI_API_KEY_8',
+    'GEMINI_API_KEY_9',
+    'GEMINI_API_KEY_10',
   ];
 
-  for (const [envName, rawValue] of staticEntries) {
-    const parts = parseKeyList(rawValue);
-    if (parts.length > 0 && !detectedEnvNames.includes(envName)) {
-      detectedEnvNames.push(envName);
-    }
-    for (const p of parts) {
-      if (!candidates.includes(p)) {
-        candidates.push(p);
+  for (const envName of keyVarNames) {
+    const rawValues = [cfEnv[envName], process.env[envName]];
+    for (const rawValue of rawValues) {
+      const parts = parseKeyList(rawValue);
+      if (parts.length > 0 && !detectedEnvNames.includes(envName)) {
+        detectedEnvNames.push(envName);
+      }
+      for (const p of parts) {
+        if (!candidates.includes(p)) {
+          candidates.push(p);
+        }
       }
     }
   }
@@ -116,16 +136,23 @@ function parseJsonSafe(raw: string): any {
     .replace(/^```\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-  return JSON.parse(cleaned);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error('모델 응답을 JSON으로 파싱할 수 없습니다.');
+  }
 }
 
 function sanitizeErrorText(raw: unknown): string {
-  const str = String(raw || '').replace(/[\r\n]+/g, ' ').trim();
-  const markdownLinkFixed = str.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$2');
-  return markdownLinkFixed.replace(
-    /(https:\/\/generativelanguage\.googleapis\.com\/[^\s"']+?)\1+/g,
-    '$1'
-  );
+  return String(raw || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 async function callGeminiTextWithPool(params: {
@@ -139,6 +166,9 @@ async function callGeminiTextWithPool(params: {
   const orderedKeys = getOrderedApiKeys(params.apiKeys);
   let lastError: Error | null = null;
   const safeModel = cleanModelName(params.model, TIER_MODEL_MAP.FLASH);
+  const endpoint = `${GEMINI_API_BASE}${encodeURIComponent(safeModel)}:generateContent`;
+
+  new URL(endpoint);
 
   for (let idx = 0; idx < orderedKeys.length; idx++) {
     const key = cleanToken(orderedKeys[idx]);
@@ -146,14 +176,8 @@ async function callGeminiTextWithPool(params: {
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 55000);
-    const endpoint =
-      '[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)' +
-      safeModel +
-      ':generateContent';
 
     try {
-      new URL(endpoint);
-
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -209,7 +233,14 @@ async function callGeminiTextWithPool(params: {
     } catch (err: any) {
       const baseMsg = sanitizeErrorText(err?.message || err);
       const detailedMsg =
-        baseMsg + ' [url=' + endpoint + ', keyLen=' + key.length + ']';
+        baseMsg +
+        ' [url=' +
+        endpoint +
+        ', keyLen=' +
+        key.length +
+        ', startsWithAIza=' +
+        key.startsWith('AIza') +
+        ']';
       const cleanedErr = new Error(detailedMsg);
       cleanedErr.name = err?.name || 'Error';
       lastError = cleanedErr;
