@@ -353,6 +353,20 @@ interface CopyrightConsentLog {
   charCount: number;
 }
 
+interface DriveProjectListItem {
+  fileId: string;
+  fileName: string;
+  folderId: string;
+  folderName: string;
+  folderPath: string;
+  projectTitle: string;
+  savedAt: string;
+  modifiedTime: string;
+  currentChapter: number;
+  outlineCount: number;
+  fileLabel: string;
+}
+
 interface ProjectWorkspaceData {
   id: string;
   title: string;
@@ -1035,6 +1049,11 @@ export default function OneStopStudioPage() {
   const [driveNotice, setDriveNotice] = useState('');
   const [lastDriveSavedLabel, setLastDriveSavedLabel] = useState('');
 
+  const [isDriveListModalOpen, setIsDriveListModalOpen] = useState(false);
+  const [isDriveListLoading, setIsDriveListLoading] = useState(false);
+  const [isLoadingDriveProjectId, setIsLoadingDriveProjectId] = useState<string | null>(null);
+  const [driveProjectList, setDriveProjectList] = useState<DriveProjectListItem[]>([]);
+
   const [selectedTier, setSelectedTier] = useState<ModelTier>('FLASH');
   const [activeStage, setActiveStage] = useState<ActiveStage>('NOVEL');
   const [viewLayout, setViewLayout] = useState<ViewLayoutMode>('SINGLE');
@@ -1173,6 +1192,7 @@ export default function OneStopStudioPage() {
     setShowTopBulkWorldBox(false);
     setTopBulkWorldText('');
     setCopiedNovel(false);
+    lastAutoSaveFingerprintRef.current = JSON.stringify(norm);
   };
 
   const buildEditorProjectSnapshot = (
@@ -1283,7 +1303,7 @@ export default function OneStopStudioPage() {
 
       if (isDriveConnectedFromUrl && typeof window !== 'undefined') {
         setDriveNotice(
-          '구글 드라이브 계정이 연결되었습니다. 프로젝트 하위 폴더 자동 저장 및 저장 기능이 활성화되었습니다.'
+          '구글 드라이브 계정이 연결되었습니다. [구글드라이브에서 불러오기]로 저장된 프로젝트를 선택해 이어가세요.'
         );
         window.history.replaceState({}, '', window.location.pathname);
       }
@@ -1359,6 +1379,132 @@ export default function OneStopStudioPage() {
     selectedSceneIdx,
     videoClipsByScene,
   ]);
+
+  const handleOpenDriveLoadModal = async () => {
+    setIsDriveListModalOpen(true);
+    setIsDriveListLoading(true);
+    setDriveProjectList([]);
+
+    try {
+      const res = await fetch('/api/drive/load', {
+        method: 'GET',
+        credentials: 'include',
+      });
+      const json = await res.json().catch(() => null);
+
+      if (res.status === 401 || json?.needAuth) {
+        setIsDriveListModalOpen(false);
+        openFriendlyPopup(
+          '구글 드라이브에 저장된 프로젝트 목록을 불러오려면 구글 드라이브 계정 연결이 필요합니다.',
+          selectedTier,
+          undefined,
+          '☁️ 구글 드라이브 연결 안내',
+          json?.authUrl || '/api/drive/auth',
+          json?.error || ''
+        );
+        return;
+      }
+
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || '프로젝트 목록을 가져오지 못했습니다.');
+      }
+
+      setDriveConnected(true);
+      driveConnectedRef.current = true;
+      setDriveProjectList(Array.isArray(json.projects) ? json.projects : []);
+    } catch (err: any) {
+      setIsDriveListModalOpen(false);
+      openFriendlyPopup(
+        err?.message || '구글 드라이브 프로젝트 목록 조회 중 오류가 발생했습니다.',
+        selectedTier,
+        handleOpenDriveLoadModal,
+        '☁️ 프로젝트 목록 조회 안내'
+      );
+    } finally {
+      setIsDriveListLoading(false);
+    }
+  };
+
+  const handleSelectDriveProjectToLoad = async (item: DriveProjectListItem) => {
+    setIsLoadingDriveProjectId(item.fileId);
+    try {
+      const res = await fetch(
+        `/api/drive/load?fileId=${encodeURIComponent(item.fileId)}`,
+        {
+          method: 'GET',
+          credentials: 'include',
+        }
+      );
+      const json = await res.json().catch(() => null);
+
+      if (res.status === 401 || json?.needAuth) {
+        setIsDriveListModalOpen(false);
+        openFriendlyPopup(
+          '구글 드라이브 인증이 만료되었습니다. 다시 연결해 주세요.',
+          selectedTier,
+          undefined,
+          '☁️ 구글 드라이브 연결 안내',
+          json?.authUrl || '/api/drive/auth'
+        );
+        return;
+      }
+
+      if (!res.ok || !json?.success || !json?.snapshot) {
+        throw new Error(json?.error || '프로젝트 데이터를 불러오지 못했습니다.');
+      }
+
+      const loadedProject = normalizeProjectData({
+        ...json.snapshot,
+        id:
+          json.snapshot?.id && String(json.snapshot.id).trim()
+            ? String(json.snapshot.id)
+            : `drive-${item.fileId}`,
+        title:
+          json.projectTitle ||
+          json.snapshot?.selectedSeriesTitle ||
+          json.snapshot?.title ||
+          item.projectTitle,
+        lastUsedAt: Date.now(),
+      });
+
+      const nextProjects = (() => {
+        const existingIdx = projects.findIndex(
+          (p) =>
+            p.id === loadedProject.id ||
+            resolveProjectDisplayTitle(p) === resolveProjectDisplayTitle(loadedProject)
+        );
+        if (existingIdx >= 0) {
+          const copy = [...projects];
+          const keptId = copy[existingIdx].id;
+          loadedProject.id = keptId;
+          copy[existingIdx] = loadedProject;
+          return copy.slice(0, MAX_PROJECTS);
+        }
+        return [loadedProject, ...projects].slice(0, MAX_PROJECTS);
+      })();
+
+      setProjects(nextProjects);
+      setActiveProjectId(loadedProject.id);
+      activeProjectIdRef.current = loadedProject.id;
+      hydrateEditorFromProject(loadedProject);
+      setIsDriveListModalOpen(false);
+      setLastDriveSavedLabel(
+        `${item.folderPath} · 제${loadedProject.currentChapter}장 불러옴`
+      );
+      setDriveNotice(
+        `구글 드라이브 [${item.folderPath}]에서 [${loadedProject.title}] (제${loadedProject.currentChapter}장) 프로젝트를 불러왔습니다.`
+      );
+    } catch (err: any) {
+      openFriendlyPopup(
+        err?.message || '선택한 프로젝트를 불러오는 중 오류가 발생했습니다.',
+        selectedTier,
+        () => handleSelectDriveProjectToLoad(item),
+        '☁️ 프로젝트 불러오기 안내'
+      );
+    } finally {
+      setIsLoadingDriveProjectId(null);
+    }
+  };
 
   const handleCreateNewProject = () => {
     const fresh = createBlankProject();
@@ -2719,17 +2865,6 @@ export default function OneStopStudioPage() {
     setIsVideoBatchRunning(false);
   };
 
-  const copyToClipboard = (text: string) => {
-    if (!text) return;
-    navigator.clipboard.writeText(text);
-    openFriendlyPopup(
-      '클립보드에 깔끔하게 복사되었어요.',
-      selectedTier,
-      undefined,
-      '📋 복사 완료'
-    );
-  };
-
   const handleCopyNovel = () => {
     if (!novelContent) return;
     navigator.clipboard.writeText(novelContent);
@@ -2773,8 +2908,6 @@ export default function OneStopStudioPage() {
 
   const currentOutline =
     outlineList.find((item) => item.chapter === currentChapter) || null;
-  const activePackage =
-    worldCharPackages.find((p) => p.id === selectedPackageId) || null;
   const currentSceneNumber = storyboards[selectedSceneIdx]?.sceneNumber || 1;
   const currentClips = videoClipsByScene[currentSceneNumber] || [];
   const isCurrentChapterConfirmed = Boolean(chapterArchive[currentChapter]?.confirmed);
@@ -2819,6 +2952,7 @@ export default function OneStopStudioPage() {
   if (!isHydrated) {
     return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">프로젝트 상태 복원 중...</div>;
   }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
       <header className="border-b border-slate-800 bg-[#121824] px-4 sm:px-6 py-3 flex flex-col gap-2.5">
@@ -2860,6 +2994,13 @@ export default function OneStopStudioPage() {
                 구글 드라이브 연결
               </a>
             )}
+
+            <button
+              onClick={handleOpenDriveLoadModal}
+              className="text-xs bg-cyan-700 hover:bg-cyan-600 text-white border border-cyan-400/50 px-3 py-1.5 rounded font-semibold transition"
+            >
+              구글드라이브에서 불러오기
+            </button>
 
             <button
               onClick={() =>
@@ -4223,6 +4364,75 @@ export default function OneStopStudioPage() {
           </section>
         )}
       </main>
+
+      {isDriveListModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-cyan-600/70 rounded-xl max-w-xl w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <div>
+                <h3 className="font-bold text-cyan-300 text-base">
+                  ☁️ 구글 드라이브 저장 프로젝트 목록
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  이어서 작업할 프로젝트를 선택하면 현재 화면과 프로젝트 상자에 즉시 불러옵니다.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsDriveListModalOpen(false)}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
+              >
+                닫기
+              </button>
+            </div>
+
+            {isDriveListLoading ? (
+              <div className="py-10 text-center text-xs text-cyan-300">
+                구글 드라이브(엔스튜디오 폴더)에서 저장된 프로젝트 목록을 불러오는 중입니다...
+              </div>
+            ) : driveProjectList.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400 space-y-1">
+                <div>구글 드라이브의 `엔스튜디오` 폴더에 저장된 프로젝트 파일이 없습니다.</div>
+                <div className="text-[11px] text-slate-500">
+                  먼저 [구글드라이브에저장하기]로 프로젝트를 저장한 뒤 다시 조회해 주세요.
+                </div>
+              </div>
+            ) : (
+              <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+                {driveProjectList.map((item) => {
+                  const isRowLoading = isLoadingDriveProjectId === item.fileId;
+                  return (
+                    <div
+                      key={item.fileId}
+                      className="p-3 rounded-lg bg-slate-950 border border-slate-800 hover:border-cyan-500/60 flex items-center justify-between gap-3 transition"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="font-bold text-sm text-white truncate">
+                          {item.projectTitle}
+                        </div>
+                        <div className="text-[11px] text-cyan-300/90 truncate">
+                          {item.folderPath} · 현재 제{item.currentChapter}장
+                          {item.outlineCount > 0 ? ` · 목차 ${item.outlineCount}장` : ''}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          저장 시각: {item.savedAt || item.modifiedTime || '-'}
+                          {item.fileLabel ? ` · ${item.fileLabel}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleSelectDriveProjectToLoad(item)}
+                        disabled={Boolean(isLoadingDriveProjectId)}
+                        className="shrink-0 px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition disabled:opacity-40"
+                      >
+                        {isRowLoading ? '불러오는 중...' : '불러오기'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {deleteConfirmModal.isOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
