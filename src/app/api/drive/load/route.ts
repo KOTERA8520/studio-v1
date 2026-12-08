@@ -6,6 +6,35 @@ export const runtime = 'edge';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const ROOT_APP_FOLDER_NAME = '엔스튜디오';
 
+interface TokenRefreshResponse {
+  access_token?: string;
+}
+
+interface DriveFileItem {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+  createdTime?: string;
+  parents?: string[];
+}
+
+interface DriveFilesListResponse {
+  files?: DriveFileItem[];
+}
+
+interface WorkspacePayload {
+  projectTitle?: string;
+  projectId?: string;
+  savedAt?: string;
+  fileLabel?: string;
+  snapshot?: Record<string, any>;
+  selectedSeriesTitle?: string;
+  title?: string;
+  id?: string;
+  currentChapter?: number;
+  outlineList?: unknown[];
+}
+
 function escapeDriveQueryValue(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
@@ -34,7 +63,7 @@ async function refreshAccessToken(refreshToken: string): Promise<string | null> 
   });
 
   if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
+  const data = (await res.json().catch(() => null)) as TokenRefreshResponse | null;
   return data?.access_token || null;
 }
 
@@ -126,7 +155,7 @@ async function findRootAppFolderId(token: string): Promise<string | null> {
     }
   );
   if (!res.ok) return null;
-  const json = await res.json().catch(() => null);
+  const json = (await res.json().catch(() => null)) as DriveFilesListResponse | null;
   const files = Array.isArray(json?.files) ? json.files : [];
   return files[0]?.id || null;
 }
@@ -144,9 +173,10 @@ async function listWorkspaceProjects(token: string) {
     `${DRIVE_FILES_API}?q=${subQ}&fields=files(id,name,modifiedTime,createdTime)&orderBy=modifiedTime desc&pageSize=100`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
-  const subJson = subRes.ok ? await subRes.json().catch(() => null) : null;
-  const folders: Array<{ id: string; name: string; modifiedTime?: string }> =
-    Array.isArray(subJson?.files) ? subJson.files : [];
+  const subJson = subRes.ok
+    ? ((await subRes.json().catch(() => null)) as DriveFilesListResponse | null)
+    : null;
+  const folders: DriveFileItem[] = Array.isArray(subJson?.files) ? subJson.files : [];
 
   const jsonQ = encodeURIComponent(
     `mimeType = 'application/json' and trashed = false and name contains '_workspace.json'`
@@ -155,13 +185,12 @@ async function listWorkspaceProjects(token: string) {
     `${DRIVE_FILES_API}?q=${jsonQ}&fields=files(id,name,modifiedTime,parents)&orderBy=modifiedTime desc&pageSize=100`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
-  const allFilesJson = allFilesRes.ok ? await allFilesRes.json().catch(() => null) : null;
-  const allWorkspaceFiles: Array<{
-    id: string;
-    name: string;
-    modifiedTime?: string;
-    parents?: string[];
-  }> = Array.isArray(allFilesJson?.files) ? allFilesJson.files : [];
+  const allFilesJson = allFilesRes.ok
+    ? ((await allFilesRes.json().catch(() => null)) as DriveFilesListResponse | null)
+    : null;
+  const allWorkspaceFiles: DriveFileItem[] = Array.isArray(allFilesJson?.files)
+    ? allFilesJson.files
+    : [];
 
   const folderIdSet = new Set(folders.map((f) => f.id));
   const folderNameById = new Map(folders.map((f) => [f.id, f.name]));
@@ -194,8 +223,13 @@ async function listWorkspaceProjects(token: string) {
           { headers: { Authorization: `Bearer ${token}` } }
         );
         if (contentRes.ok) {
-          const parsed = await contentRes.json().catch(() => null);
-          const snap = parsed?.snapshot || parsed || {};
+          const parsed = (await contentRes
+            .json()
+            .catch(() => null)) as WorkspacePayload | null;
+          const snap =
+            parsed?.snapshot && typeof parsed.snapshot === 'object'
+              ? parsed.snapshot
+              : parsed || {};
           projectTitle =
             parsed?.projectTitle ||
             snap?.selectedSeriesTitle ||
@@ -275,7 +309,7 @@ async function loadSingleProjectSnapshot(
       `선택한 프로젝트 파일을 조회하지 못했습니다: ${errText || metaRes.status}`
     );
   }
-  const meta = await metaRes.json();
+  const meta = (await metaRes.json()) as DriveFileItem;
 
   const mediaRes = await fetch(
     `${DRIVE_FILES_API}/${encodeURIComponent(targetFileId)}?alt=media`,
@@ -289,9 +323,9 @@ async function loadSingleProjectSnapshot(
   }
 
   const rawText = await mediaRes.text();
-  let parsed: any = null;
+  let parsed: WorkspacePayload | null = null;
   try {
-    parsed = JSON.parse(rawText);
+    parsed = JSON.parse(rawText) as WorkspacePayload;
   } catch {
     throw new Error('저장된 프로젝트 JSON 형식이 올바르지 않습니다.');
   }
@@ -299,7 +333,7 @@ async function loadSingleProjectSnapshot(
   const snapshot =
     parsed?.snapshot && typeof parsed.snapshot === 'object'
       ? parsed.snapshot
-      : parsed;
+      : parsed || {};
 
   return {
     notFound: false as const,
@@ -394,7 +428,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json().catch(() => ({}));
+    const body = (await req.json().catch(() => ({}))) as {
+      fileId?: string;
+      projectKey?: string;
+      projectId?: string;
+      projectTitle?: string;
+    };
     const fileId = String(body?.fileId || '').trim();
     const projectKey = String(
       body?.projectKey || body?.projectId || body?.projectTitle || ''
