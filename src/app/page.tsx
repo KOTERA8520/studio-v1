@@ -4380,6 +4380,7 @@ export default function OneStopStudioPage() {
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-blue-300">
                           컷 #{sb.sceneNumber} ({sb.cameraAngle})
+                          </span>
                           {(sb as StoryboardItem & { estimatedSec?: number }).estimatedSec != null && (
                           <span className="text-[11px] text-slate-400">
                             {(sb as StoryboardItem & { estimatedSec?: number }).estimatedSec}초
