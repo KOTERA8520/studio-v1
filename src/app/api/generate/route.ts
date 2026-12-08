@@ -4,6 +4,31 @@ export const runtime = 'edge';
 
 type TierKey = 'FLASH' | 'PRO' | 'ULTRA';
 
+interface GeminiErrorPayload {
+  message?: string;
+}
+
+interface GeminiPart {
+  text?: string;
+}
+
+interface GeminiCandidate {
+  content?: {
+    parts?: GeminiPart[];
+  };
+}
+
+interface GeminiGenerateResponse {
+  error?: GeminiErrorPayload;
+  candidates?: GeminiCandidate[];
+}
+
+interface GenerateRequestBody {
+  step?: string;
+  tier?: string;
+  payload?: Record<string, any>;
+}
+
 const TIER_MODEL_MAP: Record<TierKey, string> = {
   FLASH: 'gemini-3.5-flash',
   PRO: 'gemini-3.8-flash',
@@ -121,11 +146,11 @@ function isRetryableKeyError(status: number, message: string): boolean {
   );
 }
 
-function extractTextFromGeminiResponse(json: any): string {
+function extractTextFromGeminiResponse(json: GeminiGenerateResponse | null): string {
   const parts = json?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
   return parts
-    .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
     .join('')
     .trim();
 }
@@ -203,7 +228,7 @@ async function callGeminiTextWithPool(params: {
         }),
       });
 
-      const data = await res.json().catch(() => null);
+      const data = (await res.json().catch(() => null)) as GeminiGenerateResponse | null;
       if (!res.ok) {
         const apiErrMsg =
           data?.error?.message ||
@@ -261,7 +286,7 @@ export async function POST(req: NextRequest) {
   let modelUsed = TIER_MODEL_MAP.FLASH;
 
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = (await req.json().catch(() => ({}))) as GenerateRequestBody;
     const step = String(body?.step || '');
     const rawTier = String(body?.tier || 'FLASH').toUpperCase();
     tier = rawTier === 'PRO' || rawTier === 'ULTRA' ? rawTier : 'FLASH';
