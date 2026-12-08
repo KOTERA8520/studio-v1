@@ -18,7 +18,7 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
-// Cloudflare 프록시 100초(524) 차단 방지를 위해 전체 API 실행 예산을 85초로 제한
+// Cloudflare 프록시 100초(524) 차단 방지를 위해 전체 실행 예산을 85초로 제한
 const MAX_TOTAL_BUDGET_MS = 85000;
 
 let roundRobinCursor = 0;
@@ -111,7 +111,8 @@ function collectServerApiKeys(): { keys: string[]; detectedEnvNames: string[] } 
 
 function getOrderedApiKeys(apiKeys: string[]): string[] {
   if (apiKeys.length <= 1) return apiKeys;
-  const start = roundRobinCursor % apiKeys.length;
+  const randomOffset = Math.floor(Math.random() * apiKeys.length);
+  const start = (roundRobinCursor + randomOffset) % apiKeys.length;
   roundRobinCursor = (roundRobinCursor + 1) % apiKeys.length;
   return [...apiKeys.slice(start), ...apiKeys.slice(0, start)];
 }
@@ -330,11 +331,14 @@ async function callGeminiTextWithPool(params: {
       const activeKeyCount = orderedKeys.length - invalidKeyIndexes.size;
       const isSingleActiveKey = activeKeyCount <= 1;
 
-      const firstByteLimitMs = isSingleActiveKey
+      // 단일 키면 200 OK 연결 이후에도 25초로 자르지 않고 전체 남은 예산(최대 84초)을 끝까지 보장
+      // 다중 키면 응답 없는 정체 키를 조기 차단해 다음 키로 빠르게 넘김
+      const headerWaitMs = isSingleActiveKey
         ? remainingMs - 500
-        : Math.min(params.tier === 'FLASH' ? 28000 : 42000, remainingMs - 500);
+        : Math.min(params.tier === 'FLASH' ? 28000 : 45000, remainingMs - 500);
 
-      const chunkStallLimitMs = 25000;
+      const firstChunkAfterHeaderMs = isSingleActiveKey ? remainingMs - 500 : 45000;
+      const chunkStallLimitMs = isSingleActiveKey ? remainingMs - 500 : 35000;
       const endpoint = useUnaryFallback ? unaryEndpoint : streamEndpoint;
 
       const controller = new AbortController();
@@ -350,16 +354,24 @@ async function callGeminiTextWithPool(params: {
       let activityTimer: ReturnType<typeof setTimeout> = setTimeout(() => {
         timeoutState.reason = 'TTFB_TIMEOUT';
         controller.abort();
-      }, Math.max(1000, firstByteLimitMs));
+      }, Math.max(1000, headerWaitMs));
 
-      const refreshActivityTimer = () => {
+      const setStreamWaitTimer = (limitMs: number) => {
         clearTimeout(activityTimer);
+        if (isSingleActiveKey) {
+          // 단일 키에서는 hardCapTimer가 전체 85초 예산을 관리하므로 짧은 stall timer로 끊지 않음
+          return;
+        }
         const left = MAX_TOTAL_BUDGET_MS - (Date.now() - startTime) - 400;
         if (left <= 0) return;
         activityTimer = setTimeout(() => {
           timeoutState.reason = 'STALL_TIMEOUT';
           controller.abort();
-        }, Math.min(chunkStallLimitMs, left));
+        }, Math.min(limitMs, left));
+      };
+
+      const refreshOnChunk = () => {
+        setStreamWaitTimer(chunkStallLimitMs);
       };
 
       try {
@@ -445,8 +457,9 @@ async function callGeminiTextWithPool(params: {
           text = extractTextFromGeminiResponse(data);
           finishReason = String(data?.candidates?.[0]?.finishReason || '');
         } else {
-          refreshActivityTimer();
-          const streamResult = await readGeminiSseText(res, refreshActivityTimer);
+          // 200 OK 헤더 수신 후 첫 청크 대기 타이머 적용 (단일 키는 85초 예산까지 대기)
+          setStreamWaitTimer(firstChunkAfterHeaderMs);
+          const streamResult = await readGeminiSseText(res, refreshOnChunk);
           text = streamResult.text;
           finishReason = streamResult.finishReason;
         }
@@ -700,6 +713,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (step === 'STORYBOARD') {
+      const chNum = Number(payload.chapterNumber || 1);
       const raw = await callGeminiTextWithPool({
         apiKeys,
         tier,
@@ -709,7 +723,7 @@ export async function POST(req: NextRequest) {
         systemPrompt:
           '당신은 웹툰 콘티 연출가입니다. 반드시 {"storyboards":[{"id":"sb-1","sceneNumber":1,"cameraAngle":"...","narrationOrDialogue":"...","visualPrompt":"...","imageStatus":"IDLE"}]} JSON 형태로 10컷을 구성하세요.',
         userPrompt: [
-          '제' + (payload.chapterNumber || 1) + '장 본문:\n' + String(payload.novelContent || '').slice(0, 3500),
+          '제' + chNum + '장 본문:\n' + String(payload.novelContent || '').slice(0, 3500),
           payload.protagonistSetting ? '주인공 외형: ' + payload.protagonistSetting : '',
           payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
         ]
@@ -718,11 +732,29 @@ export async function POST(req: NextRequest) {
       });
 
       const parsed = parseJsonSafe(raw);
+      const rawList = Array.isArray(parsed?.storyboards) ? parsed.storyboards : [];
+      const storyboards = rawList.map((item: any, idx: number) => ({
+        id: String(item?.id || `sb-${idx + 1}`),
+        chapterId: String(item?.chapterId || `ch-${chNum}`),
+        sceneNumber: Number(item?.sceneNumber || idx + 1),
+        cameraAngle: String(item?.cameraAngle || '미디엄 샷'),
+        narrationOrDialogue: String(
+          item?.narrationOrDialogue ?? item?.narration ?? ''
+        ).trim(),
+        visualPrompt: String(item?.visualPrompt || '').trim(),
+        referenceImageUrl:
+          typeof item?.referenceImageUrl === 'string'
+            ? item.referenceImageUrl
+            : undefined,
+        imageStatus: 'IDLE' as const,
+        usedTier: tier,
+      }));
+
       return NextResponse.json({
         success: true,
         tier,
         modelUsed,
-        data: { storyboards: Array.isArray(parsed?.storyboards) ? parsed.storyboards : [] },
+        data: { storyboards },
       });
     }
 
