@@ -138,7 +138,7 @@ async function callGeminiTextWithPool(params: {
 }) {
   const orderedKeys = getOrderedApiKeys(params.apiKeys);
   let lastError: Error | null = null;
-  const safeModel = cleanModelName(params.model, 'gemini-3.5-flash');
+  const safeModel = cleanModelName(params.model, TIER_MODEL_MAP.FLASH);
 
   for (let idx = 0; idx < orderedKeys.length; idx++) {
     const key = cleanToken(orderedKeys[idx]);
