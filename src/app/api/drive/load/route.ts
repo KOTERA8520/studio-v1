@@ -1,84 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
-const rootFolderCache = new Map<string, string>();
-const projectFolderCache = new Map<string, string>();
+const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
+const ROOT_APP_FOLDER_NAME = '엔스튜디오';
 
-function readEnv(req: NextRequest, keys: string[]): string | undefined {
-  for (const key of keys) {
-    if (typeof process !== 'undefined' && process.env && process.env[key]) {
-      const val = String(process.env[key]).trim();
-      if (val) return val;
-    }
-
-    const g = globalThis as any;
-    for (const candidate of [
-      g?.[key],
-      g?.__env__?.[key],
-      g?.process?.env?.[key],
-    ]) {
-      if (candidate !== undefined && candidate !== null && String(candidate).trim()) {
-        return String(candidate).trim();
-      }
-    }
-
-    const reqAny = req as any;
-    for (const sym of Object.getOwnPropertySymbols(reqAny)) {
-      const val = reqAny[sym];
-      if (val && typeof val === 'object') {
-        const bound = val.env?.[key] ?? val[key];
-        if (bound !== undefined && bound !== null && String(bound).trim()) {
-          return String(bound).trim();
-        }
-      }
-    }
-  }
-  return undefined;
+function escapeDriveQueryValue(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-function getAccessToken(req: NextRequest): string | undefined {
-  const authHeader = req.headers.get('authorization');
-  if (authHeader?.toLowerCase().startsWith('bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token) return token;
-  }
+async function refreshAccessToken(refreshToken: string): Promise<string | null> {
+  const clientId =
+    process.env.GOOGLE_CLIENT_ID ||
+    process.env.GDRIVE_CLIENT_ID ||
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+  const clientSecret =
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.GDRIVE_CLIENT_SECRET ||
+    process.env.GOOGLE_OAUTH_SECRET;
 
-  const cookieToken =
-    req.cookies.get('nstudio_gdrive_access')?.value ||
-    req.cookies.get('gdrive_access_token')?.value ||
-    req.cookies.get('google_drive_token')?.value ||
-    req.cookies.get('drive_access_token')?.value;
-  if (cookieToken && cookieToken.trim()) {
-    return cookieToken.trim();
-  }
-
-  return undefined;
-}
-
-async function refreshAccessTokenIfNeeded(
-  req: NextRequest,
-  currentToken?: string
-): Promise<{ accessToken?: string; refreshedToken?: string }> {
-  if (currentToken) {
-    return { accessToken: currentToken };
-  }
-
-  const refreshToken =
-    req.cookies.get('nstudio_gdrive_refresh')?.value ||
-    req.cookies.get('gdrive_refresh_token')?.value ||
-    req.cookies.get('google_drive_refresh_token')?.value ||
-    req.cookies.get('drive_refresh_token')?.value;
-
-  const clientId = readEnv(req, ['GOOGLE_CLIENT_ID', 'GDRIVE_CLIENT_ID']);
-  const clientSecret = readEnv(req, [
-    'GDRIVE_CLIENT_SECRET',
-    'GOOGLE_CLIENT_SECRET',
-  ]);
-
-  if (!refreshToken || !clientId || !clientSecret) {
-    return {};
-  }
+  if (!clientId || !clientSecret || !refreshToken) return null;
 
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -91,285 +33,407 @@ async function refreshAccessTokenIfNeeded(
     }),
   });
 
-  if (!res.ok) return {};
-  const data = (await res.json()) as { access_token?: string };
-  if (!data.access_token) return {};
-  return { accessToken: data.access_token, refreshedToken: data.access_token };
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  return data?.access_token || null;
 }
 
-function sanitizeKey(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
-}
-
-function escapeDriveQuery(val: string): string {
-  return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-}
-
-async function findExistingRootFolder(
-  accessToken: string,
-  cacheKey: string,
-  knownId?: string
-): Promise<string | undefined> {
-  if (knownId && knownId.trim()) {
-    const cleanId = knownId.trim();
-    rootFolderCache.set(cacheKey, cleanId);
-    return cleanId;
+function parseRawCookieHeader(cookieHeader: string | null): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      map[k] = decodeURIComponent(v);
+    } catch {
+      map[k] = v;
+    }
   }
+  return map;
+}
 
-  const cached = rootFolderCache.get(cacheKey);
-  if (cached) return cached;
+async function getValidDriveToken(req: NextRequest): Promise<{
+  token: string | null;
+  refreshedToken?: string | null;
+}> {
+  const cookieStore = await cookies();
+  const rawCookies = parseRawCookieHeader(req.headers.get('cookie'));
 
-  const propQuery = encodeURIComponent(
-    `mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='app' and value='n-studio-root' } and trashed = false`
-  );
-  const propRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${propQuery}&fields=files(id,name)&spaces=drive`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (propRes.ok) {
-    const propJson = (await propRes.json()) as { files?: Array<{ id: string }> };
-    const foundId = propJson.files?.[0]?.id;
-    if (foundId) {
-      rootFolderCache.set(cacheKey, foundId);
-      return foundId;
+  const readVal = (name: string) =>
+    cookieStore.get(name)?.value || rawCookies[name] || '';
+
+  let token =
+    readVal('nstudio_gdrive_access') ||
+    readVal('nstudio_drive_token') ||
+    readVal('google_drive_access_token') ||
+    readVal('drive_access_token') ||
+    req.headers.get('x-drive-access-token') ||
+    null;
+
+  const refreshToken =
+    readVal('nstudio_gdrive_refresh') ||
+    readVal('nstudio_drive_refresh_token') ||
+    readVal('google_drive_refresh_token') ||
+    readVal('drive_refresh_token') ||
+    null;
+
+  if (!token && refreshToken) {
+    token = await refreshAccessToken(refreshToken);
+    if (token) {
+      return { token, refreshedToken: token };
     }
   }
 
-  const nameQuery = encodeURIComponent(
-    `mimeType = 'application/vnd.google-apps.folder' and name = 'N_Studio' and 'root' in parents and trashed = false`
-  );
-  const nameRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${nameQuery}&fields=files(id,name)&spaces=drive`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (nameRes.ok) {
-    const nameJson = (await nameRes.json()) as { files?: Array<{ id: string }> };
-    const foundId = nameJson.files?.[0]?.id;
-    if (foundId) {
-      rootFolderCache.set(cacheKey, foundId);
-      return foundId;
-    }
-  }
-
-  return undefined;
+  return { token, refreshedToken: null };
 }
 
-async function findExistingProjectFolder(
-  accessToken: string,
-  projectKey: string,
-  cacheKey: string,
-  knownId?: string,
-  rootFolderId?: string
-): Promise<string | undefined> {
-  if (knownId && knownId.trim()) {
-    const cleanId = knownId.trim();
-    projectFolderCache.set(cacheKey, cleanId);
-    return cleanId;
-  }
+function attachRefreshedCookie(
+  res: NextResponse,
+  req: NextRequest,
+  refreshedToken?: string | null
+) {
+  if (!refreshedToken) return res;
+  const isSecure = req.nextUrl.origin.startsWith('https://');
+  res.cookies.set('nstudio_gdrive_access', refreshedToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure,
+    path: '/',
+    maxAge: 3500,
+  });
+  res.cookies.set('nstudio_drive_token', refreshedToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure,
+    path: '/',
+    maxAge: 3500,
+  });
+  return res;
+}
 
-  const cached = projectFolderCache.get(cacheKey);
-  if (cached) return cached;
-
-  const propQuery = encodeURIComponent(
-    `mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='projectKey' and value='${escapeDriveQuery(projectKey)}' } and trashed = false`
+async function findRootAppFolderId(token: string): Promise<string | null> {
+  const safeName = escapeDriveQueryValue(ROOT_APP_FOLDER_NAME);
+  const q = encodeURIComponent(
+    `name = '${safeName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
   );
-  const propRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${propQuery}&fields=files(id,name)&spaces=drive`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (propRes.ok) {
-    const propJson = (await propRes.json()) as { files?: Array<{ id: string }> };
-    const foundId = propJson.files?.[0]?.id;
-    if (foundId) {
-      projectFolderCache.set(cacheKey, foundId);
-      return foundId;
+  const res = await fetch(
+    `${DRIVE_FILES_API}?q=${q}&fields=files(id,name,createdTime)&orderBy=createdTime&pageSize=20`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
     }
+  );
+  if (!res.ok) return null;
+  const json = await res.json().catch(() => null);
+  const files = Array.isArray(json?.files) ? json.files : [];
+  return files[0]?.id || null;
+}
+
+async function listWorkspaceProjects(token: string) {
+  const rootId = await findRootAppFolderId(token);
+  if (!rootId) {
+    return [];
   }
 
-  if (rootFolderId) {
-    const prefixQuery = encodeURIComponent(
-      `mimeType = 'application/vnd.google-apps.folder' and '${escapeDriveQuery(rootFolderId)}' in parents and name contains '${escapeDriveQuery(projectKey)}' and trashed = false`
-    );
-    const prefixRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${prefixQuery}&fields=files(id,name)&spaces=drive`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    if (prefixRes.ok) {
-      const prefixJson = (await prefixRes.json()) as { files?: Array<{ id: string }> };
-      const foundId = prefixJson.files?.[0]?.id;
-      if (foundId) {
-        projectFolderCache.set(cacheKey, foundId);
-        return foundId;
+  const subQ = encodeURIComponent(
+    `'${escapeDriveQueryValue(rootId)}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+  );
+  const subRes = await fetch(
+    `${DRIVE_FILES_API}?q=${subQ}&fields=files(id,name,modifiedTime,createdTime)&orderBy=modifiedTime desc&pageSize=100`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const subJson = subRes.ok ? await subRes.json().catch(() => null) : null;
+  const folders: Array<{ id: string; name: string; modifiedTime?: string }> =
+    Array.isArray(subJson?.files) ? subJson.files : [];
+
+  const jsonQ = encodeURIComponent(
+    `mimeType = 'application/json' and trashed = false and name contains '_workspace.json'`
+  );
+  const allFilesRes = await fetch(
+    `${DRIVE_FILES_API}?q=${jsonQ}&fields=files(id,name,modifiedTime,parents)&orderBy=modifiedTime desc&pageSize=100`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const allFilesJson = allFilesRes.ok ? await allFilesRes.json().catch(() => null) : null;
+  const allWorkspaceFiles: Array<{
+    id: string;
+    name: string;
+    modifiedTime?: string;
+    parents?: string[];
+  }> = Array.isArray(allFilesJson?.files) ? allFilesJson.files : [];
+
+  const folderIdSet = new Set(folders.map((f) => f.id));
+  const folderNameById = new Map(folders.map((f) => [f.id, f.name]));
+
+  const candidateFiles = allWorkspaceFiles.filter(
+    (f) =>
+      Array.isArray(f.parents) &&
+      (f.parents.some((pid) => folderIdSet.has(pid)) || f.parents.includes(rootId))
+  );
+
+  const items = await Promise.all(
+    candidateFiles.map(async (file) => {
+      const matchedFolderId =
+        file.parents?.find((pid) => folderIdSet.has(pid)) || '';
+      const folderName =
+        folderNameById.get(matchedFolderId) ||
+        file.name.replace(/_workspace\.json$/i, '') ||
+        '무제';
+
+      let projectTitle = folderName;
+      let projectId = '';
+      let savedAt = file.modifiedTime || '';
+      let currentChapter = 1;
+      let outlineCount = 0;
+      let fileLabel = '';
+
+      try {
+        const contentRes = await fetch(
+          `${DRIVE_FILES_API}/${encodeURIComponent(file.id)}?alt=media`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (contentRes.ok) {
+          const parsed = await contentRes.json().catch(() => null);
+          const snap = parsed?.snapshot || parsed || {};
+          projectTitle =
+            parsed?.projectTitle ||
+            snap?.selectedSeriesTitle ||
+            snap?.title ||
+            folderName;
+          projectId = String(parsed?.projectId || snap?.id || '');
+          savedAt = parsed?.savedAt || file.modifiedTime || '';
+          currentChapter =
+            typeof snap?.currentChapter === 'number' ? snap.currentChapter : 1;
+          outlineCount = Array.isArray(snap?.outlineList)
+            ? snap.outlineList.length
+            : 0;
+          fileLabel = parsed?.fileLabel || '';
+        }
+      } catch {
+        // 메타 읽기 실패 시 기본 정보 유지
       }
-    }
+
+      return {
+        fileId: file.id,
+        projectId,
+        fileName: file.name,
+        folderId: matchedFolderId,
+        folderName,
+        folderPath: matchedFolderId
+          ? `${ROOT_APP_FOLDER_NAME} / ${folderName}`
+          : ROOT_APP_FOLDER_NAME,
+        projectTitle,
+        savedAt,
+        modifiedTime: file.modifiedTime || '',
+        currentChapter,
+        outlineCount,
+        fileLabel,
+      };
+    })
+  );
+
+  items.sort((a, b) =>
+    String(b.savedAt || b.modifiedTime).localeCompare(
+      String(a.savedAt || a.modifiedTime)
+    )
+  );
+
+  return items;
+}
+
+async function loadSingleProjectSnapshot(
+  token: string,
+  params: { fileId?: string; projectKey?: string }
+) {
+  let targetFileId = (params.fileId || '').trim();
+
+  if (!targetFileId && params.projectKey) {
+    const projects = await listWorkspaceProjects(token);
+    const keyLower = params.projectKey.trim().toLowerCase();
+    const matched = projects.find(
+      (p) =>
+        p.fileId === params.projectKey ||
+        p.projectId.toLowerCase() === keyLower ||
+        p.projectTitle.toLowerCase() === keyLower ||
+        p.folderName.toLowerCase() === keyLower
+    );
+    targetFileId = matched?.fileId || '';
   }
 
-  return undefined;
+  if (!targetFileId) {
+    return { notFound: true as const };
+  }
+
+  const metaRes = await fetch(
+    `${DRIVE_FILES_API}/${encodeURIComponent(targetFileId)}?fields=id,name,modifiedTime,parents`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!metaRes.ok) {
+    const errText = await metaRes.text().catch(() => '');
+    throw new Error(
+      `선택한 프로젝트 파일을 조회하지 못했습니다: ${errText || metaRes.status}`
+    );
+  }
+  const meta = await metaRes.json();
+
+  const mediaRes = await fetch(
+    `${DRIVE_FILES_API}/${encodeURIComponent(targetFileId)}?alt=media`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!mediaRes.ok) {
+    const errText = await mediaRes.text().catch(() => '');
+    throw new Error(
+      `선택한 프로젝트 내용을 내려받지 못했습니다: ${errText || mediaRes.status}`
+    );
+  }
+
+  const rawText = await mediaRes.text();
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('저장된 프로젝트 JSON 형식이 올바르지 않습니다.');
+  }
+
+  const snapshot =
+    parsed?.snapshot && typeof parsed.snapshot === 'object'
+      ? parsed.snapshot
+      : parsed;
+
+  return {
+    notFound: false as const,
+    data: {
+      success: true,
+      fileId: meta.id,
+      fileName: meta.name,
+      modifiedTime: meta.modifiedTime,
+      projectTitle:
+        parsed?.projectTitle ||
+        snapshot?.selectedSeriesTitle ||
+        snapshot?.title ||
+        meta.name?.replace(/_workspace\.json$/i, '') ||
+        '무제',
+      savedAt: parsed?.savedAt || meta.modifiedTime || '',
+      snapshot,
+    },
+  };
 }
 
 export async function GET(req: NextRequest) {
   try {
-    const rawProjectKey = String(
-      req.nextUrl.searchParams.get('projectKey') || ''
-    ).trim();
-
-    if (!rawProjectKey) {
-      return NextResponse.json(
-        { success: false, error: 'projectKey가 필요합니다.' },
-        { status: 400 }
-      );
-    }
-
-    const safeKey = sanitizeKey(rawProjectKey);
-    const fileName = `studio_v1_project_${safeKey}.json`;
-    const knownRootId = req.nextUrl.searchParams.get('rootFolderId')?.trim();
-    const knownProjectId = req.nextUrl.searchParams.get('projectFolderId')?.trim();
-
-    const initialToken =
-      req.nextUrl.searchParams.get('accessToken')?.trim() || getAccessToken(req);
-    const { accessToken, refreshedToken } = await refreshAccessTokenIfNeeded(
-      req,
-      initialToken
-    );
-
-    if (!accessToken) {
+    const { token, refreshedToken } = await getValidDriveToken(req);
+    if (!token) {
       return NextResponse.json(
         {
           success: false,
           needAuth: true,
-          error: '구글 드라이브 인증 토큰이 없습니다. 다시 연결해 주세요.',
+          authUrl: '/api/drive/auth',
+          error: '구글 드라이브 로그인이 필요합니다.',
         },
         { status: 401 }
       );
     }
 
-    const tokenScope = accessToken.slice(0, 14);
-    const rootFolderId = await findExistingRootFolder(
-      accessToken,
-      `root:${tokenScope}`,
-      knownRootId
-    );
-    const projectFolderId = await findExistingProjectFolder(
-      accessToken,
-      rawProjectKey,
-      `proj:${tokenScope}:${rawProjectKey}`,
-      knownProjectId,
-      rootFolderId
-    );
+    const fileId = req.nextUrl.searchParams.get('fileId')?.trim() || '';
+    const projectKey =
+      req.nextUrl.searchParams.get('projectKey')?.trim() ||
+      req.nextUrl.searchParams.get('projectId')?.trim() ||
+      '';
 
-    // 1. 프로젝트 폴더 내부 우선 조회, 없으면 전체 드라이브 내 동일 파일명 폴백 조회
-    const folderClause = projectFolderId
-      ? ` and '${escapeDriveQuery(projectFolderId)}' in parents`
-      : '';
-    const q = encodeURIComponent(
-      `name = '${escapeDriveQuery(fileName)}'${folderClause} and trashed = false`
-    );
-    let searchRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,parents)&orderBy=modifiedTime desc&spaces=drive`,
+    if (fileId || projectKey) {
+      const loaded = await loadSingleProjectSnapshot(token, {
+        fileId,
+        projectKey,
+      });
+      if (loaded.notFound) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: '해당 프로젝트를 구글 드라이브에서 찾지 못했습니다.',
+          },
+          { status: 404 }
+        );
+      }
+      const res = NextResponse.json(loaded.data);
+      return attachRefreshedCookie(res, req, refreshedToken);
+    }
+
+    const projects = await listWorkspaceProjects(token);
+    const res = NextResponse.json({
+      success: true,
+      parentFolderName: ROOT_APP_FOLDER_NAME,
+      projects,
+    });
+    return attachRefreshedCookie(res, req, refreshedToken);
+  } catch (err: any) {
+    console.error('[api/drive/load] GET 오류:', err);
+    return NextResponse.json(
       {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
+        success: false,
+        error: '구글 드라이브 프로젝트 조회 중 오류가 발생했습니다.',
+        detail: err?.message || String(err),
+      },
+      { status: 500 }
     );
+  }
+}
 
-    if (!searchRes.ok) {
-      const errText = await searchRes.text();
-      return NextResponse.json(
-        { success: false, error: `드라이브 조회 실패: ${errText}` },
-        { status: searchRes.status }
-      );
-    }
-
-    let searchJson = (await searchRes.json()) as {
-      files?: Array<{ id: string; name: string; modifiedTime?: string; parents?: string[] }>;
-    };
-    let file = searchJson.files?.[0];
-
-    if (!file?.id && projectFolderId) {
-      const fallbackQ = encodeURIComponent(
-        `name = '${escapeDriveQuery(fileName)}' and trashed = false`
-      );
-      searchRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${fallbackQ}&fields=files(id,name,modifiedTime,parents)&orderBy=modifiedTime desc&spaces=drive`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }
-      );
-      if (searchRes.ok) {
-        searchJson = (await searchRes.json()) as {
-          files?: Array<{ id: string; name: string; modifiedTime?: string; parents?: string[] }>;
-        };
-        file = searchJson.files?.[0];
-      }
-    }
-
-    if (!file?.id) {
+export async function POST(req: NextRequest) {
+  try {
+    const { token, refreshedToken } = await getValidDriveToken(req);
+    if (!token) {
       return NextResponse.json(
         {
           success: false,
-          error: `해당 프로젝트키(${rawProjectKey})로 저장된 구글 드라이브 파일이 없습니다.`,
+          needAuth: true,
+          authUrl: '/api/drive/auth',
+          error: '구글 드라이브 로그인이 필요합니다.',
+        },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const fileId = String(body?.fileId || '').trim();
+    const projectKey = String(
+      body?.projectKey || body?.projectId || body?.projectTitle || ''
+    ).trim();
+
+    if (!fileId && !projectKey) {
+      const projects = await listWorkspaceProjects(token);
+      const res = NextResponse.json({
+        success: true,
+        parentFolderName: ROOT_APP_FOLDER_NAME,
+        projects,
+      });
+      return attachRefreshedCookie(res, req, refreshedToken);
+    }
+
+    const loaded = await loadSingleProjectSnapshot(token, {
+      fileId,
+      projectKey,
+    });
+    if (loaded.notFound) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: '해당 프로젝트를 구글 드라이브에서 찾지 못했습니다.',
         },
         { status: 404 }
       );
     }
 
-    const contentRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
-    );
-
-    if (!contentRes.ok) {
-      const errText = await contentRes.text();
-      return NextResponse.json(
-        { success: false, error: `파일 내용 읽기 실패: ${errText}` },
-        { status: contentRes.status }
-      );
-    }
-
-    const parsed = (await contentRes.json()) as {
-      projectKey?: string;
-      rootFolderId?: string;
-      projectFolderId?: string;
-      updatedAt?: string;
-      bundle?: Record<string, unknown>;
-    };
-
-    const bundle =
-      parsed.bundle && typeof parsed.bundle === 'object'
-        ? parsed.bundle
-        : (parsed as Record<string, unknown>);
-
-    const resolvedRootId = rootFolderId || parsed.rootFolderId || null;
-    const resolvedProjectId =
-      projectFolderId || parsed.projectFolderId || file.parents?.[0] || null;
-
-    const response = NextResponse.json({
-      success: true,
-      projectKey: rawProjectKey,
-      rootFolderId: resolvedRootId,
-      projectFolderId: resolvedProjectId,
-      fileId: file.id,
-      fileName: file.name,
-      updatedAt: parsed.updatedAt || file.modifiedTime || null,
-      bundle,
-      data: bundle,
-    });
-
-    if (refreshedToken) {
-      response.cookies.set('nstudio_gdrive_access', refreshedToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: true,
-        path: '/',
-      });
-    }
-
-    return response;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : '알 수 없는 오류';
+    const res = NextResponse.json(loaded.data);
+    return attachRefreshedCookie(res, req, refreshedToken);
+  } catch (err: any) {
+    console.error('[api/drive/load] POST 오류:', err);
     return NextResponse.json(
-      { success: false, error: `일괄 불러오기 중 오류: ${message}` },
+      {
+        success: false,
+        error: '구글 드라이브 프로젝트 불러오기 중 오류가 발생했습니다.',
+        detail: err?.message || String(err),
+      },
       { status: 500 }
     );
   }
