@@ -4,31 +4,6 @@ export const runtime = 'edge';
 
 type TierKey = 'FLASH' | 'PRO' | 'ULTRA';
 
-interface GeminiErrorPayload {
-  message?: string;
-}
-
-interface GeminiPart {
-  text?: string;
-}
-
-interface GeminiCandidate {
-  content?: {
-    parts?: GeminiPart[];
-  };
-}
-
-interface GeminiGenerateResponse {
-  error?: GeminiErrorPayload;
-  candidates?: GeminiCandidate[];
-}
-
-interface GenerateRequestBody {
-  step?: string;
-  tier?: string;
-  payload?: Record<string, any>;
-}
-
 const TIER_MODEL_MAP: Record<TierKey, string> = {
   FLASH: 'gemini-3.5-flash',
   PRO: 'gemini-3.8-flash',
@@ -43,7 +18,19 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
+// Cloudflare 프록시 100초(524) 차단 방지를 위해 전체 API 실행 예산을 85초로 제한
+const MAX_TOTAL_BUDGET_MS = 85000;
+
 let roundRobinCursor = 0;
+
+class GeminiApiError extends Error {
+  httpStatus: number;
+  constructor(message: string, httpStatus = 500) {
+    super(message);
+    this.name = 'GeminiApiError';
+    this.httpStatus = httpStatus;
+  }
+}
 
 function cleanToken(raw: unknown): string {
   if (!raw) return '';
@@ -129,30 +116,149 @@ function getOrderedApiKeys(apiKeys: string[]): string[] {
   return [...apiKeys.slice(start), ...apiKeys.slice(0, start)];
 }
 
+function isAuthKeyError(status: number, message: string): boolean {
+  const lower = (message || '').toLowerCase();
+  return (
+    status === 401 ||
+    status === 403 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('permission_denied')
+  );
+}
+
 function isRetryableKeyError(status: number, message: string): boolean {
   const lower = (message || '').toLowerCase();
   return (
+    status === 408 ||
     status === 429 ||
     status === 500 ||
     status === 502 ||
     status === 503 ||
     status === 504 ||
+    status === 529 ||
+    lower.includes('high demand') ||
+    lower.includes('spikes in demand') ||
+    lower.includes('try again') ||
+    lower.includes('temporary') ||
+    lower.includes('temporarily') ||
     lower.includes('quota') ||
     lower.includes('rate limit') ||
     lower.includes('resource_exhausted') ||
-    lower.includes('api_key_invalid') ||
     lower.includes('overloaded') ||
-    lower.includes('unavailable')
+    lower.includes('unavailable') ||
+    lower.includes('deadline_exceeded') ||
+    lower.includes('timeout')
   );
 }
 
-function extractTextFromGeminiResponse(json: GeminiGenerateResponse | null): string {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getRetryDelayMs(
+  retryAfterHeader: string | null,
+  roundIndex: number,
+  isSameKeyNext: boolean
+): number {
+  const parsedSec = Number(retryAfterHeader);
+  if (Number.isFinite(parsedSec) && parsedSec > 0) {
+    return Math.min(5000, Math.max(400, Math.floor(parsedSec * 1000)));
+  }
+
+  if (!isSameKeyNext) {
+    return 250 + Math.floor(Math.random() * 200);
+  }
+
+  const base = Math.min(4000, 800 * Math.pow(2, roundIndex));
+  return base + Math.floor(Math.random() * 350);
+}
+
+function extractTextFromGeminiResponse(json: any): string {
   const parts = json?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
   return parts
-    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+    .map((p: any) =>
+      typeof p?.text === 'string' && p?.thought !== true ? p.text : ''
+    )
     .join('')
     .trim();
+}
+
+async function readGeminiSseText(
+  res: Response,
+  onChunkActivity: () => void
+): Promise<{ text: string; finishReason: string }> {
+  if (!res.body) {
+    throw new Error('모델 응답 스트림 본문이 비어 있습니다.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let fullText = '';
+  let finishReason = '';
+  let streamErrorMsg = '';
+  let streamErrorCode = 500;
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const jsonStr = line.slice(5).trim();
+    if (!jsonStr || jsonStr === '[DONE]') return;
+
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (parsed?.error?.message) {
+        streamErrorMsg = String(parsed.error.message);
+        streamErrorCode = Number(parsed.error.code || 500);
+        return;
+      }
+      const candidate = parsed?.candidates?.[0];
+      if (candidate?.finishReason) {
+        finishReason = String(candidate.finishReason);
+      }
+      const parts = candidate?.content?.parts;
+      if (Array.isArray(parts)) {
+        for (const p of parts) {
+          if (typeof p?.text === 'string' && p?.thought !== true) {
+            fullText += p.text;
+          }
+        }
+      }
+    } catch {
+      // 분할 수신된 라인은 무시
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      onChunkActivity();
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) {
+        processLine(line);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (streamErrorMsg) {
+    throw new GeminiApiError(sanitizeErrorText(streamErrorMsg), streamErrorCode);
+  }
+
+  return { text: fullText.trim(), finishReason };
 }
 
 function parseJsonSafe(raw: string): any {
@@ -182,103 +288,258 @@ function sanitizeErrorText(raw: unknown): string {
 
 async function callGeminiTextWithPool(params: {
   apiKeys: string[];
+  tier: TierKey;
   model: string;
   systemPrompt: string;
   userPrompt: string;
   maxOutputTokens: number;
   jsonMode?: boolean;
 }) {
-  const orderedKeys = getOrderedApiKeys(params.apiKeys);
-  let lastError: Error | null = null;
+  const orderedKeys = getOrderedApiKeys(params.apiKeys).filter(Boolean);
+  if (orderedKeys.length === 0) {
+    throw new GeminiApiError('사용 가능한 Gemini API 키가 없습니다.', 400);
+  }
+
   const safeModel = cleanModelName(params.model, TIER_MODEL_MAP.FLASH);
-  const endpoint = `${GEMINI_API_BASE}${encodeURIComponent(safeModel)}:generateContent`;
+  const encodedModel = encodeURIComponent(safeModel);
+  const streamEndpoint = `${GEMINI_API_BASE}${encodedModel}:streamGenerateContent?alt=sse`;
+  const unaryEndpoint = `${GEMINI_API_BASE}${encodedModel}:generateContent`;
+  new URL(streamEndpoint);
 
-  new URL(endpoint);
+  const startTime = Date.now();
+  const maxRounds = orderedKeys.length === 1 ? 3 : 2;
+  const maxAttempts = orderedKeys.length === 1 ? 3 : Math.min(orderedKeys.length * 2, 6);
+  const invalidKeyIndexes = new Set<number>();
 
-  for (let idx = 0; idx < orderedKeys.length; idx++) {
-    const key = cleanToken(orderedKeys[idx]);
-    if (!key) continue;
+  let attemptCount = 0;
+  let lastError: GeminiApiError | null = null;
+  let useUnaryFallback = false;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
+  for (let round = 0; round < maxRounds; round++) {
+    for (let idx = 0; idx < orderedKeys.length; idx++) {
+      if (invalidKeyIndexes.has(idx)) continue;
+      if (attemptCount >= maxAttempts) break;
 
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': key,
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: params.systemPrompt }],
+      const elapsed = Date.now() - startTime;
+      const remainingMs = MAX_TOTAL_BUDGET_MS - elapsed;
+      if (remainingMs < 4000) break;
+
+      const key = orderedKeys[idx];
+      attemptCount += 1;
+
+      const activeKeyCount = orderedKeys.length - invalidKeyIndexes.size;
+      const isSingleActiveKey = activeKeyCount <= 1;
+
+      // 키가 여러 개일 때는 첫 응답(TTFB) 정체 키를 42초(FLASH는 28초)에 조기 차단해 다음 키로 넘김
+      // 단일 키일 때는 남은 전체 예산(최대 83초)까지 대기 허용
+      const firstByteLimitMs = isSingleActiveKey
+        ? remainingMs - 500
+        : Math.min(params.tier === 'FLASH' ? 28000 : 42000, remainingMs - 500);
+
+      const chunkStallLimitMs = 25000;
+      const endpoint = useUnaryFallback ? unaryEndpoint : streamEndpoint;
+
+      const controller = new AbortController();
+      let timeoutReason: 'TTFB_TIMEOUT' | 'STALL_TIMEOUT' | 'BUDGET_TIMEOUT' =
+        'TTFB_TIMEOUT';
+
+      const hardCapTimer = setTimeout(() => {
+        timeoutReason = 'BUDGET_TIMEOUT';
+        controller.abort();
+      }, Math.max(1000, remainingMs - 400));
+
+      let activityTimer = setTimeout(() => {
+        timeoutReason = 'TTFB_TIMEOUT';
+        controller.abort();
+      }, Math.max(1000, firstByteLimitMs));
+
+      const refreshActivityTimer = () => {
+        clearTimeout(activityTimer);
+        const left = MAX_TOTAL_BUDGET_MS - (Date.now() - startTime) - 400;
+        if (left <= 0) return;
+        activityTimer = setTimeout(() => {
+          timeoutReason = 'STALL_TIMEOUT';
+          controller.abort();
+        }, Math.min(chunkStallLimitMs, left));
+      };
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key,
           },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: params.userPrompt }],
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: params.systemPrompt }],
             },
-          ],
-          generationConfig: {
-            temperature: 0.85,
-            maxOutputTokens: params.maxOutputTokens,
-            ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
-          },
-        }),
-      });
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: params.userPrompt }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.85,
+              maxOutputTokens: params.maxOutputTokens,
+              ...(params.jsonMode ? { responseMimeType: 'application/json' } : {}),
+            },
+          }),
+        });
 
-      const data = (await res.json().catch(() => null)) as GeminiGenerateResponse | null;
-      if (!res.ok) {
-        const apiErrMsg =
-          data?.error?.message ||
-          'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + safeModel + ')';
-        const err = new Error(sanitizeErrorText(apiErrMsg));
-        lastError = err;
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          const apiErrMsg = sanitizeErrorText(
+            data?.error?.message ||
+              'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + safeModel + ')'
+          );
 
-        if (idx < orderedKeys.length - 1 && isRetryableKeyError(res.status, apiErrMsg)) {
-          continue;
+          // 혹시 해당 매핑 모델이 streamGenerateContent 미지원(400/404) 응답 시 즉시 generateContent로 전환 재시도
+          if (
+            !useUnaryFallback &&
+            (res.status === 400 || res.status === 404) &&
+            apiErrMsg.toLowerCase().includes('stream')
+          ) {
+            useUnaryFallback = true;
+            attemptCount -= 1;
+            continue;
+          }
+
+          const err = new GeminiApiError(
+            `${apiErrMsg} [status=${res.status}, attempts=${attemptCount}/${maxAttempts}, keyLen=${key.length}]`,
+            res.status
+          );
+          lastError = err;
+
+          if (isAuthKeyError(res.status, apiErrMsg)) {
+            invalidKeyIndexes.add(idx);
+            const hasRemainingValidKey = orderedKeys.some(
+              (_, i) => !invalidKeyIndexes.has(i)
+            );
+            if (!hasRemainingValidKey) {
+              throw err;
+            }
+            continue;
+          }
+
+          if (isRetryableKeyError(res.status, apiErrMsg) && attemptCount < maxAttempts) {
+            const delayMs = getRetryDelayMs(
+              res.headers.get('retry-after'),
+              round,
+              isSingleActiveKey
+            );
+            if (MAX_TOTAL_BUDGET_MS - (Date.now() - startTime) - delayMs >= 5000) {
+              await sleep(delayMs);
+              continue;
+            }
+          }
+
+          throw err;
         }
-        throw err;
-      }
 
-      const text = extractTextFromGeminiResponse(data);
-      if (!text) {
-        const emptyErr = new Error(
-          '모델(' + safeModel + ')에서 빈 응답이 반환되었습니다.'
+        // 200 OK 응답 수신 성공: 스트림 또는 단일 JSON 파싱
+        let text = '';
+        let finishReason = '';
+
+        if (useUnaryFallback) {
+          const data = await res.json().catch(() => null);
+          text = extractTextFromGeminiResponse(data);
+          finishReason = String(data?.candidates?.[0]?.finishReason || '');
+        } else {
+          // 헤더가 도착했으므로 청크 대기 타임아웃으로 연장
+          refreshActivityTimer();
+          const streamResult = await readGeminiSseText(res, refreshActivityTimer);
+          text = streamResult.text;
+          finishReason = streamResult.finishReason;
+        }
+
+        if (!text) {
+          const reasonTag = finishReason ? `, finishReason=${finishReason}` : '';
+          const emptyErr = new GeminiApiError(
+            `모델(${safeModel})에서 반환된 본문이 비어 있습니다.${reasonTag} [attempts=${attemptCount}/${maxAttempts}]`,
+            502
+          );
+          lastError = emptyErr;
+          if (attemptCount < maxAttempts) {
+            const delayMs = getRetryDelayMs(null, round, isSingleActiveKey);
+            if (MAX_TOTAL_BUDGET_MS - (Date.now() - startTime) - delayMs >= 5000) {
+              await sleep(delayMs);
+              continue;
+            }
+          }
+          throw emptyErr;
+        }
+
+        return text;
+      } catch (err: any) {
+        if (err instanceof GeminiApiError) {
+          lastError = err;
+          if (
+            err.httpStatus === 400 ||
+            err.httpStatus === 404 ||
+            invalidKeyIndexes.size >= orderedKeys.length
+          ) {
+            throw err;
+          }
+          if (
+            isRetryableKeyError(err.httpStatus, err.message) &&
+            attemptCount < maxAttempts
+          ) {
+            const delayMs = getRetryDelayMs(null, round, isSingleActiveKey);
+            if (MAX_TOTAL_BUDGET_MS - (Date.now() - startTime) - delayMs >= 5000) {
+              await sleep(delayMs);
+              continue;
+            }
+          }
+          throw err;
+        }
+
+        const isAbort = err?.name === 'AbortError';
+        const abortDesc =
+          timeoutReason === 'BUDGET_TIMEOUT'
+            ? '전체 응답 제한 시간(85초)을 초과했습니다.'
+            : timeoutReason === 'STALL_TIMEOUT'
+            ? '스트림 수신 중 응답이 정체되어 중단되었습니다.'
+            : '첫 응답 대기 시간이 초과되었습니다.';
+
+        const baseMsg = sanitizeErrorText(
+          isAbort
+            ? `${params.tier}(${safeModel}) ${abortDesc} (HTTP 504 timeout)`
+            : err?.message || err
         );
-        lastError = emptyErr;
-        if (idx < orderedKeys.length - 1) {
+
+        const wrapped = new GeminiApiError(
+          `${baseMsg} [attempts=${attemptCount}/${maxAttempts}, keyLen=${key.length}]`,
+          isAbort ? 504 : 500
+        );
+        if (isAbort) wrapped.name = 'AbortError';
+        lastError = wrapped;
+
+        const timeRemaining = MAX_TOTAL_BUDGET_MS - (Date.now() - startTime);
+        // 키가 여분으로 남아있고 전체 예산이 충분할 때만 다음 키로 재시도
+        if (
+          attemptCount < maxAttempts &&
+          timeRemaining >= 12000 &&
+          (!isSingleActiveKey || !isAbort)
+        ) {
+          await sleep(isAbort ? 300 : 800);
           continue;
         }
-        throw emptyErr;
+        throw wrapped;
+      } finally {
+        clearTimeout(activityTimer);
+        clearTimeout(hardCapTimer);
       }
+    }
 
-      return text;
-    } catch (err: any) {
-      const baseMsg = sanitizeErrorText(err?.message || err);
-      const detailedMsg =
-        baseMsg +
-        ' [url=' +
-        endpoint +
-        ', keyLen=' +
-        key.length +
-        ', startsWithAIza=' +
-        key.startsWith('AIza') +
-        ']';
-      const cleanedErr = new Error(detailedMsg);
-      cleanedErr.name = err?.name || 'Error';
-      lastError = cleanedErr;
-      const isLast = idx === orderedKeys.length - 1;
-      if (isLast) {
-        throw cleanedErr;
-      }
-    } finally {
-      clearTimeout(timeoutId);
+    if (attemptCount >= maxAttempts || invalidKeyIndexes.size >= orderedKeys.length) {
+      break;
     }
   }
 
-  throw lastError || new Error('사용 가능한 Gemini API 키가 없습니다.');
+  throw lastError || new GeminiApiError('사용 가능한 Gemini API 키가 없습니다.', 500);
 }
 
 export async function POST(req: NextRequest) {
@@ -286,7 +547,7 @@ export async function POST(req: NextRequest) {
   let modelUsed = TIER_MODEL_MAP.FLASH;
 
   try {
-    const body = (await req.json().catch(() => ({}))) as GenerateRequestBody;
+    const body = await req.json().catch(() => ({}));
     const step = String(body?.step || '');
     const rawTier = String(body?.tier || 'FLASH').toUpperCase();
     tier = rawTier === 'PRO' || rawTier === 'ULTRA' ? rawTier : 'FLASH';
@@ -317,6 +578,7 @@ export async function POST(req: NextRequest) {
       const totalChapters = Number(payload.totalChapters || 30);
       const raw = await callGeminiTextWithPool({
         apiKeys,
+        tier,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: true,
@@ -348,6 +610,7 @@ export async function POST(req: NextRequest) {
     if (step === 'WORLD_CHAR_PACKAGES') {
       const raw = await callGeminiTextWithPool({
         apiKeys,
+        tier,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: true,
@@ -377,6 +640,7 @@ export async function POST(req: NextRequest) {
     if (step === 'SERIES_TITLES') {
       const raw = await callGeminiTextWithPool({
         apiKeys,
+        tier,
         model: modelUsed,
         maxOutputTokens: 1024,
         jsonMode: true,
@@ -406,6 +670,7 @@ export async function POST(req: NextRequest) {
       const chNum = Number(payload.chapterNumber || 1);
       const text = await callGeminiTextWithPool({
         apiKeys,
+        tier,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: false,
@@ -442,6 +707,7 @@ export async function POST(req: NextRequest) {
     if (step === 'STORYBOARD') {
       const raw = await callGeminiTextWithPool({
         apiKeys,
+        tier,
         model: modelUsed,
         maxOutputTokens: maxTokens,
         jsonMode: true,
@@ -476,9 +742,12 @@ export async function POST(req: NextRequest) {
     );
   } catch (err: any) {
     const isAbort = err?.name === 'AbortError';
+    const httpStatus =
+      err instanceof GeminiApiError ? err.httpStatus : isAbort ? 504 : 500;
     const rawMsg = isAbort
-      ? tier + '(' + modelUsed + ') 응답 대기 시간이 초과되었습니다.'
-      : err?.message || tier + '(' + modelUsed + ') 생성 처리 중 오류가 발생했습니다.';
+      ? err?.message ||
+        `${tier}(${modelUsed}) 응답 대기 시간이 초과되었습니다. (HTTP 504 timeout)`
+      : err?.message || `${tier}(${modelUsed}) 생성 처리 중 오류가 발생했습니다.`;
     const message = sanitizeErrorText(rawMsg);
 
     return NextResponse.json(
@@ -487,9 +756,9 @@ export async function POST(req: NextRequest) {
         tier,
         modelUsed,
         error: message,
-        detail: 'tier=' + tier + ', model=' + modelUsed,
+        detail: `tier=${tier}, model=${modelUsed}, status=${httpStatus}${isAbort ? ', timeout=true' : ''}`,
       },
-      { status: isAbort ? 504 : 500 }
+      { status: httpStatus }
     );
   }
 }
