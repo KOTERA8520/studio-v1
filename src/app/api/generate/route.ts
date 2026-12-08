@@ -56,7 +56,7 @@ function parseKeyList(raw: unknown): string[] {
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
-    const ctx = (globalThis as Record<symbol, any>)[
+    const ctx = (globalThis as any)[
       Symbol.for('__cloudflare-request-context__')
     ];
     if (ctx && ctx.env && typeof ctx.env === 'object') {
@@ -208,7 +208,7 @@ async function readGeminiSseText(
     if (!jsonStr || jsonStr === '[DONE]') return;
 
     try {
-      const parsed = JSON.parse(jsonStr);
+      const parsed: any = JSON.parse(jsonStr);
       if (parsed?.error?.message) {
         streamErrorMsg = String(parsed.error.message);
         streamErrorCode = Number(parsed.error.code || 500);
@@ -330,8 +330,6 @@ async function callGeminiTextWithPool(params: {
       const activeKeyCount = orderedKeys.length - invalidKeyIndexes.size;
       const isSingleActiveKey = activeKeyCount <= 1;
 
-      // 키가 여러 개일 때는 첫 응답(TTFB) 정체 키를 42초(FLASH는 28초)에 조기 차단해 다음 키로 넘김
-      // 단일 키일 때는 남은 전체 예산(최대 83초)까지 대기 허용
       const firstByteLimitMs = isSingleActiveKey
         ? remainingMs - 500
         : Math.min(params.tier === 'FLASH' ? 28000 : 42000, remainingMs - 500);
@@ -340,16 +338,17 @@ async function callGeminiTextWithPool(params: {
       const endpoint = useUnaryFallback ? unaryEndpoint : streamEndpoint;
 
       const controller = new AbortController();
-      let timeoutReason: 'TTFB_TIMEOUT' | 'STALL_TIMEOUT' | 'BUDGET_TIMEOUT' =
-        'TTFB_TIMEOUT';
+      const timeoutState: {
+        reason: 'TTFB_TIMEOUT' | 'STALL_TIMEOUT' | 'BUDGET_TIMEOUT';
+      } = { reason: 'TTFB_TIMEOUT' };
 
-      const hardCapTimer = setTimeout(() => {
-        timeoutReason = 'BUDGET_TIMEOUT';
+      const hardCapTimer: ReturnType<typeof setTimeout> = setTimeout(() => {
+        timeoutState.reason = 'BUDGET_TIMEOUT';
         controller.abort();
       }, Math.max(1000, remainingMs - 400));
 
-      let activityTimer = setTimeout(() => {
-        timeoutReason = 'TTFB_TIMEOUT';
+      let activityTimer: ReturnType<typeof setTimeout> = setTimeout(() => {
+        timeoutState.reason = 'TTFB_TIMEOUT';
         controller.abort();
       }, Math.max(1000, firstByteLimitMs));
 
@@ -358,7 +357,7 @@ async function callGeminiTextWithPool(params: {
         const left = MAX_TOTAL_BUDGET_MS - (Date.now() - startTime) - 400;
         if (left <= 0) return;
         activityTimer = setTimeout(() => {
-          timeoutReason = 'STALL_TIMEOUT';
+          timeoutState.reason = 'STALL_TIMEOUT';
           controller.abort();
         }, Math.min(chunkStallLimitMs, left));
       };
@@ -390,13 +389,12 @@ async function callGeminiTextWithPool(params: {
         });
 
         if (!res.ok) {
-          const data = await res.json().catch(() => null);
+          const data: any = await res.json().catch(() => null);
           const apiErrMsg = sanitizeErrorText(
             data?.error?.message ||
               'Gemini API 오류 (HTTP ' + res.status + ', 모델: ' + safeModel + ')'
           );
 
-          // 혹시 해당 매핑 모델이 streamGenerateContent 미지원(400/404) 응답 시 즉시 generateContent로 전환 재시도
           if (
             !useUnaryFallback &&
             (res.status === 400 || res.status === 404) &&
@@ -439,16 +437,14 @@ async function callGeminiTextWithPool(params: {
           throw err;
         }
 
-        // 200 OK 응답 수신 성공: 스트림 또는 단일 JSON 파싱
         let text = '';
         let finishReason = '';
 
         if (useUnaryFallback) {
-          const data = await res.json().catch(() => null);
+          const data: any = await res.json().catch(() => null);
           text = extractTextFromGeminiResponse(data);
           finishReason = String(data?.candidates?.[0]?.finishReason || '');
         } else {
-          // 헤더가 도착했으므로 청크 대기 타임아웃으로 연장
           refreshActivityTimer();
           const streamResult = await readGeminiSseText(res, refreshActivityTimer);
           text = streamResult.text;
@@ -498,9 +494,9 @@ async function callGeminiTextWithPool(params: {
 
         const isAbort = err?.name === 'AbortError';
         const abortDesc =
-          timeoutReason === 'BUDGET_TIMEOUT'
+          timeoutState.reason === 'BUDGET_TIMEOUT'
             ? '전체 응답 제한 시간(85초)을 초과했습니다.'
-            : timeoutReason === 'STALL_TIMEOUT'
+            : timeoutState.reason === 'STALL_TIMEOUT'
             ? '스트림 수신 중 응답이 정체되어 중단되었습니다.'
             : '첫 응답 대기 시간이 초과되었습니다.';
 
@@ -518,7 +514,6 @@ async function callGeminiTextWithPool(params: {
         lastError = wrapped;
 
         const timeRemaining = MAX_TOTAL_BUDGET_MS - (Date.now() - startTime);
-        // 키가 여분으로 남아있고 전체 예산이 충분할 때만 다음 키로 재시도
         if (
           attemptCount < maxAttempts &&
           timeRemaining >= 12000 &&
@@ -547,7 +542,7 @@ export async function POST(req: NextRequest) {
   let modelUsed = TIER_MODEL_MAP.FLASH;
 
   try {
-    const body = await req.json().catch(() => ({}));
+    const body: any = await req.json().catch(() => ({}));
     const step = String(body?.step || '');
     const rawTier = String(body?.tier || 'FLASH').toUpperCase();
     tier = rawTier === 'PRO' || rawTier === 'ULTRA' ? rawTier : 'FLASH';
