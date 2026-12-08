@@ -4388,7 +4388,7 @@ export default function OneStopStudioPage() {
                         )}
                       </div>
 
-                      <p className="text-slate-300 leading-relaxed">{sb.narration}</p>
+                      <p className="text-slate-300 leading-relaxed">{(sb as StoryboardItem & { narration?: string }).narration}</p>
                       <p className="text-[11px] text-slate-400 italic">연출: {sb.visualPrompt}</p>
 
                       {sb.referenceImageUrl ? (
