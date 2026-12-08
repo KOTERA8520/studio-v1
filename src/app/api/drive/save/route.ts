@@ -6,6 +6,33 @@ export const runtime = 'edge';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const ROOT_APP_FOLDER_NAME = '엔스튜디오';
 
+interface GoogleRefreshResponse {
+  access_token?: string;
+}
+
+interface DriveFileMeta {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+  createdTime?: string;
+  parents?: string[];
+}
+
+interface DriveFileListResponse {
+  files?: DriveFileMeta[];
+}
+
+interface DriveProjectPayload {
+  projectTitle?: string;
+  savedAt?: string;
+  fileLabel?: string;
+  snapshot?: Record<string, any>;
+  selectedSeriesTitle?: string;
+  title?: string;
+  currentChapter?: number;
+  outlineList?: unknown[];
+}
+
 function escapeDriveQueryValue(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
@@ -34,7 +61,7 @@ async function refreshAccessToken(refreshToken: string): Promise<string | null> 
   });
 
   if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
+  const data = (await res.json().catch(() => null)) as GoogleRefreshResponse | null;
   return data?.access_token || null;
 }
 
@@ -102,7 +129,7 @@ async function findRootAppFolderId(token: string): Promise<string | null> {
     }
   );
   if (!res.ok) return null;
-  const json = await res.json().catch(() => null);
+  const json = (await res.json().catch(() => null)) as DriveFileListResponse | null;
   const files = Array.isArray(json?.files) ? json.files : [];
   return files[0]?.id || null;
 }
@@ -164,7 +191,7 @@ export async function GET(req: NextRequest) {
           { status: metaRes.status }
         );
       }
-      const meta = await metaRes.json();
+      const meta = (await metaRes.json()) as DriveFileMeta;
 
       const mediaRes = await fetch(
         `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`,
@@ -183,9 +210,9 @@ export async function GET(req: NextRequest) {
       }
 
       const rawText = await mediaRes.text();
-      let parsed: any = null;
+      let parsed: DriveProjectPayload | null = null;
       try {
-        parsed = JSON.parse(rawText);
+        parsed = JSON.parse(rawText) as DriveProjectPayload;
       } catch {
         return NextResponse.json(
           {
@@ -196,9 +223,10 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const snapshot = parsed?.snapshot && typeof parsed.snapshot === 'object'
-        ? parsed.snapshot
-        : parsed;
+      const snapshot =
+        parsed?.snapshot && typeof parsed.snapshot === 'object'
+          ? parsed.snapshot
+          : parsed || {};
 
       const res = NextResponse.json({
         success: true,
@@ -233,7 +261,9 @@ export async function GET(req: NextRequest) {
       `${DRIVE_FILES_API}?q=${subQ}&fields=files(id,name,modifiedTime,createdTime)&orderBy=modifiedTime desc&pageSize=100`,
       { headers: { Authorization: `Bearer ${token}` } }
     );
-    const subJson = subRes.ok ? await subRes.json().catch(() => null) : null;
+    const subJson = subRes.ok
+      ? ((await subRes.json().catch(() => null)) as DriveFileListResponse | null)
+      : null;
     const folders: Array<{ id: string; name: string; modifiedTime?: string }> =
       Array.isArray(subJson?.files) ? subJson.files : [];
 
@@ -244,7 +274,9 @@ export async function GET(req: NextRequest) {
       `${DRIVE_FILES_API}?q=${jsonQ}&fields=files(id,name,modifiedTime,parents)&orderBy=modifiedTime desc&pageSize=100`,
       { headers: { Authorization: `Bearer ${token}` } }
     );
-    const allFilesJson = allFilesRes.ok ? await allFilesRes.json().catch(() => null) : null;
+    const allFilesJson = allFilesRes.ok
+      ? ((await allFilesRes.json().catch(() => null)) as DriveFileListResponse | null)
+      : null;
     const allWorkspaceFiles: Array<{
       id: string;
       name: string;
@@ -255,13 +287,15 @@ export async function GET(req: NextRequest) {
     const folderIdSet = new Set(folders.map((f) => f.id));
     const folderNameById = new Map(folders.map((f) => [f.id, f.name]));
 
-    const candidateFiles = allWorkspaceFiles.filter((f) =>
-      Array.isArray(f.parents) && f.parents.some((pid) => folderIdSet.has(pid))
+    const candidateFiles = allWorkspaceFiles.filter(
+      (f) =>
+        Array.isArray(f.parents) && f.parents.some((pid) => folderIdSet.has(pid))
     );
 
     const projectItems = await Promise.all(
       candidateFiles.map(async (file) => {
-        const matchedFolderId = file.parents?.find((pid) => folderIdSet.has(pid)) || '';
+        const matchedFolderId =
+          file.parents?.find((pid) => folderIdSet.has(pid)) || '';
         const folderName =
           folderNameById.get(matchedFolderId) ||
           file.name.replace(/_workspace\.json$/i, '') ||
@@ -279,7 +313,9 @@ export async function GET(req: NextRequest) {
             { headers: { Authorization: `Bearer ${token}` } }
           );
           if (contentRes.ok) {
-            const parsed = await contentRes.json().catch(() => null);
+            const parsed = (await contentRes
+              .json()
+              .catch(() => null)) as DriveProjectPayload | null;
             const snap = parsed?.snapshot || parsed || {};
             projectTitle =
               parsed?.projectTitle ||
@@ -315,7 +351,9 @@ export async function GET(req: NextRequest) {
     );
 
     projectItems.sort((a, b) =>
-      String(b.savedAt || b.modifiedTime).localeCompare(String(a.savedAt || a.modifiedTime))
+      String(b.savedAt || b.modifiedTime).localeCompare(
+        String(a.savedAt || a.modifiedTime)
+      )
     );
 
     const res = NextResponse.json({
