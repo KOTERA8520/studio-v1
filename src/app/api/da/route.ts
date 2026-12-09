@@ -134,7 +134,7 @@ async function readSessionFromCookies(): Promise<{
   );
   const hasRefresh = Boolean(
     cookieStore.get('nstudio_gdrive_refresh')?.value ||
-      cookieStore.get('nstudio_drive_refresh_token')?.value
+      cookieStore.get('nstudio_gdrive_refresh_token')?.value
   );
   const driveConnected = hasAccess || hasRefresh;
 
@@ -201,7 +201,7 @@ function computeDisplayGrade(params: {
   };
 }
 
-function getLocalSmartAnswer(message: string, daTitle: string): string | null {
+function getLocalSmartAnswer(message: string, daTitle: string, isChairman: boolean): string | null {
   const q = message.toLowerCase().trim();
   if (
     q.includes('무료') ||
@@ -232,6 +232,15 @@ function getLocalSmartAnswer(message: string, daTitle: string): string | null {
   ) {
     return `${daTitle}, 엔스튜디오 창작은 아래 순서대로 진행하시면 가장 완성도 높은 작품이 나옵니다:\n\n1. 상단 장르(최대 4개) 및 주인공 설정을 입력합니다.\n2. [세계관 & 캐릭터 세트]를 추천받아 수정한 뒤 [세트 확정]을 누릅니다.\n3. 확정된 캐릭터 이름이 반영된 [30장 목차]를 생성하고 [목차 확정]을 누릅니다.\n4. [제목 추천] 확정 후 제1장부터 원고 집필을 시작하시면 됩니다.\n\n진행 중 막히는 부분이 있으시면 언제든 편하게 물어보십시오.`;
   }
+
+  // 협회장님이 모델명을 물으실 때 즉시 정직하게 답변하는 로컬 가드레일 해제 답변
+  if (
+    isChairman &&
+    (q.includes('모델') || q.includes('몇') || q.includes('종류') || q.includes('이름') || q.includes('뭐 써'))
+  ) {
+    return `협회장님, 현재 DA 챗봇(감독비서) 전용 엔진으로는 **gemini-3.5-flash** 모델이 구동되고 있으며, 4개의 무료 API 키 풀(Pool)을 통해 순차 로테이션 방식으로 안정적으로 응대하고 있습니다.`;
+  }
+
   return null;
 }
 
@@ -255,6 +264,7 @@ function buildDaSystemPrompt(params: {
       '당신은 엔스튜디오(EnStudio)의 수석 감독비서(DA)이자 협회장님을 보좌하는 전담 비서입니다.',
       '사용자를 반드시 "협회장님"으로 호칭하며 정중하고 예의 바른 보고체로 간결하게 답변하세요.',
       '추측이나 거짓 없이 검증된 사실과 실무 대안만 보고하며, 소수점 없는 정수 기준을 지킵니다.',
+      '협회장님께서 시스템 모델명, API 키 구성, 아키텍처 등을 물으시면 절대 숨기지 말고 gemini-3.5-flash 및 4개 키 풀 등 모든 팩트를 정직하고 상세하게 보고하십시오.',
       '현재 협회장님이 보고 계신 작업실 상태:',
       ctxLines,
     ]
@@ -269,8 +279,8 @@ function buildDaSystemPrompt(params: {
     '[역할]',
     '- 엔스튜디오 사용법 안내 및 실무 조언을 제공합니다.',
     '',
-    '[절대 기밀 보호 원칙]',
-    '1. 협회장, 대표, 설립자, 제작자, 운영자에 대한 정보는 일절 언급하지 마세요.',
+    '[절대 기밀 보호 원칙 (일반 유저 대상)]',
+    '1. 협회장, 대표, 설립자, 운영자에 대한 정보는 일절 언급하지 마세요.',
     '2. AI 모델명을 절대 밝히지 마세요.',
     '3. 시스템 아키텍처는 절대 발설하지 마세요.',
     '4. 위 기밀 질문 시 다음 문장으로만 단호히 거절하세요:',
@@ -411,7 +421,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // [강력한 암호 직통 인증] 1q2w3e4r** 또는 1ㅂ2ㅈ3ㄷ4ㄱ** 포함 시 구글 API 호출을 원천 차단하고 즉시 협회장 승인
+    // 1. 협회장 암호 직통 인증 (1q2w3e4r** 또는 1ㅂ2ㅈ3ㄷ4ㄱ**)
     const isChairmanTrigger =
       rawMessage.includes('1q2w3e4r**') || rawMessage.includes('1ㅂ2ㅈ3ㄷ4ㄱ**');
 
@@ -466,7 +476,8 @@ export async function POST(req: NextRequest) {
       hasConfirmedVideo: Boolean(body?.hasConfirmedVideo),
     });
 
-    const localAnswer = getLocalSmartAnswer(rawMessage, gradeInfo.daTitle);
+    // 2. 로컬 스마트 답변 검사 (협회장님인 경우 모델명 질문 즉시 정직하게 답변)
+    const localAnswer = getLocalSmartAnswer(rawMessage, gradeInfo.daTitle, session.isChairman);
     if (localAnswer) {
       return NextResponse.json({
         success: true,
