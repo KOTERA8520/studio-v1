@@ -175,7 +175,8 @@ export async function GET(req: NextRequest) {
       maxAge,
     });
 
-    res.cookies.set('nstudio_user_name', nickname, {
+    // 한글 깨짐 방지를 위해 반드시 encodeURIComponent 적용
+    res.cookies.set('nstudio_user_name', encodeURIComponent(nickname), {
       httpOnly: true,
       secure: isSecure,
       sameSite: 'lax',
