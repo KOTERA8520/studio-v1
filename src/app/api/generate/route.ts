@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
@@ -17,7 +16,10 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
   ULTRA: 8192,
 };
 
-const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+// [미국 고정 리전 릴레이 적용] Cloudflare IP 차단을 우회하기 위한 Vercel 릴레이 터널 연동
+const GEMINI_API_BASE = 'https://gemini-relay-wine.vercel.app/api/gemini/v1beta/models/';
+
+// Cloudflare 프록시 100초(524) 차단 방지를 위해 전체 실행 예산을 85초로 제한
 const MAX_TOTAL_BUDGET_MS = 85000;
 
 let roundRobinCursor = 0;
@@ -65,86 +67,6 @@ function getCloudflareContextEnv(): Record<string, unknown> {
     // ignore
   }
   return {};
-}
-
-function readServerEnv(names: string[]): string {
-  const cfEnv = getCloudflareContextEnv();
-  for (const name of names) {
-    const val = cfEnv[name] ?? process.env[name];
-    if (typeof val === 'string' && val.trim()) {
-      return val.trim();
-    }
-  }
-  return '';
-}
-
-async function signChairmanToken(issuedAt: string, secret: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret) as BufferSource,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sig = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    enc.encode(`CHAIRMAN:${issuedAt}`) as BufferSource
-  );
-  const hex = Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return `${issuedAt}.${hex}`;
-}
-
-async function verifyChairmanToken(
-  token: string | undefined,
-  secret: string
-): Promise<boolean> {
-  if (!token || !secret) return false;
-  const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const [issuedAt, hex] = parts;
-  if (!issuedAt || !hex) return false;
-  const expected = await signChairmanToken(issuedAt, secret);
-  if (expected.length !== token.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) {
-    diff |= expected.charCodeAt(i) ^ token.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-async function canUseHighTiersOnServer(): Promise<{
-  allowed: boolean;
-  driveConnected: boolean;
-  isChairman: boolean;
-}> {
-  const cookieStore = await cookies();
-  const driveConnected = Boolean(
-    cookieStore.get('nstudio_gdrive_access')?.value ||
-      cookieStore.get('nstudio_drive_token')?.value ||
-      cookieStore.get('nstudio_gdrive_refresh')?.value ||
-      cookieStore.get('nstudio_drive_refresh_token')?.value
-  );
-
-  const signingSecret = readServerEnv([
-    'CHAIRMAN_COOKIE_SECRET',
-    'CHAIRMAN_PASSCODE',
-    'GOOGLE_CLIENT_SECRET',
-    'GDRIVE_CLIENT_SECRET',
-  ]);
-  const isChairman = await verifyChairmanToken(
-    cookieStore.get('nstudio_chairman_auth')?.value,
-    signingSecret
-  );
-
-  return {
-    allowed: driveConnected || isChairman,
-    driveConnected,
-    isChairman,
-  };
 }
 
 function collectServerApiKeys(): { keys: string[]; detectedEnvNames: string[] } {
@@ -636,7 +558,6 @@ export async function POST(req: NextRequest) {
     const maxTokens = TIER_TOKEN_LIMITS[tier];
     const payload = body?.payload || {};
 
-    // 비로그인 유저 PRO·ULTRA 서버단 차단 (구글 작업실 입장 또는 협회장 인증 시 허용)
     if (tier === 'PRO' || tier === 'ULTRA') {
       const authStatus = await canUseHighTiersOnServer();
       if (!authStatus.allowed) {
@@ -645,7 +566,7 @@ export async function POST(req: NextRequest) {
             success: false,
             tier,
             modelUsed,
-            error: `${tier} 모드는 상단 [스튜디오 작업실 입장하기] 후 이용하실 수 있습니다. (비로그인 상태에서는 FLASH 모드만 이용 가능합니다.)`,
+            error: `${tier} 모드는 상단 [스튜디오 작업실 입장하기]를 통해 입장하신 후 이용하실 수 있습니다. (비로그인 상태에서는 FLASH 모드만 이용 가능합니다.)`,
             detail: `tier=${tier}, auth_required=true`,
           },
           { status: 403 }
