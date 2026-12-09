@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
+import DaChatWidget from '@/components/DaChatWidget';
 
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const TOTAL_CHAPTERS = 30;
@@ -1067,10 +1068,14 @@ export default function OneStopStudioPage() {
       charName: '',
     });
 
-  const [driveConnected, setDriveConnected] = useState(false);
+const [driveConnected, setDriveConnected] = useState(false);
+  const [driveUserName, setDriveUserName] = useState('');
+  const [isChairman, setIsChairman] = useState(false);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
   const [driveNotice, setDriveNotice] = useState('');
   const [lastDriveSavedLabel, setLastDriveSavedLabel] = useState('');
+  const [generatingNovelChapter, setGeneratingNovelChapter] = useState<number | null>(null);
+  const [generatingNovelTier, setGeneratingNovelTier] = useState<ModelTier | null>(null);
 
   const [isDriveListModalOpen, setIsDriveListModalOpen] = useState(false);
   const [isDriveListLoading, setIsDriveListLoading] = useState(false);
@@ -1167,9 +1172,78 @@ export default function OneStopStudioPage() {
     driveConnectedRef.current = driveConnected;
   }, [driveConnected]);
 
-  const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
+const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     ([chNum, entry]) => Number(chNum) >= 1 && Boolean(entry?.confirmed)
   );
+
+  const hasConfirmedVideo = Object.values(videoClipsByScene).some(
+    (clips) =>
+      Array.isArray(clips) && clips.some((c) => c.status === 'COMPLETED')
+  );
+
+  const canUseHighTiers = driveConnected || isChairman;
+
+  const userGradeInfo = (() => {
+    if (isChairman) {
+      return {
+        badgeText: '협회장님 (총감독)',
+        daTitle: '협회장님',
+      };
+    }
+    if (!driveConnected) {
+      return {
+        badgeText: '',
+        daTitle: '유저님',
+      };
+    }
+    const nameStr = (driveUserName || '작업자').trim();
+    if (hasConfirmedVideo) {
+      return {
+        badgeText: `${nameStr} 감독님`,
+        daTitle: `${nameStr} 감독님`,
+      };
+    }
+    if (hasConfirmedChapter1OrMore) {
+      return {
+        badgeText: `${nameStr} 작가님`,
+        daTitle: `${nameStr} 작가님`,
+      };
+    }
+    return {
+      badgeText: `${nameStr} 회원님`,
+      daTitle: `${nameStr} 회원님`,
+    };
+  })();
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/da', {
+          method: 'GET',
+          credentials: 'include',
+        });
+        if (!res.ok || cancelled) return;
+        const json: any = await res.json().catch(() => null);
+        if (!json?.success || cancelled) return;
+        const srvDrive = Boolean(json.driveConnected);
+        const srvName = String(json.userName || '');
+        const srvChair = Boolean(json.isChairman);
+        setDriveConnected(srvDrive);
+        driveConnectedRef.current = srvDrive;
+        setDriveUserName(srvName);
+        setIsChairman(srvChair);
+        if (!srvDrive && !srvChair) {
+          setSelectedTier('FLASH');
+        }
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const hydrateEditorFromProject = (proj: ProjectWorkspaceData) => {
     const norm = normalizeProjectData(proj);
@@ -1663,7 +1737,7 @@ export default function OneStopStudioPage() {
     }
   };
 
-  const handleSelectViewLayout = (mode: ViewLayoutMode) => {
+const handleSelectViewLayout = (mode: ViewLayoutMode) => {
     setViewLayout(mode);
     if (mode === 'SPLIT_2') {
       if (activeStage === 'NOVEL' && split2Pair === 'STORYBOARD_VIDEO') {
@@ -1674,6 +1748,39 @@ export default function OneStopStudioPage() {
         setSplit2Pair('NOVEL_VIDEO');
       }
     }
+  };
+
+  const handleSelectTier = (tier: ModelTier) => {
+    if ((tier === 'PRO' || tier === 'ULTRA') && !canUseHighTiers) {
+      openFriendlyPopup(
+        `${tier} 모드는 상단 [스튜디오 작업실 입장하기]를 통해 입장하신 후 이용하실 수 있습니다. 비로그인 상태에서는 FLASH 모드를 이용해 주세요.`,
+        selectedTier,
+        undefined,
+        '🔒 스튜디오 작업실 입장 안내',
+        '/api/drive/auth'
+      );
+      return;
+    }
+    setSelectedTier(tier);
+  };
+
+  const handleLeaveStudio = async () => {
+    try {
+      await fetch('/api/da', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'LOGOUT' }),
+      });
+    } catch {
+      // ignore
+    }
+    setDriveConnected(false);
+    driveConnectedRef.current = false;
+    setDriveUserName('');
+    setIsChairman(false);
+    setSelectedTier('FLASH');
+    setDriveNotice('스튜디오 작업실에서 퇴장(구글 드라이브 연결 해제)했습니다.');
   };
 
   const currentProjectTitle = resolveProjectDisplayTitle({
@@ -1976,6 +2083,27 @@ export default function OneStopStudioPage() {
     await performGenerateWorldCharPackages(outlinesSnapshot, overrideTier);
   };
 
+const getActiveWorldAndCharContext = () => {
+    const activePkg =
+      worldCharPackages.find((p) => p.id === selectedPackageId) ||
+      (worldCharPackages.length > 0 ? worldCharPackages[0] : null);
+
+    const worldviewContext = activePkg
+      ? `${activePkg.title} | 시대: ${activePkg.era} | 배경: ${activePkg.environment} | 가치관: ${activePkg.valuesAndEthos} | 추구·규칙: ${activePkg.goalAndRule}`
+      : '';
+
+    const characterContext = activePkg
+      ? activePkg.characters
+          .map(
+            (ch) =>
+              `${ch.name}(${ch.role}, ${ch.ageGender}, ${ch.job}) - 외형/표정: ${ch.appearanceAndExpression}, 성격: ${ch.personality}, 취향/욕망: ${ch.tasteAndDesire}`
+          )
+          .join('\n')
+      : '';
+
+    return { activePkg, worldviewContext, characterContext };
+  };
+
   const performGenerateOutline = async (
     isRegenerate = false,
     overrideTier?: ModelTier,
@@ -1991,12 +2119,15 @@ export default function OneStopStudioPage() {
       const writtenChaptersCount = hasAnyNovel ? currentChapter : 0;
       const existingNovelContext =
         novelContent.trim().length > 0 ? novelContent.trim().slice(-1800) : '';
+      const { worldviewContext, characterContext } = getActiveWorldAndCharContext();
 
       const data = await requestApi(
         'OUTLINE',
         {
           genre,
           protagonistSetting: protagonist,
+          worldviewContext,
+          characterContext,
           ifEvent: ifVariable.trim(),
           totalChapters: TOTAL_CHAPTERS,
           writtenChaptersCount,
@@ -2040,10 +2171,20 @@ export default function OneStopStudioPage() {
     }
   };
 
-  const handleGenerateOutline = async (
+const handleGenerateOutline = async (
     isRegenerate = false,
     overrideTier?: ModelTier
   ) => {
+    if (!isWorldCharConfirmed) {
+      openFriendlyPopup(
+        '30장 인덱스(목차)를 생성하려면 먼저 [세계관 & 캐릭터 시트]를 선택·수정한 뒤 [세트 확정]을 눌러 주세요. 확정된 세계관과 등장인물 이름을 기준으로 30장 목차가 생성됩니다.',
+        overrideTier || selectedTier,
+        undefined,
+        '🎭 세계관·캐릭터 확정 필요'
+      );
+      return;
+    }
+
     if (isRegenerate && hasConfirmedChapter1OrMore) {
       setChangeScopeModal({
         isOpen: true,
@@ -2540,21 +2681,23 @@ export default function OneStopStudioPage() {
     setIsWorldCharConfirmed(false);
   };
 
-  const handleRecommendSeriesTitles = async (
+const handleRecommendSeriesTitles = async (
     outlinesSnapshot: ChapterOutlineItem[] = outlineList,
     overrideTier?: ModelTier
   ) => {
     const tierToUse = overrideTier || selectedTier;
     setIsTitleSuggestLoading(true);
     try {
+      const { worldviewContext, characterContext } = getActiveWorldAndCharContext();
       const data = await requestApi(
         'SERIES_TITLES',
         {
           genre,
           protagonistSetting: protagonist,
+          worldviewContext,
+          characterContext,
           ifEvent: ifVariable.trim(),
           outlineSummary: outlinesSnapshot
-            .slice(0, 10)
             .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
             .join('\n'),
         },
@@ -2624,40 +2767,43 @@ export default function OneStopStudioPage() {
     setIsCustomTitleMode(false);
   };
 
-  const handleGenerateNovel = async (
+const handleGenerateNovel = async (
     mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'BRANCH',
     overrideTier?: ModelTier
   ) => {
     setActiveStage('NOVEL');
     const tierToUse = overrideTier || selectedTier;
 
+    let targetChapter = currentChapter;
+    let nextVer = chapterVersion + 1;
+    let previousContent = '';
+
+    if (mode === 'NEW_FIRST') {
+      targetChapter = 1;
+      nextVer = 1;
+    } else if (mode === 'BRANCH') {
+      targetChapter = currentChapter;
+      nextVer = chapterVersion + 1;
+    } else if (mode === 'NEXT_CHAPTER') {
+      if (currentChapter >= TOTAL_CHAPTERS) {
+        openFriendlyPopup(
+          `이미 마지막 제${TOTAL_CHAPTERS}장까지 완성되었어요.`,
+          tierToUse,
+          undefined,
+          '📖 전체 분량 안내'
+        );
+        return;
+      }
+      targetChapter = currentChapter + 1;
+      nextVer = 1;
+      previousContent =
+        chapterArchive[currentChapter]?.content?.trim() || novelContent.trim() || '';
+    }
+
+    setGeneratingNovelChapter(targetChapter);
+    setGeneratingNovelTier(tierToUse);
     setIsNovelLoading(true);
     try {
-      let targetChapter = currentChapter;
-      let nextVer = chapterVersion + 1;
-      let previousContent = '';
-
-      if (mode === 'NEW_FIRST') {
-        targetChapter = 1;
-        nextVer = 1;
-      } else if (mode === 'BRANCH') {
-        targetChapter = currentChapter;
-        nextVer = chapterVersion + 1;
-      } else if (mode === 'NEXT_CHAPTER') {
-        if (currentChapter >= TOTAL_CHAPTERS) {
-          openFriendlyPopup(
-            `이미 마지막 제${TOTAL_CHAPTERS}장까지 완성되었어요.`,
-            tierToUse,
-            undefined,
-            '📖 전체 분량 안내'
-          );
-          return;
-        }
-        targetChapter = currentChapter + 1;
-        nextVer = 1;
-        previousContent =
-          chapterArchive[currentChapter]?.content?.trim() || novelContent.trim() || '';
-      }
 
       const chapterOutline =
         outlineList.find((item) => item.chapter === targetChapter) || null;
@@ -2729,8 +2875,10 @@ export default function OneStopStudioPage() {
       openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
         handleGenerateNovel(mode, nextTier)
       );
-    } finally {
+} finally {
       setIsNovelLoading(false);
+      setGeneratingNovelChapter(null);
+      setGeneratingNovelTier(null);
     }
   };
 
@@ -2998,23 +3146,38 @@ export default function OneStopStudioPage() {
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-3 text-xs flex-wrap gap-y-2">
-            {driveConnected ? (
-              <a
-                href="https://drive.google.com"
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border-emerald-700"
-                title="구글 드라이브 열기"
-              >
-                ✓ 구글 드라이브 연결됨
-              </a>
+{driveConnected ? (
+              <div className="flex items-center gap-1.5">
+                <a
+                  href="https://drive.google.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border-emerald-700"
+                  title="구글 드라이브 열기"
+                >
+                  ✓ 구글 드라이브 연결됨
+                </a>
+                <button
+                  onClick={handleLeaveStudio}
+                  className="text-[11px] px-2 py-1.5 rounded border bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 transition"
+                  title="작업실 나가기 (연결 해제)"
+                >
+                  나가기
+                </button>
+              </div>
             ) : (
               <a
                 href="/api/drive/auth"
-                className="text-xs px-2.5 py-1.5 rounded border font-semibold transition bg-indigo-950/70 hover:bg-indigo-900 text-indigo-200 border-indigo-700"
+                className="text-xs px-3 py-1.5 rounded border font-bold transition bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 shadow"
               >
-                구글 드라이브 연결
+                스튜디오 작업실 입장하기
               </a>
+            )}
+
+            {userGradeInfo.badgeText && (
+              <div className="px-2.5 py-1.5 rounded bg-amber-950/60 border border-amber-600/60 text-amber-200 font-bold text-xs">
+                {userGradeInfo.badgeText}
+              </div>
             )}
 
             <button
@@ -3037,22 +3200,32 @@ export default function OneStopStudioPage() {
             </button>
 
             <div className="flex items-center space-x-1 bg-slate-800 p-1 rounded">
-              {(['FLASH', 'PRO', 'ULTRA'] as ModelTier[]).map((tier) => (
-                <button
-                  key={tier}
-                  onClick={() => setSelectedTier(tier)}
-                  className={`px-3 py-1 rounded font-semibold transition ${
-                    selectedTier === tier ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {tier}
-                </button>
-              ))}
+              {(['FLASH', 'PRO', 'ULTRA'] as ModelTier[]).map((tier) => {
+                const locked =
+                  (tier === 'PRO' || tier === 'ULTRA') && !canUseHighTiers;
+                return (
+                  <button
+                    key={tier}
+                    onClick={() => handleSelectTier(tier)}
+                    title={
+                      locked
+                        ? '스튜디오 작업실 입장 후 이용 가능'
+                        : `${tier} 모드 선택`
+                    }
+                    className={`px-3 py-1 rounded font-semibold transition flex items-center gap-1 ${
+                      selectedTier === tier
+                        ? 'bg-emerald-600 text-white'
+                        : locked
+                        ? 'text-slate-500 hover:text-slate-300'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <span>{tier}</span>
+                    {locked && <span className="text-[10px]">🔒</span>}
+                  </button>
+                );
+              })}
             </div>
-
-            <span className="text-[11px] px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-emerald-300 font-medium">
-              서버 API 키 풀 자동 분산
-            </span>
           </div>
         </div>
 
@@ -3243,8 +3416,8 @@ export default function OneStopStudioPage() {
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    ① 30장 인덱스(목차) 확정 → ② 세계관·캐릭터 통합 세트 확정 → ③ 제목 확정 및 회차별 본문 완성
+<p className="text-[11px] text-slate-400 leading-relaxed">
+                    ① 세계관·캐릭터 통합 세트 확정 → ② 30장 인덱스(목차) 확정 → ③ 제목 확정 및 회차별 본문 완성
                   </p>
                 </div>
               </div>
@@ -4272,8 +4445,9 @@ export default function OneStopStudioPage() {
               {isNovelLoading ? (
                 <div className="flex-1 flex flex-col items-center justify-center space-y-2 py-12">
                   <div className="text-2xl animate-bounce">✍️</div>
-                  <div className="text-xs text-emerald-400 font-medium">
-                    {selectedTier} 엔진이 제{currentChapter}장 웹소설 원고를 집필 중입니다...
+<div className="text-xs text-emerald-400 font-medium">
+                    {generatingNovelTier || selectedTier} 엔진이 제
+                    {generatingNovelChapter ?? currentChapter}장 웹소설 원고를 집필 중입니다...
                   </div>
                 </div>
               ) : (
@@ -4728,13 +4902,13 @@ export default function OneStopStudioPage() {
               </div>
             )}
 
-            {modalState.authUrl && (
+{modalState.authUrl && (
               <div className="pt-1">
                 <a
                   href={modalState.authUrl}
                   className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition"
                 >
-                  구글 드라이브 계정 연결하러 가기 →
+                  스튜디오 작업실 입장하기 →
                 </a>
               </div>
             )}
@@ -4751,6 +4925,7 @@ export default function OneStopStudioPage() {
                       onClick={async () => {
                         const action = modalState.retryAction;
                         closeFriendlyPopup();
+                        setSelectedTier(altTier);
                         if (action) await action(altTier);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition"
@@ -4784,7 +4959,31 @@ export default function OneStopStudioPage() {
             </div>
           </div>
         </div>
-      )}
+)}
+
+      <DaChatWidget
+        daTitle={userGradeInfo.daTitle}
+        isChairman={isChairman}
+        driveConnected={driveConnected}
+        hasConfirmedChapter={hasConfirmedChapter1OrMore}
+        hasConfirmedVideo={hasConfirmedVideo}
+        studioContext={{
+          activeStage,
+          projectTitle: currentProjectTitle,
+          currentChapter,
+          genre,
+          selectedTier,
+        }}
+        onSessionUpdate={(next) => {
+          setDriveConnected(next.driveConnected);
+          driveConnectedRef.current = next.driveConnected;
+          setDriveUserName(next.userName);
+          setIsChairman(next.isChairman);
+          if (!next.driveConnected && !next.isChairman) {
+            setSelectedTier('FLASH');
+          }
+        }}
+      />
     </div>
   );
 }
