@@ -5,6 +5,7 @@ export const runtime = 'edge';
 interface GoogleTokenResponse {
   access_token?: string;
   refresh_token?: string;
+  id_token?: string;
   expires_in?: number;
   token_type?: string;
   error?: string;
@@ -53,6 +54,45 @@ function debugFail(step: string, detail: Record<string, unknown>) {
     },
     { status: 500 }
   );
+}
+
+async function fetchGoogleNickname(
+  accessToken: string,
+  idToken?: string
+): Promise<string> {
+  try {
+    const userRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (userRes.ok) {
+      const info: any = await userRes.json().catch(() => null);
+      const rawName = String(info?.name || info?.given_name || '').trim();
+      if (rawName) return rawName.slice(0, 30);
+    }
+  } catch {
+    // fallback below
+  }
+
+  if (idToken) {
+    try {
+      const payloadB64 = idToken.split('.')[1];
+      if (payloadB64) {
+        const normalized = payloadB64.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = normalized.length % 4;
+        const padded = pad ? normalized + '='.repeat(4 - pad) : normalized;
+        const bin = atob(padded);
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        const jsonStr = new TextDecoder('utf-8').decode(bytes);
+        const parsed: any = JSON.parse(jsonStr);
+        const rawName = String(parsed?.name || parsed?.given_name || '').trim();
+        if (rawName) return rawName.slice(0, 30);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return '작업자';
 }
 
 export async function GET(req: NextRequest) {
@@ -109,9 +149,15 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const nickname = await fetchGoogleNickname(
+      tokens.access_token,
+      tokens.id_token
+    );
+
     const res = NextResponse.redirect(`${origin}/?drive=connected`);
     const isSecure = origin.startsWith('https://');
     const maxAge = Number(tokens.expires_in || 3500);
+    const persistentMaxAge = 60 * 60 * 24 * 30;
 
     res.cookies.set('nstudio_gdrive_access', tokens.access_token, {
       httpOnly: true,
@@ -129,14 +175,21 @@ export async function GET(req: NextRequest) {
       maxAge,
     });
 
+    res.cookies.set('nstudio_user_name', nickname, {
+      httpOnly: true,
+      secure: isSecure,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: persistentMaxAge,
+    });
+
     if (tokens.refresh_token) {
-      const refreshMaxAge = 60 * 60 * 24 * 30;
       res.cookies.set('nstudio_gdrive_refresh', tokens.refresh_token, {
         httpOnly: true,
         secure: isSecure,
         sameSite: 'lax',
         path: '/',
-        maxAge: refreshMaxAge,
+        maxAge: persistentMaxAge,
       });
 
       res.cookies.set('nstudio_drive_refresh_token', tokens.refresh_token, {
@@ -144,7 +197,7 @@ export async function GET(req: NextRequest) {
         secure: isSecure,
         sameSite: 'lax',
         path: '/',
-        maxAge: refreshMaxAge,
+        maxAge: persistentMaxAge,
       });
     }
 
