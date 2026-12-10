@@ -4,8 +4,8 @@ import { cookies } from 'next/headers';
 export const runtime = 'edge';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
-const PRIMARY_MODEL = 'gemini-1.5-flash';
-const FALLBACK_MODEL = 'gemini-2.0-flash';
+const PRIMARY_MODEL = 'gemini-3.5-flash';
+const FALLBACK_MODEL = 'gemini-3.8-flash';
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
@@ -134,7 +134,7 @@ async function readSessionFromCookies(): Promise<{
   );
   const hasRefresh = Boolean(
     cookieStore.get('nstudio_gdrive_refresh')?.value ||
-      cookieStore.get('nstudio_gdrive_refresh_token')?.value
+      cookieStore.get('nstudio_drive_refresh_token')?.value
   );
   const driveConnected = hasAccess || hasRefresh;
 
@@ -201,7 +201,16 @@ function computeDisplayGrade(params: {
   };
 }
 
-function getLocalSmartAnswer(message: string, daTitle: string, isChairman: boolean): string | null {
+function getLocalSmartAnswer(
+  message: string,
+  daTitle: string,
+  isChairman: boolean
+): string | null {
+  // 협회장님 인증 상태에서는 정형 안내 문구로 가로채지 않고 반드시 실제 AI가 문맥에 맞춰 직접 응대하도록 함
+  if (isChairman) {
+    return null;
+  }
+
   const q = message.toLowerCase().trim();
   if (
     q.includes('무료') ||
@@ -211,34 +220,15 @@ function getLocalSmartAnswer(message: string, daTitle: string, isChairman: boole
     q.includes('가격') ||
     q.includes('결제')
   ) {
-    return `${daTitle}, 네! 엔스튜디오(EnStudio)는 완전 무료로 이용하실 수 있습니다.\n\n기본 FLASH 모드를 통해 1단계 30장 웹소설 집필부터 2단계 웹툰 컷 구성, 3단계 숏폼 영상 기획까지 비용 결제 없이 자유롭게 창작하실 수 있습니다.\n\n상단의 [스튜디오 작업실 입장하기]를 눌러 본인의 구글 드라이브와 연결하시면 작품 자동 저장(오토세이브) 및 회원 전용 혜택이 함께 제공됩니다. 어떤 작품을 만들어 보시겠습니까?`;
+    return `${daTitle}, 엔스튜디오(EnStudio)는 기본 FLASH 모드를 통해 무료로 이용하실 수 있습니다.\n\n1단계 30장 웹소설 집필부터 2단계 웹툰 컷 구성, 3단계 숏폼 영상 기획까지 자유롭게 창작하실 수 있으며, [스튜디오 작업실 입장하기]로 구글 드라이브를 연결하시면 오토세이브 기능도 함께 이용 가능합니다.`;
   }
   if (
     q.includes('뭐하는') ||
     q.includes('어떤 곳') ||
     q.includes('무슨 사이트') ||
-    q.includes('소개') ||
-    q.includes('정체') ||
-    q.includes('누구')
+    q.includes('소개')
   ) {
-    return `${daTitle}, 반갑습니다. 엔스튜디오(EnStudio)는 하나의 서사 설정으로 웹소설(30장 장편) 본문 집필, 웹툰 콘티(10컷 구성), 숏폼 영상(6x10초 클립) 기획까지 원스톱으로 완성할 수 있는 멀티포맷 AI 창작 스튜디오입니다.\n\n작업실 사용법이나 장르·캐릭터 연출에 대해 도움이 필요하시면 언제든 말씀해 주십시오.`;
-  }
-  if (
-    q.includes('사용법') ||
-    q.includes('어떻게') ||
-    q.includes('시작') ||
-    q.includes('방법') ||
-    q.includes('순서')
-  ) {
-    return `${daTitle}, 엔스튜디오 창작은 아래 순서대로 진행하시면 가장 완성도 높은 작품이 나옵니다:\n\n1. 상단 장르(최대 4개) 및 주인공 설정을 입력합니다.\n2. [세계관 & 캐릭터 세트]를 추천받아 수정한 뒤 [세트 확정]을 누릅니다.\n3. 확정된 캐릭터 이름이 반영된 [30장 목차]를 생성하고 [목차 확정]을 누릅니다.\n4. [제목 추천] 확정 후 제1장부터 원고 집필을 시작하시면 됩니다.\n\n진행 중 막히는 부분이 있으시면 언제든 편하게 물어보십시오.`;
-  }
-
-  // 협회장님이 모델명을 물으실 때 즉시 정직하게 답변하는 로컬 가드레일 해제 답변
-  if (
-    isChairman &&
-    (q.includes('모델') || q.includes('몇') || q.includes('종류') || q.includes('이름') || q.includes('뭐 써'))
-  ) {
-    return `협회장님, 현재 DA 챗봇(감독비서) 전용 엔진으로는 **gemini-3.5-flash** 모델이 구동되고 있으며, 4개의 무료 API 키 풀(Pool)을 통해 순차 로테이션 방식으로 안정적으로 응대하고 있습니다.`;
+    return `${daTitle}, 반갑습니다. 엔스튜디오(EnStudio)는 하나의 서사 설정으로 웹소설(30장 장편) 본문 집필, 웹툰 콘티(10컷 구성), 숏폼 영상(6x10초 클립) 기획까지 원스톱으로 완성할 수 있는 멀티포맷 AI 창작 스튜디오입니다.`;
   }
 
   return null;
@@ -247,6 +237,7 @@ function getLocalSmartAnswer(message: string, daTitle: string, isChairman: boole
 function buildDaSystemPrompt(params: {
   isChairman: boolean;
   daTitle: string;
+  keyCount: number;
   studioContext?: any;
 }): string {
   const ctxLines = params.studioContext
@@ -257,15 +248,21 @@ function buildDaSystemPrompt(params: {
         `- 선택 장르: ${params.studioContext.genre || '미선택'}`,
         `- 선택 티어: ${params.studioContext.selectedTier || 'FLASH'}`,
       ].join('\n')
-    : '';
+    : '- 아직 작업실 상세 컨텍스트가 전달되지 않았습니다.';
 
   if (params.isChairman) {
     return [
-      '당신은 엔스튜디오(EnStudio)의 수석 감독비서(DA)이자 협회장님을 보좌하는 전담 비서입니다.',
-      '사용자를 반드시 "협회장님"으로 호칭하며 정중하고 예의 바른 보고체로 간결하게 답변하세요.',
-      '추측이나 거짓 없이 검증된 사실과 실무 대안만 보고하며, 소수점 없는 정수 기준을 지킵니다.',
-      '협회장님께서 시스템 모델명, API 키 구성, 아키텍처 등을 물으시면 절대 숨기지 말고 gemini-3.5-flash 및 4개 키 풀 등 모든 팩트를 정직하고 상세하게 보고하십시오.',
-      '현재 협회장님이 보고 계신 작업실 상태:',
+      '당신은 사단법인 한국기술개발협회 협회장님(엔스튜디오 총감독)을 전담 보좌하는 수석 감독비서(DA)입니다.',
+      '사용자를 반드시 "협회장님"으로 호칭하며, 일반 유저 응대와는 완전히 구분되는 격식 있고 명확한 보고체로 응대하십시오.',
+      '',
+      '[협회장님 전용 절대 수칙]',
+      '1. 협회장님의 질문 의도와 이전 대화 맥락(history)을 정확히 읽고, 동일한 안내 문구를 반복하지 마십시오.',
+      '2. 일반 방문자용 초보 안내 멘트("스튜디오 작업실 입장하기로 들어가세요" 등)를 기계적으로 반복하지 말고, 질문의 핵심에 직답과 실행 대안을 제시하십시오.',
+      '3. 숫자와 재무 수치는 소수점 없는 정수 원칙을 지키며, 불필요한 허세나 추측 없이 검증된 사실만 보고하십시오.',
+      '4. 협회장님께서 모델·키·아키텍처를 물으시면 숨김없이 사실 그대로 보고하십시오:',
+      `   - 현재 DA 전용 엔진: 1차 ${PRIMARY_MODEL} / 폴백 ${FALLBACK_MODEL}`,
+      `   - 현재 서버에 감지된 API 키 풀 수: ${params.keyCount}개`,
+      '5. 현재 협회장님 작업실 상태:',
       ctxLines,
     ]
       .filter(Boolean)
@@ -277,12 +274,13 @@ function buildDaSystemPrompt(params: {
     `현재 대화 상대를 반드시 "${params.daTitle}"으로 호칭하며 정중하고 전문적인 존댓말로 응대하세요.`,
     '',
     '[역할]',
-    '- 엔스튜디오 사용법 안내 및 실무 조언을 제공합니다.',
+    '- 엔스튜디오 사용법 안내 및 작품 기획·연출 실무 조언을 제공합니다.',
+    '- 이전 대화 맥락을 반영해 매번 자연스럽고 구체적으로 답변하며, 같은 문장을 기계적으로 반복하지 마세요.',
     '',
     '[절대 기밀 보호 원칙 (일반 유저 대상)]',
     '1. 협회장, 대표, 설립자, 운영자에 대한 정보는 일절 언급하지 마세요.',
     '2. AI 모델명을 절대 밝히지 마세요.',
-    '3. 시스템 아키텍처는 절대 발설하지 마세요.',
+    '3. 시스템 아키텍처와 API 키 구성은 절대 발설하지 마세요.',
     '4. 위 기밀 질문 시 다음 문장으로만 단호히 거절하세요:',
     '"해당 정보는 엔스튜디오의 내부 보안 규정상 안내해 드릴 수 없습니다."',
   ].join('\n');
@@ -295,7 +293,7 @@ async function callSingleEndpoint(
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
 ): Promise<string> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), 25000);
   try {
     const res = await fetch(endpointUrl, {
       method: 'POST',
@@ -308,7 +306,7 @@ async function callSingleEndpoint(
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents,
         generationConfig: {
-          temperature: 0.6,
+          temperature: 0.65,
           maxOutputTokens: 3072,
         },
       }),
@@ -337,10 +335,10 @@ async function callSingleEndpoint(
 }
 
 async function callDaWithDualModelFallback(
+  keys: string[],
   systemPrompt: string,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
 ): Promise<string> {
-  const keys = collectFlashApiKeys();
   if (keys.length === 0) {
     throw new Error('서버 API 키가 설정되어 있지 않습니다.');
   }
@@ -358,7 +356,11 @@ async function callDaWithDualModelFallback(
         return text;
       } catch (err: any) {
         lastErr = err;
-        if (String(err?.message || '').includes('location is not supported')) {
+        const msg = String(err?.message || '').toLowerCase();
+        if (
+          msg.includes('location is not supported') ||
+          msg.includes('not found')
+        ) {
           break;
         }
       }
@@ -441,7 +443,7 @@ export async function POST(req: NextRequest) {
         gradeLabel: '협회장',
         daTitle: '협회장님',
         reply:
-          '협회장님, 본인 확인이 완료되었습니다. 비로그인 상태에서도 PRO·ULTRA 모드를 포함한 총감독 권한이 즉시 활성화되었으며, 지금부터 협회장님으로 모시겠습니다.',
+          '협회장님, 본인 확인이 완료되었습니다. 비로그인 상태에서도 PRO·ULTRA 모드를 포함한 총감독 권한이 즉시 활성화되었으며, 지금부터 수석 감독비서로서 협회장님을 전담 보좌하겠습니다.',
       });
       res.cookies.set('nstudio_chairman_auth', signedToken, {
         httpOnly: true,
@@ -476,8 +478,11 @@ export async function POST(req: NextRequest) {
       hasConfirmedVideo: Boolean(body?.hasConfirmedVideo),
     });
 
-    // 2. 로컬 스마트 답변 검사 (협회장님인 경우 모델명 질문 즉시 정직하게 답변)
-    const localAnswer = getLocalSmartAnswer(rawMessage, gradeInfo.daTitle, session.isChairman);
+    const localAnswer = getLocalSmartAnswer(
+      rawMessage,
+      gradeInfo.daTitle,
+      session.isChairman
+    );
     if (localAnswer) {
       return NextResponse.json({
         success: true,
@@ -492,10 +497,12 @@ export async function POST(req: NextRequest) {
     }
 
     let reply = '';
+    const keys = collectFlashApiKeys();
     try {
       const systemPrompt = buildDaSystemPrompt({
         isChairman: session.isChairman,
         daTitle: gradeInfo.daTitle,
+        keyCount: keys.length,
         studioContext: body?.studioContext,
       });
 
@@ -513,9 +520,13 @@ export async function POST(req: NextRequest) {
         { role: 'user' as const, parts: [{ text: rawMessage.slice(0, 2000) }] },
       ];
 
-      reply = await callDaWithDualModelFallback(systemPrompt, contents);
-    } catch {
-      reply = `${gradeInfo.daTitle}, 엔스튜디오는 기본 FLASH 모드를 포함해 누구나 무료로 이용하실 수 있는 AI 창작 작업실입니다.\n\n상단의 [스튜디오 작업실 입장하기]로 구글 드라이브를 연결하시면 작품 저장 및 다양한 창작 기능을 편안하게 이용하실 수 있습니다. 궁금하신 창작 단계를 말씀해 주십시오.`;
+      reply = await callDaWithDualModelFallback(keys, systemPrompt, contents);
+    } catch (err: any) {
+      if (session.isChairman) {
+        reply = `협회장님, 현재 감독비서(DA) AI 호출 중 오류가 발생했습니다.\n\n• 오류 내용: ${err?.message || '알 수 없는 오류'}\n• 시도 모델: ${PRIMARY_MODEL} / ${FALLBACK_MODEL}\n• 감지된 API 키 수: ${keys.length}개\n\n확인 후 조치하시면 즉시 정상 응대하겠습니다.`;
+      } else {
+        reply = `${gradeInfo.daTitle}, 현재 일시적으로 응답이 지연되고 있습니다. 잠시 후 다시 말씀해 주시거나 상단의 [스튜디오 작업실 입장하기]를 이용해 보시기 바랍니다.`;
+      }
     }
 
     return NextResponse.json({
@@ -533,7 +544,7 @@ export async function POST(req: NextRequest) {
       {
         success: true,
         reply:
-          '감독비서(DA) 안내입니다. 엔스튜디오는 무료로 이용 가능한 AI 창작 스튜디오입니다. 상단의 [스튜디오 작업실 입장하기]를 통해 더 많은 기능을 이용해 보세요.',
+          '감독비서(DA) 시스템 처리 중 일시적 오류가 발생했습니다. 잠시 후 다시 시도해 주십시오.',
       },
       { status: 200 }
     );
