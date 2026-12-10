@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
@@ -15,6 +14,12 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
   FLASH: 4096,
   PRO: 8192,
   ULTRA: 8192,
+};
+
+const NOVEL_TOKEN_LIMITS: Record<TierKey, number> = {
+  FLASH: 4096,
+  PRO: 6144,
+  ULTRA: 6144,
 };
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
@@ -65,92 +70,6 @@ function getCloudflareContextEnv(): Record<string, unknown> {
     // ignore
   }
   return {};
-}
-
-function readServerEnv(names: string[]): string {
-  const cfEnv = getCloudflareContextEnv();
-  for (const name of names) {
-    const val = cfEnv[name] ?? process.env[name];
-    if (typeof val === 'string' && val.trim()) {
-      return val.trim();
-    }
-  }
-  return '';
-}
-
-function getSigningSecret(): string {
-  return (
-    readServerEnv([
-      'CHAIRMAN_COOKIE_SECRET',
-      'CHAIRMAN_PASSCODE',
-      'GOOGLE_CLIENT_SECRET',
-      'GDRIVE_CLIENT_SECRET',
-    ]) || 'KOTERA_CHAIRMAN_SECURE_SALT_2026'
-  );
-}
-
-async function signChairmanToken(issuedAt: string, secret: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret) as BufferSource,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sig = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    enc.encode(`CHAIRMAN:${issuedAt}`) as BufferSource
-  );
-  const hex = Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return `${issuedAt}.${hex}`;
-}
-
-async function verifyChairmanToken(
-  token: string | undefined,
-  secret: string
-): Promise<boolean> {
-  if (!token || !secret) return false;
-  const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const [issuedAt, hex] = parts;
-  if (!issuedAt || !hex) return false;
-  const expected = await signChairmanToken(issuedAt, secret);
-  if (expected.length !== token.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) {
-    diff |= expected.charCodeAt(i) ^ token.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-async function canUseHighTiersOnServer(): Promise<{
-  allowed: boolean;
-  driveConnected: boolean;
-  isChairman: boolean;
-}> {
-  const cookieStore = await cookies();
-  const driveConnected = Boolean(
-    cookieStore.get('nstudio_gdrive_access')?.value ||
-      cookieStore.get('nstudio_drive_token')?.value ||
-      cookieStore.get('nstudio_gdrive_refresh')?.value ||
-      cookieStore.get('nstudio_drive_refresh_token')?.value
-  );
-
-  const signingSecret = getSigningSecret();
-  const isChairman = await verifyChairmanToken(
-    cookieStore.get('nstudio_chairman_auth')?.value,
-    signingSecret
-  );
-
-  return {
-    allowed: driveConnected || isChairman,
-    driveConnected,
-    isChairman,
-  };
 }
 
 function collectServerApiKeys(): { keys: string[]; detectedEnvNames: string[] } {
@@ -213,6 +132,14 @@ function isAuthKeyError(status: number, message: string): boolean {
   );
 }
 
+function isDailyQuotaExhausted(status: number, message: string): boolean {
+  const lower = (message || '').toLowerCase();
+  return (
+    status === 429 &&
+    (lower.includes('per day') || lower.includes('free_tier_requests'))
+  );
+}
+
 function isRetryableKeyError(status: number, message: string): boolean {
   const lower = (message || '').toLowerCase();
   return (
@@ -253,7 +180,7 @@ function getRetryDelayMs(
   }
 
   if (!isSameKeyNext) {
-    return 250 + Math.floor(Math.random() * 200);
+    return 200 + Math.floor(Math.random() * 150);
   }
 
   const base = Math.min(4000, 800 * Math.pow(2, roundIndex));
@@ -313,7 +240,7 @@ async function readGeminiSseText(
         }
       }
     } catch {
-      // ignore
+      // ignore partial chunk
     }
   };
 
@@ -394,8 +321,8 @@ async function callGeminiTextWithPool(params: {
 
   const startTime = Date.now();
   const maxRounds = orderedKeys.length === 1 ? 3 : 2;
-  const maxAttempts = orderedKeys.length === 1 ? 3 : Math.min(orderedKeys.length * 2, 6);
-  const invalidKeyIndexes = new Set<number>();
+  const maxAttempts = orderedKeys.length === 1 ? 3 : Math.min(orderedKeys.length * 2, 8);
+  const skipKeyIndexes = new Set<number>();
 
   let attemptCount = 0;
   let lastError: GeminiApiError | null = null;
@@ -403,7 +330,7 @@ async function callGeminiTextWithPool(params: {
 
   for (let round = 0; round < maxRounds; round++) {
     for (let idx = 0; idx < orderedKeys.length; idx++) {
-      if (invalidKeyIndexes.has(idx)) continue;
+      if (skipKeyIndexes.has(idx)) continue;
       if (attemptCount >= maxAttempts) break;
 
       const elapsed = Date.now() - startTime;
@@ -413,7 +340,7 @@ async function callGeminiTextWithPool(params: {
       const key = orderedKeys[idx];
       attemptCount += 1;
 
-      const activeKeyCount = orderedKeys.length - invalidKeyIndexes.size;
+      const activeKeyCount = orderedKeys.length - skipKeyIndexes.size;
       const isSingleActiveKey = activeKeyCount <= 1;
 
       const headerWaitMs = isSingleActiveKey
@@ -503,10 +430,14 @@ async function callGeminiTextWithPool(params: {
           );
           lastError = err;
 
-          if (isAuthKeyError(res.status, apiErrMsg)) {
-            invalidKeyIndexes.add(idx);
+          // 인증 오류 또는 일일 한도(per day) 완전 소진 키는 즉시 풀에서 제외하여 불필요한 동일 키 재시도 방지
+          if (
+            isAuthKeyError(res.status, apiErrMsg) ||
+            isDailyQuotaExhausted(res.status, apiErrMsg)
+          ) {
+            skipKeyIndexes.add(idx);
             const hasRemainingValidKey = orderedKeys.some(
-              (_, i) => !invalidKeyIndexes.has(i)
+              (_, i) => !skipKeyIndexes.has(i)
             );
             if (!hasRemainingValidKey) {
               throw err;
@@ -567,7 +498,7 @@ async function callGeminiTextWithPool(params: {
           if (
             err.httpStatus === 400 ||
             err.httpStatus === 404 ||
-            invalidKeyIndexes.size >= orderedKeys.length
+            skipKeyIndexes.size >= orderedKeys.length
           ) {
             throw err;
           }
@@ -621,7 +552,7 @@ async function callGeminiTextWithPool(params: {
       }
     }
 
-    if (attemptCount >= maxAttempts || invalidKeyIndexes.size >= orderedKeys.length) {
+    if (attemptCount >= maxAttempts || skipKeyIndexes.size >= orderedKeys.length) {
       break;
     }
   }
@@ -641,23 +572,6 @@ export async function POST(req: NextRequest) {
     modelUsed = cleanModelName(TIER_MODEL_MAP[tier], TIER_MODEL_MAP.FLASH);
     const maxTokens = TIER_TOKEN_LIMITS[tier];
     const payload = body?.payload || {};
-
-    if (tier === 'PRO' || tier === 'ULTRA') {
-      const authStatus = await canUseHighTiersOnServer();
-      if (!authStatus.allowed) {
-        return NextResponse.json(
-          {
-            success: false,
-            tier,
-            modelUsed,
-            error: `${tier} 모드는 상단 [스튜디오 작업실 입장하기]를 통해 입장하신 후 이용하실 수 있습니다. (비로그인 상태에서는 FLASH 모드만 이용 가능합니다.)`,
-            detail: `tier=${tier}, auth_required=true`,
-          },
-          { status: 403 }
-        );
-      }
-    }
-
     const { keys: apiKeys, detectedEnvNames } = collectServerApiKeys();
 
     if (apiKeys.length === 0) {
@@ -687,18 +601,11 @@ export async function POST(req: NextRequest) {
         maxOutputTokens: maxTokens,
         jsonMode: true,
         systemPrompt:
-          '당신은 웹소설·웹툰·숏폼 스토리 아키텍트입니다. 반드시 JSON 객체 {"outlines":[{"chapter":1,"title":"...","summary":"..."}]} 형태로만 답하세요. 확정된 세계관과 등장인물(주인공·조연 이름 및 설정)이 제공된 경우 반드시 해당 이름과 설정을 그대로 사용하여 30장 목차를 작성하세요.',
+          '당신은 웹소설·웹툰·숏폼 스토리 아키텍트입니다. 반드시 JSON 객체 {"outlines":[{"chapter":1,"title":"...","summary":"..."}]} 형태로만 답하세요.',
         userPrompt: [
           '총 ' + totalChapters + '장의 목차(인덱스)를 작성하세요.',
           '장르: ' + (payload.genre || '미지정'),
-          payload.worldviewContext
-            ? '확정 세계관 설정 (필수 반영):\n' + payload.worldviewContext
-            : '',
-          payload.characterContext
-            ? '확정 등장인물 시트 (반드시 아래 인물명을 그대로 사용):\n' +
-              payload.characterContext
-            : '',
-          '주인공 마스터 설정: ' + (payload.protagonistSetting || '미지정'),
+          '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
           payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
           payload.changeIntent ? '전개/반전/분위기 의도: ' + payload.changeIntent : '',
           payload.existingNovelContext
@@ -706,7 +613,7 @@ export async function POST(req: NextRequest) {
             : '',
         ]
           .filter(Boolean)
-          .join('\n\n'),
+          .join('\n'),
       });
 
       const parsed = parseJsonSafe(raw);
@@ -756,22 +663,16 @@ export async function POST(req: NextRequest) {
         maxOutputTokens: 1024,
         jsonMode: true,
         systemPrompt:
-          '당신은 웹소설·웹툰·숏폼 타이틀 카피라이터입니다. 반드시 {"titles":["제목1","제목2","제목3","제목4"]} JSON 형태로만 답하세요. 제공된 세계관, 등장인물, 30장 전체 목차를 모두 반영해 작품에 정확히 어울리는 제목을 추천하세요.',
+          '당신은 웹소설·웹툰·숏폼 타이틀 카피라이터입니다. 반드시 {"titles":["제목1","제목2","제목3","제목4"]} JSON 형태로만 답하세요.',
         userPrompt: [
           '장르: ' + (payload.genre || '미지정'),
-          payload.worldviewContext
-            ? '확정 세계관:\n' + payload.worldviewContext
-            : '',
-          payload.characterContext
-            ? '확정 등장인물:\n' + payload.characterContext
-            : '',
           '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
           payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
-          payload.outlineSummary ? '전체 목차 요약:\n' + payload.outlineSummary : '',
+          payload.outlineSummary ? '목차 요약:\n' + payload.outlineSummary : '',
           '클릭을 부르는 매력적인 제목 후보 4개를 추천하세요.',
         ]
           .filter(Boolean)
-          .join('\n\n'),
+          .join('\n'),
       });
 
       const parsed = parseJsonSafe(raw);
@@ -789,18 +690,17 @@ export async function POST(req: NextRequest) {
         apiKeys,
         tier,
         model: modelUsed,
-        maxOutputTokens: maxTokens,
+        maxOutputTokens: NOVEL_TOKEN_LIMITS[tier],
         jsonMode: false,
         systemPrompt:
-          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요.',
+          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요. 분량은 반드시 공백 포함 3,100자 이내(최대 3,200자 절대 초과 금지)로 기승전결이 완결되게 작성해야 하며, 3,200자를 넘기거나 장황하게 끌지 마세요.',
         userPrompt: [
           '작품명: ' + (payload.seriesTitle || '무제'),
           '장르: ' + (payload.genre || '미지정'),
           '현재 회차: 제' + chNum + '장 / 총 ' + (payload.totalChapters || 30) + '장',
           payload.worldviewContext ? '세계관 설정: ' + payload.worldviewContext : '',
           payload.characterContext ? '등장인물 설정:\n' + payload.characterContext : '',
-          payload.protagonistScript ? '주인공 마스터 설정: ' + payload.protagonistScript : '',
-          '주인공 마스터 설정: ' + (payload.protagonistSetting || '미지정'),
+          payload.protagonistSetting ? '주인공 마스터 설정: ' + payload.protagonistSetting : '',
           payload.chapterOutline
             ? '이번 장 인덱스: ' + payload.chapterOutline.title + ' - ' + payload.chapterOutline.summary
             : '',
@@ -808,7 +708,9 @@ export async function POST(req: NextRequest) {
           payload.previousContent
             ? '직전 장 요약/맥락:\n' + String(payload.previousContent).slice(-1200)
             : '',
-          '자연스럽고 흡입력 있는 제' + chNum + '장 본문을 작성여 주세요.',
+          '공백 포함 반드시 3,100자 이내(절대 최대 3,200자 이하) 분량으로 제' +
+            chNum +
+            '장 본문의 사건과 여운이 깔끔히 완결되도록 작성해 주세요.',
         ]
           .filter(Boolean)
           .join('\n\n'),
@@ -835,7 +737,7 @@ export async function POST(req: NextRequest) {
         userPrompt: [
           '제' + chNum + '장 본문:\n' + String(payload.novelContent || '').slice(0, 3500),
           payload.protagonistSetting ? '주인공 외형: ' + payload.protagonistSetting : '',
-          payload.ifEvent ? '원포인트 시나리오 weighed 변경: ' + payload.ifEvent : '',
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
         ]
           .filter(Boolean)
           .join('\n\n'),
@@ -847,7 +749,7 @@ export async function POST(req: NextRequest) {
         id: String(item?.id || `sb-${idx + 1}`),
         chapterId: String(item?.chapterId || `ch-${chNum}`),
         sceneNumber: Number(item?.sceneNumber || idx + 1),
-        cameraAngle: String(item?.cameraAngle || '미디엄 썹'),
+        cameraAngle: String(item?.cameraAngle || '미디엄 샷'),
         narrationOrDialogue: String(
           item?.narrationOrDialogue ?? item?.narration ?? ''
         ).trim(),
