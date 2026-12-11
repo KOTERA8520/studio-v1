@@ -9,9 +9,9 @@ interface ChatMessage {
 }
 
 const QUICK_QUESTIONS = [
-  '제7차 기업R&D지도사 교육 일정과 비용이 궁금합니다.',
+  '제109기 기업R&D지도사 교육연수 일정과 비용이 궁금합니다.',
   '매칭펀딩 R&D 기획지원사업 지원 조건을 알려주세요.',
-  '기업R&D지도사 자격 특혜와 환불 규정은 어떻게 되나요?',
+  '기업R&D지도사 자격 특혜와 우대 가점은 어떻게 되나요?',
   '지원신청서 접수 방법과 공식 연락처를 알려주세요.',
 ];
 
@@ -23,7 +23,7 @@ export default function KoteraWidgetPage() {
       text:
         '회원님, 안녕하십니까.\n' +
         '사단법인 한국기술개발협회(KOTERA) 공식 상담창구 AI기업R&D지도사 도우미입니다.\n\n' +
-        '• 기업R&D지도사 자격·교육연수 안내\n' +
+        '• 제109기 기업R&D지도사 교육연수·자격 안내\n' +
         '• 매칭펀딩 R&D 기획지원사업 안내\n' +
         '• 협회 정회원·접수 절차·공식 연락처 확인\n\n' +
         '궁금하신 내용을 입력하시거나 아래 질문을 선택해 주십시오.',
@@ -202,7 +202,7 @@ export default function KoteraWidgetPage() {
               sendMessage();
             }
           }}
-          placeholder="기업R&D지도사·매칭펀딩 등 궁금한 점을 입력하세요..."
+          placeholder="제109기 기업R&D지도사·매칭펀딩 등 궁금한 점을 입력하세요..."
           className="flex-1 bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
         />
         <button
