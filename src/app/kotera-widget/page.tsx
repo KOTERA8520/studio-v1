@@ -11,9 +11,33 @@ interface ChatMessage {
 const QUICK_QUESTIONS = [
   '제109기 기업R&D지도사 교육연수 일정과 비용이 궁금합니다.',
   '매칭펀딩 R&D 기획지원사업 지원 조건을 알려주세요.',
-  '기업R&D지도사 자격 특혜와 우대 가점은 어떻게 되나요?',
+  '기업R&D지도사 자격증과 단기교육연수과정에 대해 알려주세요',
   '지원신청서 접수 방법과 공식 연락처를 알려주세요.',
 ];
+
+function renderTextWithLinks(text: string, isUser: boolean) {
+  const parts = text.split(/(https?:\/\/[^\s)<>]+)/g);
+  return parts.map((part, idx) => {
+    if (/^https?:\/\/[^\s)<>]+$/.test(part)) {
+      return (
+        <a
+          key={`link-${idx}`}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={
+            isUser
+              ? 'underline text-blue-100 break-all'
+              : 'underline text-blue-600 hover:text-blue-800 font-semibold break-all'
+          }
+        >
+          {part}
+        </a>
+      );
+    }
+    return <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>;
+  });
+}
 
 export default function KoteraWidgetPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -142,24 +166,25 @@ export default function KoteraWidgetPage() {
         ref={scrollRef}
         className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-100"
       >
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex ${
-              msg.role === 'user' ? 'justify-end' : 'justify-start'
-            }`}
-          >
+        {messages.map((msg) => {
+          const isUser = msg.role === 'user';
+          return (
             <div
-              className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap shadow-sm ${
-                msg.role === 'user'
-                  ? 'bg-[#1D4ED8] text-white rounded-br-none'
-                  : 'bg-white text-slate-800 border border-slate-200 rounded-bl-none'
-              }`}
+              key={msg.id}
+              className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
             >
-              {msg.text}
+              <div
+                className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap shadow-sm ${
+                  isUser
+                    ? 'bg-[#1D4ED8] text-white rounded-br-none'
+                    : 'bg-white text-slate-800 border border-slate-200 rounded-bl-none'
+                }`}
+              >
+                {renderTextWithLinks(msg.text, isUser)}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {isLoading && (
           <div className="flex justify-start">
