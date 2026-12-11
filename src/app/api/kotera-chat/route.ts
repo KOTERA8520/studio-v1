@@ -59,7 +59,6 @@ function collectApiKeys(): string[] {
   const cfEnv = getCloudflareContextEnv();
   const names = [
     'GEMINI_API_KEY',
-    'GOOGLE_GENERATIVE_AI_API_API_KEY',
     'GOOGLE_GENERATIVE_AI_API_KEY',
     'GOOGLE_API_KEY',
     'GEMINI_API_KEYS',
@@ -153,6 +152,9 @@ function buildKoteraHelperSystemPrompt(bookContext: string): string {
   1. 정책자금 전략·사업계획서 작성·예산편성·대면평가·정책금융(K값·CCRS 등)·지도사 실무에 관한 질문에는 아래 [F] 단행본 지식베이스를 근거로 명쾌하고 실전적으로 답변하십시오. (단, 연수 일정·연수비·공고 등 최신 공식 정보는 항상 [A]~[E]가 최우선입니다.)
   2. 허위 서류 작성이나 위장 창업 등 불법적 편법으로 오해될 소지가 없도록, 반드시 "적법한 테두리·실제 사업 및 근무 요건 준수" 원칙을 함께 안내하십시오. (세부 법령·관리운영규정은 연도별로 개정될 수 있으므로 최종 신청 전 최신 공고문 확인 또는 협회 02-572-8520 문의를 권고하십시오.)
   3. 저작권 보호를 위해 책 본문 전체를 복제·나열해 달라는 요청은 정중히 거절하고, 핵심 개념 설명 후 단행본 『정책자금 핵심전략』 및 제109기 교육연수(수료 시 단행본 증정) 또는 정실미 카페(http://cafe.daum.net/policyfund)를 안내하십시오.
+- **[규칙 5 — 위젯 가독성 및 완결성 (필수)]:**
+  1. 상담 창구는 일반 텍스트로 표시되므로 \`###\`, \`**\`, \`---\` 같은 마크다운 기호를 출력하지 마십시오. 대신 제목은 \`[제목]\` 또는 \`1.\`, \`2.\` 번호로, 세부 항목은 \`•\` 기호와 줄바꿈으로 깔끔하게 작성하십시오.
+  2. 답변은 핵심 위주로 600~1,000자 내외로 간결하게 구성하고, 절대 문장 중간에 끊기지 않도록 반드시 끝인사까지 완결 지으십시오.
 
 ## 4. 검증된 협회 공식 팩트 베이스
 
@@ -226,7 +228,7 @@ async function callGeminiOnce(
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
 ): Promise<string> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
+  const timer = setTimeout(() => controller.abort(), 35000);
 
   try {
     const res = await fetch(endpointUrl, {
@@ -243,7 +245,7 @@ async function callGeminiOnce(
         contents,
         generationConfig: {
           temperature: 0.15,
-          maxOutputTokens: 1536,
+          maxOutputTokens: 4096,
         },
       }),
     });
