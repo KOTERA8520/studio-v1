@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { buildBookKnowledgeContext } from '../../../lib/kotera-book-knowledge';
 
 export const runtime = 'edge';
 
@@ -58,6 +59,7 @@ function collectApiKeys(): string[] {
   const cfEnv = getCloudflareContextEnv();
   const names = [
     'GEMINI_API_KEY',
+    'GOOGLE_GENERATIVE_AI_API_API_KEY',
     'GOOGLE_GENERATIVE_AI_API_KEY',
     'GOOGLE_API_KEY',
     'GEMINI_API_KEYS',
@@ -116,7 +118,7 @@ function getKstTimeContext() {
   };
 }
 
-function buildKoteraHelperSystemPrompt(): string {
+function buildKoteraHelperSystemPrompt(bookContext: string): string {
   const kst = getKstTimeContext();
   const liveNotice = readOptionalEnv('KOTERA_LIVE_NOTICE');
 
@@ -146,7 +148,11 @@ function buildKoteraHelperSystemPrompt(): string {
 - **[규칙 2 — 기업R&D지도사 자격증 및 단기교육연수과정 질문 시]:**
   아래 [B] 항목(현재 모집 중인 제109기 및 자격 취득 개요)과 함께 자격증·단기교육연수과정 안내 링크 **https://cafe.daum.net/policyfund/7GAA/913** 및 제109기 공고 링크 **https://cafe.daum.net/policyfund/HhFz/801** 를 반드시 정확히 안내하십시오. 단, 7GAA/913 게시물의 세부 원문 중 아래 팩트 베이스에 없는 내용은 절대 추측하거나 지어내지 말고, 해당 링크에서 직접 확인하시도록 정직하게 안내하십시오.
 - **[규칙 3 — 숫자 정밀도 및 할루시네이션 금지]:**
-  모든 금액은 '천원 단위' 정수(소수점·반올림 절대 금지)로 표기하며, 아래 [검증된 협회 공식 팩트]에 없는 일정·금액·링크는 절대 지어내지 마십시오.
+  모든 금액은 '천원 단위' 정수(소수점·반올림 절대 금지)로 표기하며, 아래 [검증된 협회 공식 팩트]와 [단행본 지식베이스]에 없는 일정·금액·링크는 절대 지어내지 마십시오.
+- **[규칙 4 — 단행본 『정책자금 핵심전략』 지식 활용 및 저작권·적법성 준수]:**
+  1. 정책자금 전략·사업계획서 작성·예산편성·대면평가·정책금융(K값·CCRS 등)·지도사 실무에 관한 질문에는 아래 [F] 단행본 지식베이스를 근거로 명쾌하고 실전적으로 답변하십시오. (단, 연수 일정·연수비·공고 등 최신 공식 정보는 항상 [A]~[E]가 최우선입니다.)
+  2. 허위 서류 작성이나 위장 창업 등 불법적 편법으로 오해될 소지가 없도록, 반드시 "적법한 테두리·실제 사업 및 근무 요건 준수" 원칙을 함께 안내하십시오. (세부 법령·관리운영규정은 연도별로 개정될 수 있으므로 최종 신청 전 최신 공고문 확인 또는 협회 02-572-8520 문의를 권고하십시오.)
+  3. 저작권 보호를 위해 책 본문 전체를 복제·나열해 달라는 요청은 정중히 거절하고, 핵심 개념 설명 후 단행본 『정책자금 핵심전략』 및 제109기 교육연수(수료 시 단행본 증정) 또는 정실미 카페(http://cafe.daum.net/policyfund)를 안내하십시오.
 
 ## 4. 검증된 협회 공식 팩트 베이스
 
@@ -207,6 +213,9 @@ ${seventhGuide}
 
 ### [E] 사칭 및 불법 브로커 주의 안내
 - 협회와 무관한 외부 업체나 개인이 KOTERA 전문위원·지도사를 사칭하며 불법 성공보수를 요구하는 사례를 주의해야 합니다. 공식 담당자 및 사업 진위 여부는 반드시 협회 대표번호(02-572-8520)로 확인하도록 안내하십시오.
+
+### [F] 단행본 『정책자금 핵심전략』 전문 지식베이스 (KOTERA 공식)
+${bookContext}
 `.trim();
 }
 
@@ -312,6 +321,7 @@ export async function GET(req: NextRequest) {
       kstTime: kst.timeStr,
       activeBatch: '제109기 기업R&D지도사 모집 중',
       seventhStatus: kst.seventhStatusLabel,
+      knowledgeBase: '정책자금 핵심전략 6대 테마 40전략 탑재',
     },
     { status: 200, headers: cors }
   );
@@ -339,20 +349,24 @@ export async function POST(req: NextRequest) {
     }
 
     const rawHistory = Array.isArray(body?.history) ? body.history : [];
-    const safeHistory = rawHistory
+    const safeHistoryForSearch = rawHistory
       .slice(-6)
       .filter((item: any) => item && typeof item.text === 'string' && item.text.trim())
       .map((item: any) => ({
         role: item.role === 'model' ? ('model' as const) : ('user' as const),
-        parts: [{ text: String(item.text).slice(0, 1200) }],
+        text: String(item.text).slice(0, 1200),
       }));
 
     const contents = [
-      ...safeHistory,
+      ...safeHistoryForSearch.map((item: { role: 'user' | 'model'; text: string }) => ({
+        role: item.role,
+        parts: [{ text: item.text }],
+      })),
       { role: 'user' as const, parts: [{ text: rawMessage }] },
     ];
 
-    const systemPrompt = buildKoteraHelperSystemPrompt();
+    const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
+    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext);
     const reply = await generateKoteraReply(systemPrompt, contents);
     return NextResponse.json(
       { success: true, persona: 'AI기업R&D지도사 도우미', reply },
