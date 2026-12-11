@@ -13,6 +13,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://www.kotera.or.kr',
   'http://www.kotera.or.kr',
   'https://ai.kotera.or.kr',
+  'https://bot.kotera.or.kr'
   'https://studio-v1.noah-feb.workers.dev',
 ]);
 
