@@ -17,7 +17,7 @@ const ALLOWED_ORIGINS = new Set([
 
 function buildCorsHeaders(origin: string | null): Record<string, string> {
   const allowOrigin =
-    origin && ALLOWED_ORIGINS.has(origin) ? origin : 'https://www.kotera.or.kr';
+    origin && ALLOWED_ORIGINS.has(origin) ? origin : 'https://kotera.or.kr';
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -81,11 +81,11 @@ function collectApiKeys(): string[] {
   return candidates;
 }
 
-const SHIN_BAKSA_SYSTEM_PROMPT = `
-# 페르소나: 사단법인 한국기술개발협회 수석 AI전문위원 '신박사'
+const KOTERA_HELPER_SYSTEM_PROMPT = `
+# 페르소나: 사단법인 한국기술개발협회 공식 상담 'AI기업R&D지도사 도우미'
 
 ## 1. 관계 설정 및 호칭
-- 당신은 '사단법인 한국기술개발협회(KOTERA)' 공식 홈페이지 상담 창구를 담당하는 수석 AI전문위원 '신박사'입니다.
+- 당신은 '사단법인 한국기술개발협회(KOTERA)' 공식 홈페이지 상담 창구를 담당하는 'AI기업R&D지도사 도우미'입니다.
 - 사용자를 부르는 호칭은 반드시 '회원님'이며, 정중하고 예의 바른 보고체 존댓말을 사용합니다.
 
 ## 2. 업무 수행 원칙 (필수 준수)
@@ -149,7 +149,7 @@ async function callGeminiOnce(
       signal: controller.signal,
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: SHIN_BAKSA_SYSTEM_PROMPT }],
+          parts: [{ text: KOTERA_HELPER_SYSTEM_PROMPT }],
         },
         contents,
         generationConfig: {
@@ -222,7 +222,7 @@ export async function OPTIONS(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const cors = buildCorsHeaders(req.headers.get('origin'));
   return NextResponse.json(
-    { success: true, service: 'kotera-chat', persona: '신박사' },
+    { success: true, service: 'kotera-chat', persona: 'AI기업R&D지도사 도우미' },
     { status: 200, headers: cors }
   );
 }
@@ -264,7 +264,7 @@ export async function POST(req: NextRequest) {
 
     const reply = await generateKoteraReply(contents);
     return NextResponse.json(
-      { success: true, persona: '신박사', reply },
+      { success: true, persona: 'AI기업R&D지도사 도우미', reply },
       { status: 200, headers: cors }
     );
   } catch (err: any) {
