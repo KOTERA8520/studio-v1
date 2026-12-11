@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 import DaChatWidget from '@/components/DaChatWidget';
-
+import KoteraWidgetPage from '@/app/kotera-widget/page';
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const TOTAL_CHAPTERS = 30;
 const HOME_URL = 'https://ai.kotera.or.kr';
@@ -1051,6 +1051,24 @@ function normalizeProjectData(raw: any): ProjectWorkspaceData {
 }
 
 export default function OneStopStudioPage() {
+  // [bot.kotera.or.kr 전용 감지 로직]
+  const [isBotDomain, setIsBotDomain] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const hostname = window.location.hostname.toLowerCase();
+      if (hostname === 'bot.kotera.or.kr') {
+        setIsBotDomain(true);
+        document.title = 'AI기업R&D지도사 도우미 | (사)한국기술개발협회';
+      }
+    }
+  }, []);
+
+  if (isBotDomain) {
+    return <KoteraWidgetPage />;
+  }
+
+  // --- 아래부터는 기존 원본 코드 그대로 유지 ---
   const [isHydrated, setIsHydrated] = useState(false);
 
   const [projects, setProjects] = useState<ProjectWorkspaceData[]>([]);
