@@ -22,7 +22,7 @@ export default function KoteraWidgetPage() {
       role: 'model',
       text:
         '회원님, 안녕하십니까.\n' +
-        '사단법인 한국기술개발협회(KOTERA) 수석 AI전문위원 신박사입니다.\n\n' +
+        '사단법인 한국기술개발협회(KOTERA) 공식 상담창구 AI기업R&D지도사 도우미입니다.\n\n' +
         '• 기업R&D지도사 자격·교육연수 안내\n' +
         '• 매칭펀딩 R&D 기획지원사업 안내\n' +
         '• 협회 정회원·접수 절차·공식 연락처 확인\n\n' +
@@ -118,7 +118,7 @@ export default function KoteraWidgetPage() {
           <div className="flex items-center gap-2">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
             <h1 className="text-sm font-bold truncate">
-              KOTERA AI전문위원 &apos;신박사&apos;
+              AI기업R&amp;D지도사 도우미
             </h1>
           </div>
           <p className="text-[11px] text-slate-300 truncate mt-0.5">
@@ -164,7 +164,7 @@ export default function KoteraWidgetPage() {
         {isLoading && (
           <div className="flex justify-start">
             <div className="bg-white border border-slate-200 rounded-xl rounded-bl-none px-3.5 py-2.5 text-xs text-slate-500 shadow-sm">
-              신박사가 협회 공식 공고문과 규정을 확인하고 있습니다...
+              AI기업R&amp;D지도사 도우미가 협회 공식 공고문과 규정을 확인하고 있습니다...
             </div>
           </div>
         )}
