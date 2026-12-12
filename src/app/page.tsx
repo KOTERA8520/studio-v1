@@ -1050,19 +1050,22 @@ function normalizeProjectData(raw: any): ProjectWorkspaceData {
 }
 
 export default function OneStopStudioPage() {
-  const [isBotDomain, setIsBotDomain] = useState(false);
+  const [isBotDomain, setIsBotDomain] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const hostname = window.location.hostname.toLowerCase();
-      if (hostname === 'bot.kotera.or.kr') {
-        setIsBotDomain(true);
-        document.title = 'AI기업R&D지도사 도우미 | (사)한국기술개발협회';
-      }
+    const hostname = window.location.hostname.toLowerCase();
+    if (hostname === 'bot.kotera.or.kr') {
+      setIsBotDomain(true);
+      document.title = 'AI기업R&D지도사 도우미 | (사)한국기술개발협회';
+    } else {
+      setIsBotDomain(false);
     }
   }, []);
 
-  // bot.kotera.or.kr 접속 시 주소창 변경 없이 화면 전체에 챗봇 표시
+  if (isBotDomain === null) {
+    return <div className="min-h-screen bg-slate-950" />;
+  }
+
   if (isBotDomain) {
     return (
       <main className="fixed inset-0 w-full h-full bg-slate-900 z-50">
@@ -1075,7 +1078,10 @@ export default function OneStopStudioPage() {
     );
   }
 
-  // --- 아래부터는 기존 원본 코드 그대로 유지 ---
+  return <StudioMainContent />;
+}
+
+function StudioMainContent() {
   const [isHydrated, setIsHydrated] = useState(false);
 
   const [projects, setProjects] = useState<ProjectWorkspaceData[]>([]);
