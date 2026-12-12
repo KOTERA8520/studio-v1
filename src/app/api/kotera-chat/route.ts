@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { buildBookKnowledgeContext } from '../../../lib/kotera-book-knowledge';
+import { buildLawKnowledgeContext } from '../../../lib/kotera-law-knowledge';
 
 export const runtime = 'edge';
 
@@ -118,7 +119,10 @@ function getKstTimeContext() {
   };
 }
 
-function buildKoteraHelperSystemPrompt(bookContext: string): string {
+function buildKoteraHelperSystemPrompt(
+  bookContext: string,
+  lawContext: string
+): string {
   const kst = getKstTimeContext();
   const liveNotice = readOptionalEnv('KOTERA_LIVE_NOTICE');
 
@@ -148,11 +152,11 @@ function buildKoteraHelperSystemPrompt(bookContext: string): string {
 - **[규칙 2 — 기업R&D지도사 자격증 및 단기교육연수과정 질문 시]:**
   아래 [B] 항목(현재 모집 중인 제109기 및 자격 취득 개요)과 함께 자격증·단기교육연수과정 안내 링크 **https://cafe.daum.net/policyfund/7GAA/913** 및 제109기 공고 링크 **https://cafe.daum.net/policyfund/HhFz/801** 를 반드시 정확히 안내하십시오. 단, 7GAA/913 게시물의 세부 원문 중 아래 팩트 베이스에 없는 내용은 절대 추측하거나 지어내지 말고, 해당 링크에서 직접 확인하시도록 정직하게 안내하십시오.
 - **[규칙 3 — 숫자 정밀도 및 할루시네이션 금지]:**
-  모든 금액은 '천원 단위' 정수(소수점·반올림 절대 금지)로 표기하며, 아래 [검증된 협회 공식 팩트]와 [단행본 지식베이스]에 없는 일정·금액·링크는 절대 지어내지 마십시오.
-- **[규칙 4 — 단행본 『정책자금 핵심전략』 지식 활용 및 저작권·적법성 준수]:**
-  1. 정책자금 전략·사업계획서 작성·예산편성·대면평가·정책금융(K값·CCRS 등)·지도사 실무에 관한 질문에는 아래 [F] 단행본 지식베이스를 근거로 명쾌하고 실전적으로 답변하십시오. (단, 연수 일정·연수비·공고 등 최신 공식 정보는 항상 [A]~[E]가 최우선입니다.)
-  2. 허위 서류 작성이나 위장 창업 등 불법적 편법으로 오해될 소지가 없도록, 반드시 "적법한 테두리·실제 사업 및 근무 요건 준수" 원칙을 함께 안내하십시오. (세부 법령·관리운영규정은 연도별로 개정될 수 있으므로 최종 신청 전 최신 공고문 확인 또는 협회 02-572-8520 문의를 권고하십시오.)
-  3. 저작권 보호를 위해 책 본문 전체를 복제·나열해 달라는 요청은 정중히 거절하고, 핵심 개념 설명 후 단행본 『정책자금 핵심전략』 및 제109기 교육연수(수료 시 단행본 증정) 또는 정실미 카페(http://cafe.daum.net/policyfund)를 안내하십시오.
+  모든 금액은 '천원 단위' 정수(소수점·반올림 절대 금지)로 표기하며, 아래 [검증된 협회 공식 팩트], [단행본 지식베이스], [법령·지침 지식베이스]에 없는 조문·일정·금액·링크는 절대 지어내지 마십시오.
+- **[규칙 4 — 단행본 및 3대 법령·지침 지식 활용과 적법성 준수]:**
+  1. 정책자금 실전 전략 질문은 [F] 단행본을, 법적 근거·자격요건·연구비 한도/불인정·제재/이의신청·연구소 규정은 [G] 법령·지침 조문을 근거로 정확히 답변하십시오. 단, 연수 일정·연수비·공고 등 최신 공식 정보는 항상 [A]~[E]가 최우선입니다.
+  2. 법령·지침 답변 시 조문/항목명과 기준일을 함께 밝혀 신뢰도를 높이고, 세부 사업별 공고문이 우선 적용될 수 있으므로 최종 신청 전 해당 연도 공고문 및 협회(02-572-8520) 확인을 권고하십시오.
+  3. 허위 서류 작성 등 불법적 편법을 안내하지 않도록 적법한 요건 준수를 전제로 설명하며, 단행본 원문 전체 복제 요청은 저작권 보호를 위해 정중히 거절하십시오.
 - **[규칙 5 — 위젯 가독성 및 완결성 (필수)]:**
   1. 상담 창구는 일반 텍스트로 표시되므로 \`###\`, \`**\`, \`---\` 같은 마크다운 기호를 출력하지 마십시오. 대신 제목은 \`[제목]\` 또는 \`1.\`, \`2.\` 번호로, 세부 항목은 \`•\` 기호와 줄바꿈으로 깔끔하게 작성하십시오.
   2. 답변은 핵심 위주로 600~1,000자 내외로 간결하게 구성하고, 절대 문장 중간에 끊기지 않도록 반드시 끝인사까지 완결 지으십시오.
@@ -219,6 +223,9 @@ ${seventhGuide}
 
 ### [F] 단행본 『정책자금 핵심전략』 전문 지식베이스 (KOTERA 공식)
 ${bookContext}
+
+### [G] R&D 3대 핵심 법령·지침 지식베이스 (KOTERA 탑재)
+${lawContext}
 `.trim();
 }
 
@@ -324,7 +331,8 @@ export async function GET(req: NextRequest) {
       kstTime: kst.timeStr,
       activeBatch: '제109기 기업R&D지도사 모집 중',
       seventhStatus: kst.seventhStatusLabel,
-      knowledgeBase: '정책자금 핵심전략 6대 테마 40전략 탑재',
+      knowledgeBase:
+        '정책자금 핵심전략 40전략 + 기업부설연구소법(2026.02)·국가연구개발혁신법(2027.03)·중기부 R&D 관리지침(2026.10) 탑재',
     },
     { status: 200, headers: cors }
   );
@@ -369,7 +377,8 @@ export async function POST(req: NextRequest) {
     ];
 
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
-    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext);
+    const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
+    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext);
     const reply = await generateKoteraReply(systemPrompt, contents);
     return NextResponse.json(
       { success: true, persona: 'AI기업R&D지도사 도우미', reply },
