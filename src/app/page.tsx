@@ -1051,10 +1051,12 @@ function normalizeProjectData(raw: any): ProjectWorkspaceData {
 }
 
 export default function OneStopStudioPage() {
-  // [bot.kotera.or.kr 전용 감지 로직]
+// [bot.kotera.or.kr 전용 안전 분기 - React 충돌 방지]
   const [isBotDomain, setIsBotDomain] = useState(false);
+  const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
+    setIsMounted(true);
     if (typeof window !== 'undefined') {
       const hostname = window.location.hostname.toLowerCase();
       if (hostname === 'bot.kotera.or.kr') {
@@ -1064,10 +1066,14 @@ export default function OneStopStudioPage() {
     }
   }, []);
 
-  if (isBotDomain) {
-    return <KoteraWidgetPage />;
+  // bot 도메인일 경우 완전히 마운트된 후 위젯만 단독 렌더링
+  if (isMounted && isBotDomain) {
+    return (
+      <div className="w-full min-h-screen bg-slate-900">
+        <KoteraWidgetPage />
+      </div>
+    );
   }
-
   // --- 아래부터는 기존 원본 코드 그대로 유지 ---
   const [isHydrated, setIsHydrated] = useState(false);
 
