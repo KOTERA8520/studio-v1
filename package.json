@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "pages:build": "npx @cloudflare/next-on-pages && printf \"_worker.js\\nindex.html\\nindex.rsc\\n\" > .vercel/output/static/.assetsignore"
+    "pages:build": "npx @cloudflare/next-on-pages && printf \"_worker.js\\n\" > .vercel/output/static/.assetsignore"
   },
   "dependencies": {
     "next": "14.2.35",
