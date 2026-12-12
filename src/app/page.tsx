@@ -1078,9 +1078,6 @@ export default function OneStopStudioPage() {
   // --- 아래부터는 기존 원본 코드 그대로 유지 ---
   const [isHydrated, setIsHydrated] = useState(false);
 
-  // --- 아래부터는 기존 원본 코드 그대로 유지 ---
-  const [isHydrated, setIsHydrated] = useState(false);
-
   const [projects, setProjects] = useState<ProjectWorkspaceData[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<DeleteConfirmModalState>({
