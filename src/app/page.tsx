@@ -5015,6 +5015,19 @@ const handleGenerateNovel = async (
           }
         }}
       />
+      <footer className="w-full border-t border-slate-800/80 py-6 mt-12 text-center text-xs text-slate-400">
+  <div className="flex items-center justify-center gap-4 mb-2">
+    <a href="/terms" className="hover:text-slate-200 underline underline-offset-4">
+      서비스 이용약관
+    </a>
+    <span>|</span>
+    <a href="/privacy" className="font-semibold text-slate-300 hover:text-white underline underline-offset-4">
+      개인정보처리방침
+    </a>
+  </div>
+  <p>플랫폼 운영: 사단법인 한국기술개발협회 | 문의: kotera8520@gmail.com</p>
+</footer>
+
     </div>
   );
 }
