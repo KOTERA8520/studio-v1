@@ -91,7 +91,6 @@ function resolveSessionDisplayTitle(s: SessionItem): string {
   );
 }
 
-// 인라인 서식(**bold**, `code`) 렌더러
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return tokens.filter(Boolean).map((tok, idx) => {
@@ -116,7 +115,6 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
-// 표(HTML + Plain Text)를 MS워드/아래한글에 붙여넣기 좋은 형태로 클립보드 복사
 async function copyTableForOffice(headers: string[], rows: string[][], onDone: (msg: string) => void) {
   const cleanCell = (v: string) => v.replace(/\*\*/g, '').replace(/`/g, '').trim();
   const thHtml = headers
@@ -175,7 +173,6 @@ async function copyPlainText(text: string, onDone: (msg: string) => void) {
   }
 }
 
-// 마크다운 본문(표, 코드블록, 제목, 리스트, 문단) 렌더러
 function RichMarkdownRenderer({ content }: { content: string }) {
   const [copyToast, setCopyToast] = useState('');
 
@@ -208,7 +205,6 @@ function RichMarkdownRenderer({ content }: { content: string }) {
   while (i < lines.length) {
     const line = lines[i];
 
-    // 1) 코드 블록 (```)
     if (line.trim().startsWith('```')) {
       const lang = line.trim().slice(3).trim() || 'code';
       const codeLines: string[] = [];
@@ -244,7 +240,6 @@ function RichMarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
-    // 2) 마크다운 표 (| 헤더 | + | --- | + | 행 |)
     if (isTableRow(line) && i + 1 < lines.length && isSeparatorRow(lines[i + 1])) {
       const headers = splitRow(line);
       i += 2;
@@ -302,14 +297,12 @@ function RichMarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
-    // 3) 구분선
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
       blocks.push(<hr key={`blk_${blockKey++}`} className="my-3 border-slate-800" />);
       i++;
       continue;
     }
 
-    // 4) 제목 (### / ## / #)
     const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
@@ -329,7 +322,6 @@ function RichMarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
-    // 5) 글머리 기호 리스트
     if (/^\s*[-*]\s+/.test(line)) {
       const listItems: string[] = [];
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
@@ -346,13 +338,11 @@ function RichMarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
-    // 6) 빈 줄
     if (!line.trim()) {
       i++;
       continue;
     }
 
-    // 7) 일반 문단
     blocks.push(
       <p key={`blk_${blockKey++}`} className="my-1.5 text-slate-200 leading-relaxed">
         {renderInlineMarkdown(line)}
@@ -601,10 +591,11 @@ export default function NoahCommandCenterPage() {
         if (res.status === 401 || json?.needAuth) {
           setIsDriveConnected(false);
           setDriveSyncNotice('드라이브 미연결 (로컬 보관 중)');
-          return;
+          return false;
         }
         if (json?.success && Array.isArray(json.sessions)) {
           setIsDriveConnected(true);
+          setDriveSyncNotice('');
           setSessions(json.sessions);
           const hasLocalConversation = messages.length > 1;
           if (
@@ -616,8 +607,12 @@ export default function NoahCommandCenterPage() {
             autoLoadedOnEnterRef.current = true;
             await handleLoadSession(json.sessions[0].id, true);
           }
+          return true;
         }
-      } catch {}
+        return false;
+      } catch {
+        return false;
+      }
     },
     [handleLoadSession, messages.length]
   );
@@ -834,12 +829,29 @@ export default function NoahCommandCenterPage() {
     }));
   };
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleConnectGoogleDrive = useCallback(() => {
+    const currentUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/noah`
+        : '[https://noah.kotera.or.kr/noah](https://noah.kotera.or.kr/noah)';
+    const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(currentUrl)}&login_hint=${encodeURIComponent('kotera8520@gmail.com')}`;
+    if (window.top && window.top !== window.self) {
+      window.top.location.href = authUrl;
+    } else {
+      window.location.href = authUrl;
+    }
+  }, []);
+
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**') {
       autoLoadedOnEnterRef.current = false;
       setIsAuthorized(true);
       setPasscodeError('');
+      const connected = await fetchSessionsFromDrive({ autoOpenLatestIfFresh: true });
+      if (!connected) {
+        handleConnectGoogleDrive();
+      }
     } else {
       setPasscodeError('인증번호가 일치하지 않습니다.');
     }
@@ -856,8 +868,6 @@ export default function NoahCommandCenterPage() {
       );
     } catch {}
   };
-
-const handleConnectGoogleDrive = () => {
 
   const appendFileToAttachments = (file: File) => {
     const reader = new FileReader();
@@ -1112,7 +1122,7 @@ const handleConnectGoogleDrive = () => {
               onClick={handleConnectGoogleDrive}
               className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/60 text-xs font-bold transition shadow"
             >
-              🔗 구글 드라이브 연결하기
+              🔗 구글 드라이브 연결 (kotera8520@gmail.com)
             </button>
           )}
           <button
@@ -1347,7 +1357,7 @@ const handleConnectGoogleDrive = () => {
                         : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap'
                     }`}
                   >
-                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
+                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
