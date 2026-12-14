@@ -518,6 +518,19 @@ export default function NoahCommandCenterPage() {
     });
   }, [messages, isStreaming]);
 
+  const handleDeleteSingleMessage = (messageId: string) => {
+    if (isStreaming) return;
+    setMessagesByAssistant((prev) => {
+      const currentList = prev[activeAssistant.id] || [];
+      const filtered = currentList.filter((msg) => msg.id !== messageId);
+      return {
+        ...prev,
+        [activeAssistant.id]:
+          filtered.length > 0 ? filtered : [createWelcomeMessage(activeAssistant.name)],
+      };
+    });
+  };
+
   const handleLoadSession = useCallback(
     async (fileId: string, silent = false) => {
       if (!fileId) return;
@@ -1359,7 +1372,7 @@ export default function NoahCommandCenterPage() {
               return (
                 <div
                   key={m.id}
-                  className={`flex gap-3 ${isModel ? 'items-start' : 'items-start justify-end'}`}
+                  className={`flex gap-3 group ${isModel ? 'items-start' : 'items-start justify-end'}`}
                 >
                   {isModel && (
                     <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0 mt-0.5">
@@ -1367,12 +1380,27 @@ export default function NoahCommandCenterPage() {
                     </div>
                   )}
                   <div
-                    className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed ${
+                    className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed relative ${
                       isModel
                         ? 'bg-slate-950 border border-slate-800 text-slate-200 flex-1'
                         : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap'
                     }`}
                   >
+                    <div className="flex items-center justify-end mb-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSingleMessage(m.id)}
+                        disabled={isStreaming}
+                        title="이 대화 삭제"
+                        className={`px-1.5 py-0.5 rounded text-[10px] transition ${
+                          isModel
+                            ? 'bg-slate-900 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-800'
+                            : 'bg-emerald-800/80 hover:bg-rose-950 text-emerald-100 hover:text-rose-200 border border-emerald-600/60'
+                        }`}
+                      >
+                        🗑 삭제
+                      </button>
+                    </div>
                     {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
