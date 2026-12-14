@@ -4,7 +4,7 @@ import { buildLawKnowledgeContext } from '../../../lib/kotera-law-knowledge';
 
 export const runtime = 'edge';
 
-const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const PRIMARY_MODEL = 'gemini-3.5-flash';
 const FALLBACK_MODEL = 'gemini-3.8-flash';
 
@@ -297,14 +297,15 @@ async function generateKoteraReply(
   let lastError: Error | null = null;
 
   for (const model of models) {
-    const endpoint = `${GEMINI_API_BASE}${encodeURIComponent(model)}:generateContent`;
+    const path = `v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
     for (const key of orderedKeys) {
       try {
         return await callGeminiOnce(endpoint, key, systemPrompt, contents);
       } catch (err: any) {
         lastError = err;
         const lower = String(err?.message || '').toLowerCase();
-        if (lower.includes('location is not supported') || lower.includes('not found')) {
+        if (lower.includes('not found')) {
           break;
         }
       }
