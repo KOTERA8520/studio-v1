@@ -78,12 +78,16 @@ async function findOrCreateFolder(token: string, folderName: string): Promise<st
   return created?.id;
 }
 
-function sanitizeFileNamePart(raw: string, fallback: string): string {
-  const cleaned = raw.replace(/[\\/:*?"<>|]/g, '_').trim();
-  return cleaned || fallback;
+function sanitizeSessionId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').trim();
+  return cleaned || `session_${Date.now()}`;
 }
 
-// 지난 대화 목록 또는 특정 세션 불러오기
+function sanitizeTitleForDisplay(raw: string): string {
+  const cleaned = raw.replace(/[\\/:*?"<>|]/g, '_').trim();
+  return cleaned || '새 집무 대화';
+}
+
 export async function GET(req: NextRequest) {
   try {
     const token = await getValidToken();
@@ -122,7 +126,7 @@ export async function GET(req: NextRequest) {
       `'${folderId}' in parents and mimeType = 'application/json' and trashed = false`
     );
     const res = await fetch(
-      `${DRIVE_FILES_API}?q=${q}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc&pageSize=50`,
+      `${DRIVE_FILES_API}?q=${q}&fields=files(id,name,modifiedTime,appProperties)&orderBy=modifiedTime desc&pageSize=60`,
       {
         headers: { Authorization: `Bearer ${token}` },
       }
@@ -141,7 +145,6 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// 대화 세션 저장 (오토세이브 및 명시적 저장 공용)
 export async function POST(req: NextRequest) {
   try {
     const token = await getValidToken();
@@ -150,23 +153,23 @@ export async function POST(req: NextRequest) {
     }
 
     const body: any = await req.json().catch(() => null);
-    const sessionId = sanitizeFileNamePart(
-      String(body?.sessionId || `session_${Date.now()}`),
-      `session_${Date.now()}`
-    );
-    const title = sanitizeFileNamePart(String(body?.title || '집무 대화'), '집무 대화');
-    const fileName = `${title}_${sessionId}.json`;
+    const sessionId = sanitizeSessionId(String(body?.sessionId || `session_${Date.now()}`));
+    const title = sanitizeTitleForDisplay(String(body?.title || '새 집무 대화'));
+    // 세션 ID를 파일명에 고정하여 제목을 바꿔도 새 파일이 남발되지 않도록 함
+    const fileName = `noah_${sessionId}.json`;
     const folderId = await findOrCreateFolder(token, NOAH_FOLDER_NAME);
 
-    const escapedFileName = fileName.replace(/'/g, "\\'");
     const q = encodeURIComponent(
-      `'${folderId}' in parents and name = '${escapedFileName}' and trashed = false`
+      `'${folderId}' in parents and (name = '${fileName}' or name contains '${sessionId}') and trashed = false`
     );
-    const listRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=files(id)`, {
+    const listRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=files(id,name)`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const listJson: any = await listRes.json().catch(() => ({}));
-    const existingFileId = listJson?.files?.[0]?.id;
+    const matchedFiles: Array<{ id: string; name: string }> = Array.isArray(listJson?.files)
+      ? listJson.files
+      : [];
+    const existingFileId = matchedFiles[0]?.id;
 
     const payloadToSave = {
       ...body,
@@ -177,9 +180,22 @@ export async function POST(req: NextRequest) {
     };
 
     const boundary = `noah_boundary_${Date.now()}`;
-    const metadata = existingFileId
-      ? { name: fileName }
-      : { name: fileName, parents: [folderId] };
+    const metadata: Record<string, any> = existingFileId
+      ? {
+          name: fileName,
+          appProperties: {
+            sessionId,
+            title,
+          },
+        }
+      : {
+          name: fileName,
+          parents: [folderId],
+          appProperties: {
+            sessionId,
+            title,
+          },
+        };
 
     const multipartBody =
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(
@@ -220,6 +236,7 @@ export async function POST(req: NextRequest) {
       folderName: NOAH_FOLDER_NAME,
       fileId: uploaded?.id || existingFileId,
       fileName,
+      title,
     });
   } catch (err: any) {
     return NextResponse.json(
