@@ -92,6 +92,35 @@ function resolveSessionDisplayTitle(s: SessionItem): string {
   );
 }
 
+function resolveFileMimeType(file: File): string {
+  if (file.type && file.type.trim()) {
+    return file.type.trim().toLowerCase();
+  }
+  const lowerName = (file.name || '').toLowerCase();
+  if (/\.(ts|tsx|js|jsx|mjs|cjs|py|java|c|cpp|h|hpp|cs|go|rs|sql|sh|bat|ps1|md|txt|csv|log|yaml|yml|xml|html|css)$/.test(lowerName)) {
+    return 'text/plain';
+  }
+  if (lowerName.endsWith('.json')) {
+    return 'application/json';
+  }
+  if (lowerName.endsWith('.pdf')) {
+    return 'application/pdf';
+  }
+  if (lowerName.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) {
+    return 'image/jpeg';
+  }
+  if (lowerName.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  if (lowerName.endsWith('.gif')) {
+    return 'image/gif';
+  }
+  return 'application/octet-stream';
+}
+
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return tokens.filter(Boolean).map((tok, idx) => {
@@ -411,6 +440,7 @@ export default function NoahCommandCenterPage() {
 
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [isDragOverChat, setIsDragOverChat] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
 
   const [isDriveConnected, setIsDriveConnected] = useState(false);
@@ -424,6 +454,8 @@ export default function NoahCommandCenterPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const autoLoadedOnEnterRef = useRef(false);
+  const lastPasteTimeRef = useRef<number>(0);
+  const dragDepthRef = useRef<number>(0);
 
   const activeAssistant =
     assistants.find((a) => a.id === activeAssistantId) || assistants[0];
@@ -898,48 +930,112 @@ export default function NoahCommandCenterPage() {
     } catch {}
   };
 
-  const appendFileToAttachments = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64Str = String(reader.result).split(',')[1] || '';
-      setAttachments((prev) => [
-        ...prev,
-        {
-          name: file.name || `붙여넣기_이미지_${Date.now()}.png`,
-          mimeType: file.type || 'image/png',
-          data: base64Str,
-        },
-      ]);
-    };
-    reader.readAsDataURL(file);
-  };
+  const appendFilesToAttachments = useCallback((fileList: File[] | FileList) => {
+    const arr = Array.from(fileList);
+    for (const file of arr) {
+      if (!file) continue;
+      const mimeType = resolveFileMimeType(file);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const resultStr = String(reader.result || '');
+        const base64Str = resultStr.includes(',') ? resultStr.split(',')[1] || '' : '';
+        if (!base64Str) return;
+        setAttachments((prev) => [
+          ...prev,
+          {
+            name: file.name || `첨부파일_${Date.now()}`,
+            mimeType,
+            data: base64Str,
+          },
+        ]);
+      };
+      reader.readAsDataURL(file);
+    }
+  }, []);
 
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-
-    for (let i = 0; i < files.length; i++) {
-      appendFileToAttachments(files[i]);
-    }
+    appendFilesToAttachments(files);
     e.target.value = '';
   };
 
   const handlePasteImage = (e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items;
-    if (!items) return;
+    const pastedFiles: File[] = [];
 
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type && item.type.startsWith('image/')) {
-        const blob = item.getAsFile();
-        if (blob) {
-          const ext = item.type.split('/')[1] || 'png';
-          const namedFile = new File([blob], `clipboard_image_${Date.now()}.${ext}`, {
-            type: item.type,
-          });
-          appendFileToAttachments(namedFile);
+    if (items && items.length > 0) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === 'file') {
+          const blob = item.getAsFile();
+          if (blob) {
+            const mime = item.type || blob.type || 'application/octet-stream';
+            const ext = mime.startsWith('image/') ? mime.split('/')[1] || 'png' : 'bin';
+            const fileName =
+              blob instanceof File && blob.name
+                ? blob.name
+                : mime.startsWith('image/')
+                ? `clipboard_image_${Date.now()}_${i}.${ext}`
+                : `clipboard_file_${Date.now()}_${i}`;
+            pastedFiles.push(new File([blob], fileName, { type: mime }));
+          }
         }
       }
+    }
+
+    if (pastedFiles.length > 0) {
+      const now = Date.now();
+      // 동일 이벤트 버블링/중복 호출 방어
+      if (now - lastPasteTimeRef.current < 150) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      lastPasteTimeRef.current = now;
+      e.preventDefault();
+      e.stopPropagation();
+      appendFilesToAttachments(pastedFiles);
+    }
+  };
+
+  const handleChatDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    if (e.dataTransfer?.types?.includes('Files')) {
+      setIsDragOverChat(true);
+    }
+  };
+
+  const handleChatDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+    if (!isDragOverChat && e.dataTransfer?.types?.includes('Files')) {
+      setIsDragOverChat(true);
+    }
+  };
+
+  const handleChatDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOverChat(false);
+    }
+  };
+
+  const handleChatDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragOverChat(false);
+    const droppedFiles = e.dataTransfer?.files;
+    if (droppedFiles && droppedFiles.length > 0) {
+      appendFilesToAttachments(droppedFiles);
     }
   };
 
@@ -1116,10 +1212,7 @@ export default function NoahCommandCenterPage() {
   }
 
   return (
-    <div
-      onPaste={handlePasteImage}
-      className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans"
-    >
+    <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
       <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap z-20">
         <div className="flex items-center gap-3">
           <span className="text-xl">🏛️</span>
@@ -1323,7 +1416,21 @@ export default function NoahCommandCenterPage() {
           </div>
         </aside>
 
-        <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-900">
+        <main
+          onDragEnter={handleChatDragEnter}
+          onDragOver={handleChatDragOver}
+          onDragLeave={handleChatDragLeave}
+          onDrop={handleChatDrop}
+          className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-900 relative"
+        >
+          {isDragOverChat && (
+            <div className="absolute inset-0 z-30 bg-emerald-950/85 border-2 border-dashed border-emerald-400 flex items-center justify-center pointer-events-none">
+              <div className="px-6 py-4 rounded-2xl bg-slate-950/90 border border-emerald-400/70 text-emerald-300 text-sm font-bold shadow-2xl">
+                📥 여기에 파일을 놓으면 채팅창에 첨부됩니다
+              </div>
+            </div>
+          )}
+
           <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-emerald-400 font-bold shrink-0">[{activeAssistant.name}]</span>
@@ -1401,7 +1508,7 @@ export default function NoahCommandCenterPage() {
                         🗑 삭제
                       </button>
                     </div>
-                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
+                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
@@ -1486,7 +1593,7 @@ export default function NoahCommandCenterPage() {
                     handleSendMessage();
                   }
                 }}
-                placeholder={`${activeAssistant.name}에게 지시하실 내용을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+V 이미지 붙여넣기)...`}
+                placeholder={`${activeAssistant.name}에게 지시하실 내용을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+V 붙여넣기 · 드래그앤드롭 가능)...`}
                 disabled={isStreaming}
                 className="flex-1 bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 resize-none focus:outline-none py-1.5 max-h-40 leading-relaxed"
               />
