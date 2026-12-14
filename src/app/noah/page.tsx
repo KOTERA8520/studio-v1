@@ -112,7 +112,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
         </code>
       );
     }
-    return <React.Fragment key={idx}>{tok}</React.ReactNode>;
+    return <span key={idx}>{tok}</span>;
   });
 }
 
