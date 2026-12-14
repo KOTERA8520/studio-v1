@@ -3,8 +3,8 @@ import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
-const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
-const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+const DRIVE_FILES_API = '[https://www.googleapis.com/drive/v3/files](https://www.googleapis.com/drive/v3/files)';
+const DRIVE_UPLOAD_API = '[https://www.googleapis.com/upload/drive/v3/files](https://www.googleapis.com/upload/drive/v3/files)';
 const NOAH_FOLDER_NAME = '협회장집무실';
 
 function readServerEnv(names: string[]): string {
@@ -21,7 +21,7 @@ async function refreshAccessToken(refreshToken: string): Promise<string | null> 
   const clientSecret = readServerEnv(['GOOGLE_CLIENT_SECRET', 'GDRIVE_CLIENT_SECRET']);
   if (!clientId || !clientSecret || !refreshToken) return null;
 
-  const res = await fetch('https://oauth2.googleapis.com/token', {
+  const res = await fetch('[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -155,7 +155,6 @@ export async function POST(req: NextRequest) {
     const body: any = await req.json().catch(() => null);
     const sessionId = sanitizeSessionId(String(body?.sessionId || `session_${Date.now()}`));
     const title = sanitizeTitleForDisplay(String(body?.title || '새 집무 대화'));
-    // 세션 ID를 파일명에 고정하여 제목을 바꿔도 새 파일이 남발되지 않도록 함
     const fileName = `noah_${sessionId}.json`;
     const folderId = await findOrCreateFolder(token, NOAH_FOLDER_NAME);
 
@@ -241,6 +240,41 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err?.message || '세션 저장 중 오류' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const token = await getValidToken();
+    if (!token) {
+      return NextResponse.json({ success: false, needAuth: true }, { status: 401 });
+    }
+
+    const fileId = req.nextUrl.searchParams.get('fileId')?.trim();
+    if (!fileId) {
+      return NextResponse.json({ success: false, error: '삭제할 파일 ID가 없습니다.' }, { status: 400 });
+    }
+
+    const safeId = encodeURIComponent(fileId);
+    const delRes = await fetch(`${DRIVE_FILES_API}/${safeId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (!delRes.ok && delRes.status !== 404) {
+      const errJson: any = await delRes.json().catch(() => ({}));
+      return NextResponse.json(
+        { success: false, error: errJson?.error?.message || '드라이브 파일 삭제 실패' },
+        { status: delRes.status }
+      );
+    }
+
+    return NextResponse.json({ success: true, deletedFileId: fileId });
+  } catch (err: any) {
+    return NextResponse.json(
+      { success: false, error: err?.message || '세션 삭제 중 오류' },
       { status: 500 }
     );
   }
