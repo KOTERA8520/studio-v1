@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
-const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const PRIMARY_MODEL = 'gemini-3.5-flash';
 const FALLBACK_MODEL = 'gemini-3.8-flash';
 
@@ -206,7 +206,6 @@ function getLocalSmartAnswer(
   daTitle: string,
   isChairman: boolean
 ): string | null {
-  // 협회장님 인증 상태에서는 정형 안내 문구로 가로채지 않고 반드시 실제 AI가 문맥에 맞춰 직접 응대하도록 함
   if (isChairman) {
     return null;
   }
@@ -293,7 +292,7 @@ async function callSingleEndpoint(
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
 ): Promise<string> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25000);
+  const timer = setTimeout(() => controller.abort(), 35000);
   try {
     const res = await fetch(endpointUrl, {
       method: 'POST',
@@ -307,7 +306,7 @@ async function callSingleEndpoint(
         contents,
         generationConfig: {
           temperature: 0.65,
-          maxOutputTokens: 3072,
+          maxOutputTokens: 4096,
         },
       }),
     });
@@ -349,7 +348,8 @@ async function callDaWithDualModelFallback(
   let lastErr: Error | null = null;
 
   for (const model of modelsToTry) {
-    const endpoint = `${GEMINI_API_BASE}${encodeURIComponent(model)}:generateContent`;
+    const path = `v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
     for (const key of ordered) {
       try {
         const text = await callSingleEndpoint(endpoint, key, systemPrompt, contents);
@@ -357,10 +357,7 @@ async function callDaWithDualModelFallback(
       } catch (err: any) {
         lastErr = err;
         const msg = String(err?.message || '').toLowerCase();
-        if (
-          msg.includes('location is not supported') ||
-          msg.includes('not found')
-        ) {
+        if (msg.includes('not found')) {
           break;
         }
       }
@@ -423,7 +420,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. 협회장 암호 직통 인증 (1q2w3e4r** 또는 1ㅂ2ㅈ3ㄷ4ㄱ**)
     const isChairmanTrigger =
       rawMessage.includes('1q2w3e4r**') || rawMessage.includes('1ㅂ2ㅈ3ㄷ4ㄱ**');
 
