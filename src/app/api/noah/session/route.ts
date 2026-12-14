@@ -3,8 +3,9 @@ import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
-const DRIVE_FILES_API = '[https://www.googleapis.com/drive/v3/files](https://www.googleapis.com/drive/v3/files)';
-const DRIVE_UPLOAD_API = '[https://www.googleapis.com/upload/drive/v3/files](https://www.googleapis.com/upload/drive/v3/files)';
+const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
+const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
+const GOOGLE_TOKEN_API = 'https://oauth2.googleapis.com/token';
 const NOAH_FOLDER_NAME = '협회장집무실';
 
 function readServerEnv(names: string[]): string {
@@ -21,7 +22,7 @@ async function refreshAccessToken(refreshToken: string): Promise<string | null> 
   const clientSecret = readServerEnv(['GOOGLE_CLIENT_SECRET', 'GDRIVE_CLIENT_SECRET']);
   if (!clientId || !clientSecret || !refreshToken) return null;
 
-  const res = await fetch('[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)', {
+  const res = await fetch(GOOGLE_TOKEN_API, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -122,6 +123,13 @@ export async function GET(req: NextRequest) {
     }
 
     const folderId = await findOrCreateFolder(token, NOAH_FOLDER_NAME);
+    if (!folderId) {
+      return NextResponse.json(
+        { success: false, error: '협회장집무실 폴더를 생성하거나 찾지 못했습니다.' },
+        { status: 500 }
+      );
+    }
+
     const q = encodeURIComponent(
       `'${folderId}' in parents and mimeType = 'application/json' and trashed = false`
     );
@@ -158,8 +166,15 @@ export async function POST(req: NextRequest) {
     const fileName = `noah_${sessionId}.json`;
     const folderId = await findOrCreateFolder(token, NOAH_FOLDER_NAME);
 
+    if (!folderId) {
+      return NextResponse.json(
+        { success: false, error: '협회장집무실 폴더를 생성하거나 찾지 못했습니다.' },
+        { status: 500 }
+      );
+    }
+
     const q = encodeURIComponent(
-      `'${folderId}' in parents and (name = '${fileName}' or name contains '${sessionId}') and trashed = false`
+      `'${folderId}' in parents and name = '${fileName}' and trashed = false`
     );
     const listRes = await fetch(`${DRIVE_FILES_API}?q=${q}&fields=files(id,name)`, {
       headers: { Authorization: `Bearer ${token}` },
