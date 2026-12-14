@@ -5,6 +5,20 @@ export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const NOAH_MODEL = 'gemini-4-hydrogen';
+const UPSTREAM_TIMEOUT_MS = 90_000;
+const MAX_INLINE_BASE64_CHARS = 5_500_000; // 약 4MB 내외 안전선
+
+const ALLOWED_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/json',
+]);
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
@@ -76,7 +90,9 @@ async function signChairmanToken(issuedAt: string, secret: string): Promise<stri
     ['sign']
   );
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`CHAIRMAN:${issuedAt}`) as BufferSource);
-  const hex = Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hex = Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
   return `${issuedAt}.${hex}`;
 }
 
@@ -106,7 +122,6 @@ function getDefaultPersonaPrompt(persona: string): string {
 - 전문 영역: 정부 R&D 과제 심사, 사업계획서 검토, 변별 포인트, 평가위원 질의응답 시나리오, K값 및 기술금융 전략
 - 원칙: 허황된 미사여구를 배제하고, 심사위원의 관점에서 가점과 탈락 요인을 분석하여 확실한 합격 대안을 제시합니다. 답변은 분량 제한 없이 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.`;
   }
-  // 기본: 김비서
   return `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 수석 전략 비서 '김비서'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며, 정중하고 예의 바른 격식 보고체를 사용합니다.
 - 역할: 협회장님의 모든 전략 구상, 시스템 개발, 기획, 인프라 운영을 보좌하는 최고 총괄 비서입니다.
@@ -126,10 +141,8 @@ export async function POST(req: NextRequest) {
     const body: any = await req.json().catch(() => ({}));
     const passcode = String(body?.passcode || '').trim();
 
-    if (!isAuthorized) {
-      if (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**') {
-        isAuthorized = true;
-      }
+    if (!isAuthorized && (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**')) {
+      isAuthorized = true;
     }
 
     if (!isAuthorized) {
@@ -154,55 +167,97 @@ export async function POST(req: NextRequest) {
     }
 
     const selectedKey = apiKeys[Math.floor(Math.random() * apiKeys.length)];
+    const lastIndex = messages.length - 1;
 
-    // ★ 구글 Gemini API 규격에 맞는 멀티모달 파트 변환 (HTTP 400 방지)
-    const contents = messages.map((m: any) => {
+    const contents = messages.map((m: any, idx: number) => {
       const parts: any[] = [];
-      if (m.text && typeof m.text === 'string' && m.text.trim()) {
-        parts.push({ text: m.text.trim() });
+      const rawText = typeof m?.text === 'string' ? m.text.trim() : '';
+      if (rawText) {
+        parts.push({ text: rawText });
       }
-      if (m.attachments && Array.isArray(m.attachments)) {
+
+      // 이전 턴의 대용량 Base64 이미지 누적 방지: 마지막 메시지 첨부만 inline_data로 전송
+      if (idx === lastIndex && Array.isArray(m?.attachments)) {
         for (const att of m.attachments) {
-          if (att.mimeType && att.data) {
-            parts.push({
-              inline_data: {
-                mime_type: att.mimeType,
-                data: att.data,
-              },
-            });
+          const mime = String(att?.mimeType || '').toLowerCase();
+          const b64 = String(att?.data || '').trim();
+          if (!mime || !b64) continue;
+          if (!ALLOWED_MIME_TYPES.has(mime)) {
+            continue;
           }
+          if (b64.length > MAX_INLINE_BASE64_CHARS) {
+            parts.push({
+              text: `[첨부파일 '${att?.name || '파일'}' 용량이 커서 본문 바이너리 전송이 생략되었습니다. 더 작은 파일로 나누어 첨부해 주십시오.]`,
+            });
+            continue;
+          }
+          parts.push({
+            inline_data: {
+              mime_type: mime,
+              data: b64,
+            },
+          });
         }
+      } else if (idx < lastIndex && Array.isArray(m?.attachments) && m.attachments.length > 0) {
+        const names = m.attachments.map((a: any) => a?.name || '첨부파일').join(', ');
+        parts.push({ text: `[이전 첨부 참조: ${names}]` });
       }
+
       return {
-        role: m.role === 'model' ? 'model' : 'user',
-        parts: parts.length > 0 ? parts : [{ text: '(첨부파일)' }],
+        role: m?.role === 'model' ? 'model' : 'user',
+        parts: parts.length > 0 ? parts : [{ text: '(내용 없음)' }],
       };
     });
 
     const streamPath = `v1beta/models/${encodeURIComponent(NOAH_MODEL)}:streamGenerateContent`;
     const targetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
 
-    const upstreamRes = await fetch(targetUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': selectedKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: finalSystemPrompt }] },
-        contents,
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 8192, // ★ 8192 토큰으로 중간 끊김 전면 방지
-          topP: 0.95,
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+
+    let upstreamRes: Response;
+    try {
+      upstreamRes = await fetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': selectedKey,
         },
-      }),
-    });
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: finalSystemPrompt }] },
+          contents,
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 8192,
+            topP: 0.95,
+          },
+        }),
+        signal: controller.signal,
+      });
+    } catch (fetchErr: any) {
+      clearTimeout(timeoutId);
+      const isTimeout = fetchErr?.name === 'AbortError';
+      return NextResponse.json(
+        {
+          success: false,
+          error: isTimeout
+            ? '하이드로젠 엔진 응답 시간 초과 (타임아웃)'
+            : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`,
+        },
+        { status: isTimeout ? 504 : 502 }
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!upstreamRes.ok) {
       const errText = await upstreamRes.text().catch(() => '');
       return NextResponse.json(
-        { success: false, error: `하이드로젠 엔진 오류 (HTTP ${upstreamRes.status})`, detail: errText },
+        {
+          success: false,
+          error: `하이드로젠 엔진 오류 (HTTP ${upstreamRes.status})`,
+          detail: errText.slice(0, 1000),
+        },
         { status: upstreamRes.status }
       );
     }
@@ -214,7 +269,6 @@ export async function POST(req: NextRequest) {
           controller.close();
           return;
         }
-        const decoder = new TextDecoder('utf-8');
         try {
           while (true) {
             const { done, value } = await reader.read();
