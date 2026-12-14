@@ -15,6 +15,12 @@ interface MessageItem {
   attachments?: ChatAttachment[];
 }
 
+interface SessionItem {
+  id: string;
+  name: string;
+  modifiedTime: string;
+}
+
 export default function NoahCommandCenterPage() {
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [passcode, setPasscode] = useState('');
@@ -35,7 +41,10 @@ export default function NoahCommandCenterPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState(`session_${Date.now()}`);
+  const [currentSessionTitle, setCurrentSessionTitle] = useState('새 집무 대화');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [driveSyncNotice, setDriveSyncNotice] = useState('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -45,26 +54,41 @@ export default function NoahCommandCenterPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // 대화 변경 시 2초 뒤 구글 드라이브 오토세이브
+  const fetchSessionsFromDrive = async () => {
+    try {
+      const res = await fetch('/api/noah/session');
+      const json = await res.json().catch(() => null);
+      if (json?.success && Array.isArray(json.sessions)) {
+        setSessions(json.sessions);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (isAuthorized) {
+      fetchSessionsFromDrive();
+    }
+  }, [isAuthorized]);
+
   useEffect(() => {
     if (!isAuthorized || messages.length <= 1) return;
     const timer = setTimeout(async () => {
       try {
-        setDriveSyncNotice('드라이브 저장 중...');
-        const title = messages.find((m) => m.role === 'user')?.text.slice(0, 15) || '집무대화';
+        setDriveSyncNotice('구글 드라이브 저장 중...');
         const res = await fetch('/api/noah/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             sessionId: currentSessionId,
-            title,
+            title: currentSessionTitle,
             persona,
             messages,
           }),
         });
         const json: any = await res.json().catch(() => ({}));
         if (json?.success) {
-          setDriveSyncNotice('✓ 드라이브 저장됨');
+          setDriveSyncNotice('✓ 구글 드라이브 저장됨');
+          fetchSessionsFromDrive();
           setTimeout(() => setDriveSyncNotice(''), 2000);
         }
       } catch {
@@ -72,7 +96,7 @@ export default function NoahCommandCenterPage() {
       }
     }, 2000);
     return () => clearTimeout(timer);
-  }, [messages, isAuthorized, currentSessionId, persona]);
+  }, [messages, isAuthorized, currentSessionId, currentSessionTitle, persona]);
 
   const handleUnlock = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,6 +105,26 @@ export default function NoahCommandCenterPage() {
       setPasscodeError('');
     } else {
       setPasscodeError('인증번호가 일치하지 않습니다.');
+    }
+  };
+
+  const handleLoadSession = async (fileId: string) => {
+    try {
+      setDriveSyncNotice('대화 불러오는 중...');
+      const res = await fetch(`/api/noah/session?fileId=${fileId}`);
+      const json = await res.json().catch(() => null);
+      if (json?.success && json?.sessionData) {
+        const data = json.sessionData;
+        setMessages(data.messages || []);
+        setCurrentSessionId(data.sessionId || fileId);
+        setCurrentSessionTitle(data.title || '집무 대화');
+        if (data.persona) setPersona(data.persona);
+        setDriveSyncNotice('✓ 불러오기 완료');
+        setTimeout(() => setDriveSyncNotice(''), 2000);
+      }
+    } catch {
+      setDriveSyncNotice('불러오기 실패');
+      setTimeout(() => setDriveSyncNotice(''), 2000);
     }
   };
 
@@ -107,6 +151,7 @@ export default function NoahCommandCenterPage() {
     e.target.value = '';
   };
 
+  // ★ 스트리밍 파서 완벽 보강 (모든 파트 토큰 유실 없이 100% 누적)
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = inputMessage.trim();
@@ -118,6 +163,10 @@ export default function NoahCommandCenterPage() {
       text: trimmed,
       attachments: attachments.length > 0 ? [...attachments] : undefined,
     };
+
+    if (messages.length <= 1 && trimmed) {
+      setCurrentSessionTitle(trimmed.slice(0, 15));
+    }
 
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
@@ -164,16 +213,20 @@ export default function NoahCommandCenterPage() {
             const trimmedLine = line.trim();
             if (trimmedLine.startsWith('data:')) {
               const dataStr = trimmedLine.slice(5).trim();
-              if (dataStr === '[DONE]') continue;
+              if (!dataStr || dataStr === '[DONE]') continue;
               try {
                 const parsed = JSON.parse(dataStr);
-                const token = parsed?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                if (token) {
-                  streamedFullText += token;
-                  setMessages((prev) =>
-                    prev.map((msg) => (msg.id === modelMsgId ? { ...msg, text: streamedFullText } : msg))
-                  );
+                const parts = parsed?.candidates?.[0]?.content?.parts;
+                if (Array.isArray(parts)) {
+                  for (const p of parts) {
+                    if (typeof p?.text === 'string' && p?.thought !== true) {
+                      streamedFullText += p.text;
+                    }
+                  }
                 }
+                setMessages((prev) =>
+                  prev.map((msg) => (msg.id === modelMsgId ? { ...msg, text: streamedFullText } : msg))
+                );
               } catch {}
             }
           }
@@ -260,6 +313,7 @@ export default function NoahCommandCenterPage() {
           <button
             onClick={() => {
               setCurrentSessionId(`session_${Date.now()}`);
+              setCurrentSessionTitle('새 집무 대화');
               setMessages([{ id: `init_${Date.now()}`, role: 'model', text: '새 집무 대화를 시작합니다. 명령을 내려주십시오, 협회장님.' }]);
             }}
             className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
@@ -290,23 +344,58 @@ export default function NoahCommandCenterPage() {
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 pt-2 border-t border-slate-800">
-            <div className="text-[11px] font-bold text-slate-400 px-1 mb-1">지난 대화 (구글 드라이브)</div>
-            <div className="flex-1 overflow-y-auto space-y-1 pr-1 text-xs text-slate-400">
-              <div className="p-2 rounded bg-slate-900/50 border border-slate-800 truncate">
-                현재: {messages.find((m) => m.role === 'user')?.text.slice(0, 15) || '새 대화'}
-              </div>
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1 mb-1">
+              <span>지난 대화 (구글 드라이브)</span>
+              <button onClick={fetchSessionsFromDrive} className="text-[10px] text-cyan-400 hover:underline">새로고침</button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-1 pr-1 text-xs text-slate-300">
+              {sessions.length === 0 ? (
+                <div className="text-[11px] text-slate-500 p-2">저장된 지난 대화가 없습니다.</div>
+              ) : (
+                sessions.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => handleLoadSession(s.id)}
+                    className="w-full text-left p-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 truncate transition flex flex-col gap-0.5"
+                  >
+                    <span className="font-semibold truncate">{s.name.replace(/_session_\d+\.json$/, '')}</span>
+                    <span className="text-[9px] text-slate-500">{new Date(s.modifiedTime).toLocaleDateString()}</span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </aside>
 
         <main className="flex-1 flex flex-col bg-slate-900">
+          <div className="bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-slate-400 shrink-0">대화명:</span>
+              {isEditingTitle ? (
+                <input
+                  value={currentSessionTitle}
+                  onChange={(e) => setCurrentSessionTitle(e.target.value)}
+                  onBlur={() => setIsEditingTitle(false)}
+                  onKeyDown={(e) => e.key === 'Enter' && setIsEditingTitle(false)}
+                  className="bg-slate-900 border border-emerald-500 rounded px-2 py-0.5 text-xs text-white font-semibold"
+                  autoFocus
+                />
+              ) : (
+                <span onClick={() => setIsEditingTitle(true)} className="font-bold text-emerald-300 truncate cursor-pointer hover:underline" title="클릭하여 대화명 수정">
+                  {currentSessionTitle} ✏️
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] text-slate-500">세션 ID: {currentSessionId}</span>
+          </div>
+
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {messages.map((m) => {
               const isModel = m.role === 'model';
               return (
                 <div key={m.id} className={`flex gap-3 ${isModel ? 'items-start' : 'items-start justify-end'}`}>
                   {isModel && <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0">🏛️</div>}
-                  <div className={`max-w-3xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+                  <div className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
                     isModel ? 'bg-slate-950 border border-slate-800 text-slate-200' : 'bg-emerald-700 text-white font-medium'
                   }`}>
                     {m.text}
@@ -350,12 +439,12 @@ export default function NoahCommandCenterPage() {
                 onChange={(e) => setInputMessage(e.target.value)}
                 placeholder="지시하실 명령 또는 질의사항을 입력하십시오 (Enter 전송)..."
                 disabled={isStreaming}
-                className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
               />
               <button
                 type="submit"
                 disabled={isStreaming || (!inputMessage.trim() && attachments.length === 0)}
-                className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs transition"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs transition"
               >
                 {isStreaming ? '출력 중...' : '전송'}
               </button>
@@ -370,12 +459,12 @@ export default function NoahCommandCenterPage() {
               <button onClick={() => setIsSysPanelOpen(false)} className="text-slate-400 hover:text-white text-xs">✕</button>
             </div>
             <p className="text-[11px] text-slate-400">
-              하이드로젠에게 실시간으로 주입할 맞춤형 프롬프트입니다. 빈칸일 경우 선택된 비서진 기본 페르소나가 작동합니다.
+              하이드로젠에게 실시간으로 주입할 맞춤형 프롬프트(페르소나, 출력 규칙, 표 생성 지침 등)입니다.
             </p>
             <textarea
               value={customSystemInstruction}
               onChange={(e) => setCustomSystemInstruction(e.target.value)}
-              placeholder="예: '모든 답변은 3줄 요약 후 실행 계획을 번호 매겨 작성하라' 등"
+              placeholder="예: '모든 답변은 마크다운 표(Table) 양식을 적극 활용하여 꼼꼼하게 보고하라' 등"
               rows={15}
               className="flex-1 w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 resize-none focus:outline-none focus:border-indigo-500 font-mono"
             />
