@@ -6,8 +6,12 @@ export const runtime = 'edge';
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const NOAH_MODEL = 'gemini-4-hydrogen';
 const UPSTREAM_TIMEOUT_MS = 90_000;
+const MAX_TRANSIENT_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 1_200;
 const MAX_INLINE_BASE64_CHARS = 5_500_000;
 const MAX_TEXT_FILE_CHARS = 350_000;
+
+const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 const BINARY_INLINE_MIME_TYPES = new Set([
   'image/png',
@@ -34,6 +38,10 @@ const TEXT_EXTENSIONS = new Set([
   'html', 'htm', 'css', 'scss', 'sass', 'less',
   'py', 'sql', 'xml', 'yml', 'yaml', 'toml', 'ini', 'env', 'log', 'sh', 'bat',
 ]);
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function getExt(name: string): string {
   const parts = String(name || '').toLowerCase().split('.');
@@ -108,6 +116,12 @@ function collectServerApiKeys(): string[] {
     }
   }
   return candidates;
+}
+
+function pickApiKey(apiKeys: string[], attempt: number): string {
+  if (apiKeys.length === 1) return apiKeys[0];
+  const startIdx = Math.floor(Math.random() * apiKeys.length);
+  return apiKeys[(startIdx + attempt) % apiKeys.length];
 }
 
 function getSigningSecret(): string {
@@ -189,13 +203,16 @@ export async function POST(req: NextRequest) {
     if (!isAuthorized) {
       return NextResponse.json(
         { success: false, error: '협회장님 전용 인증이 필요합니다.' },
-        { status: 401 }
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
     const messages = Array.isArray(body?.messages) ? body.messages : [];
     if (messages.length === 0) {
-      return NextResponse.json({ success: false, error: '메시지가 없습니다.' }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: '메시지가 없습니다.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     const persona = String(body?.persona || 'secretary');
@@ -204,10 +221,12 @@ export async function POST(req: NextRequest) {
 
     const apiKeys = collectServerApiKeys();
     if (apiKeys.length === 0) {
-      return NextResponse.json({ success: false, error: '서버 API 키가 없습니다.' }, { status: 500 });
+      return NextResponse.json(
+        { success: false, error: '서버 API 키가 없습니다.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
-    const selectedKey = apiKeys[Math.floor(Math.random() * apiKeys.length)];
     const lastIndex = messages.length - 1;
 
     const contents = messages.map((m: any, idx: number) => {
@@ -274,60 +293,91 @@ export async function POST(req: NextRequest) {
 
     const streamPath = `v1beta/models/${encodeURIComponent(NOAH_MODEL)}:streamGenerateContent`;
     const targetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
+    const requestPayload = JSON.stringify({
+      systemInstruction: { parts: [{ text: finalSystemPrompt }] },
+      contents,
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 8192,
+        topP: 0.95,
+      },
+    });
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    let upstreamRes: Response | null = null;
+    let lastErrorStatus = 502;
+    let lastErrorMessage = '릴레이 통신 오류';
+    let lastErrorDetail = '';
 
-    let upstreamRes: Response;
-    try {
-      upstreamRes = await fetch(targetUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': selectedKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: finalSystemPrompt }] },
-          contents,
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 8192,
-            topP: 0.95,
+    for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
+      const selectedKey = pickApiKey(apiKeys, attempt);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+
+      try {
+        const candidateRes = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': selectedKey,
           },
-        }),
-        signal: controller.signal,
-      });
-    } catch (fetchErr: any) {
-      clearTimeout(timeoutId);
-      const isTimeout = fetchErr?.name === 'AbortError';
-      return NextResponse.json(
-        {
-          success: false,
-          error: isTimeout
-            ? '하이드로젠 엔진 응답 시간 초과 (타임아웃)'
-            : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`,
-        },
-        { status: isTimeout ? 504 : 502 }
-      );
-    } finally {
-      clearTimeout(timeoutId);
+          body: requestPayload,
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (candidateRes.ok) {
+          upstreamRes = candidateRes;
+          break;
+        }
+
+        const errText = await candidateRes.text().catch(() => '');
+        lastErrorStatus = candidateRes.status;
+        lastErrorMessage = `하이드로젠 엔진 오류 (HTTP ${candidateRes.status})`;
+        lastErrorDetail = errText.slice(0, 1000);
+
+        if (RETRYABLE_HTTP_STATUSES.has(candidateRes.status) && attempt < MAX_TRANSIENT_RETRIES) {
+          await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
+          continue;
+        }
+
+        return NextResponse.json(
+          {
+            success: false,
+            error: lastErrorMessage,
+            detail: lastErrorDetail,
+          },
+          { status: candidateRes.status, headers: { 'Cache-Control': 'no-store' } }
+        );
+      } catch (fetchErr: any) {
+        clearTimeout(timeoutId);
+        const isTimeout = fetchErr?.name === 'AbortError';
+        lastErrorStatus = isTimeout ? 504 : 502;
+        lastErrorMessage = isTimeout
+          ? '하이드로젠 엔진 응답 시간 초과 (타임아웃)'
+          : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`;
+        lastErrorDetail = '';
+
+        if (attempt < MAX_TRANSIENT_RETRIES) {
+          await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
+          continue;
+        }
+      }
     }
 
-    if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text().catch(() => '');
+    if (!upstreamRes) {
       return NextResponse.json(
         {
           success: false,
-          error: `하이드로젠 엔진 오류 (HTTP ${upstreamRes.status})`,
-          detail: errText.slice(0, 1000),
+          error: lastErrorMessage,
+          ...(lastErrorDetail ? { detail: lastErrorDetail } : {}),
         },
-        { status: upstreamRes.status }
+        { status: lastErrorStatus, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
     const responseStream = new ReadableStream({
       async start(controller) {
-        const reader = upstreamRes.body?.getReader();
+        const reader = upstreamRes!.body?.getReader();
         if (!reader) {
           controller.close();
           return;
@@ -350,7 +400,7 @@ export async function POST(req: NextRequest) {
     const res = new NextResponse(responseStream, {
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
+        'Cache-Control': 'no-cache, no-store, no-transform',
         Connection: 'keep-alive',
       },
     });
@@ -369,7 +419,7 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err?.message || '집무실 처리 중 오류' },
-      { status: 500 }
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }
