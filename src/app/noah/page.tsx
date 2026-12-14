@@ -45,6 +45,7 @@ export default function NoahCommandCenterPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
+  const [isDriveConnected, setIsDriveConnected] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
   const [currentSessionTitle, setCurrentSessionTitle] = useState('새 집무 대화');
@@ -134,6 +135,7 @@ export default function NoahCommandCenterPage() {
       const res = await fetch(`/api/noah/session?fileId=${encodeURIComponent(fileId)}`);
       const json: any = await res.json().catch(() => null);
       if (json?.success && json?.sessionData) {
+        setIsDriveConnected(true);
         const data = json.sessionData;
         if (Array.isArray(data.messages) && data.messages.length > 0) {
           setMessages(data.messages);
@@ -163,10 +165,12 @@ export default function NoahCommandCenterPage() {
         const res = await fetch('/api/noah/session');
         const json: any = await res.json().catch(() => null);
         if (res.status === 401 || json?.needAuth) {
-          setDriveSyncNotice('구글 드라이브 연결 필요 (로컬 기록 유지 중)');
+          setIsDriveConnected(false);
+          setDriveSyncNotice('드라이브 미연결 (로컬 보관 중)');
           return;
         }
         if (json?.success && Array.isArray(json.sessions)) {
+          setIsDriveConnected(true);
           setSessions(json.sessions);
           const hasLocalConversation = messages.length > 1;
           if (
@@ -216,11 +220,13 @@ export default function NoahCommandCenterPage() {
         });
         const json: any = await res.json().catch(() => ({}));
         if (res.status === 401 || json?.needAuth) {
+          setIsDriveConnected(false);
           setDriveSyncNotice('드라이브 미연결 (로컬 보관 중)');
           setTimeout(() => setDriveSyncNotice(''), 2500);
           return;
         }
         if (json?.success) {
+          setIsDriveConnected(true);
           setDriveSyncNotice(
             mode === 'MANUAL'
               ? `✓ ${DRIVE_FOLDER_LABEL} 폴더에 저장 완료`
@@ -274,6 +280,15 @@ export default function NoahCommandCenterPage() {
         JSON.stringify({ ...parsed, isAuthorized: false })
       );
     } catch {}
+  };
+
+  const handleConnectGoogleDrive = () => {
+    const authUrl = '/api/drive/auth';
+    if (window.top && window.top !== window.self) {
+      window.top.location.href = authUrl;
+    } else {
+      window.location.href = authUrl;
+    }
   };
 
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -476,6 +491,15 @@ export default function NoahCommandCenterPage() {
             <span className="text-cyan-300 font-mono text-[11px] animate-pulse">
               {driveSyncNotice}
             </span>
+          )}
+          {!isDriveConnected && (
+            <button
+              type="button"
+              onClick={handleConnectGoogleDrive}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/60 text-xs font-bold transition shadow"
+            >
+              🔗 구글 드라이브 연결하기
+            </button>
           )}
           <button
             type="button"
