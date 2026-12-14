@@ -5036,7 +5036,7 @@ const handleGenerateNovel = async (
       개인정보처리방침
     </a>
   </div>
-  <p>플랫폼 운영: 사단법인 한국기술개발협회 | 문의: kotera8520@gmail.com</p>
+  <p>플랫폼 운영: 사단법인 한국기술개발협회 | 문의: info@kotera.or.kr</p>
 </footer>
 
     </div>
