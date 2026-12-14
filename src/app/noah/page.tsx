@@ -57,7 +57,7 @@ export default function NoahCommandCenterPage() {
   const fetchSessionsFromDrive = async () => {
     try {
       const res = await fetch('/api/noah/session');
-      const json = await res.json().catch(() => null);
+      const json: any = await res.json().catch(() => null);
       if (json?.success && Array.isArray(json.sessions)) {
         setSessions(json.sessions);
       }
