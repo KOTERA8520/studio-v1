@@ -56,6 +56,14 @@ function debugFail(step: string, detail: Record<string, unknown>) {
   );
 }
 
+function resolveSharedCookieDomain(req: NextRequest): string | undefined {
+  const host = (req.nextUrl.hostname || '').toLowerCase();
+  if (host === 'kotera.or.kr' || host.endsWith('.kotera.or.kr')) {
+    return '.kotera.or.kr';
+  }
+  return undefined;
+}
+
 async function fetchGoogleNickname(
   accessToken: string,
   idToken?: string
@@ -156,48 +164,45 @@ export async function GET(req: NextRequest) {
 
     const res = NextResponse.redirect(`${origin}/?drive=connected`);
     const isSecure = origin.startsWith('https://');
+    const cookieDomain = resolveSharedCookieDomain(req);
     const maxAge = Number(tokens.expires_in || 3500);
     const persistentMaxAge = 60 * 60 * 24 * 30;
 
-    res.cookies.set('nstudio_gdrive_access', tokens.access_token, {
+    const cookieOptions: {
+      httpOnly: boolean;
+      secure: boolean;
+      sameSite: 'lax';
+      path: string;
+      maxAge: number;
+      domain?: string;
+    } = {
       httpOnly: true,
       secure: isSecure,
       sameSite: 'lax',
       path: '/',
       maxAge,
-    });
+    };
 
-    res.cookies.set('nstudio_drive_token', tokens.access_token, {
-      httpOnly: true,
-      secure: isSecure,
-      sameSite: 'lax',
-      path: '/',
-      maxAge,
-    });
+    if (cookieDomain) {
+      cookieOptions.domain = cookieDomain;
+    }
 
-    // 한글 깨짐 방지를 위해 반드시 encodeURIComponent 적용
+    res.cookies.set('nstudio_gdrive_access', tokens.access_token, cookieOptions);
+    res.cookies.set('nstudio_drive_token', tokens.access_token, cookieOptions);
+
     res.cookies.set('nstudio_user_name', encodeURIComponent(nickname), {
-      httpOnly: true,
-      secure: isSecure,
-      sameSite: 'lax',
-      path: '/',
+      ...cookieOptions,
       maxAge: persistentMaxAge,
     });
 
     if (tokens.refresh_token) {
       res.cookies.set('nstudio_gdrive_refresh', tokens.refresh_token, {
-        httpOnly: true,
-        secure: isSecure,
-        sameSite: 'lax',
-        path: '/',
+        ...cookieOptions,
         maxAge: persistentMaxAge,
       });
 
       res.cookies.set('nstudio_drive_refresh_token', tokens.refresh_token, {
-        httpOnly: true,
-        secure: isSecure,
-        sameSite: 'lax',
-        path: '/',
+        ...cookieOptions,
         maxAge: persistentMaxAge,
       });
     }
