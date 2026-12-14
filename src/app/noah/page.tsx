@@ -33,7 +33,7 @@ interface AssistantProfile {
   instruction: string;
 }
 
-const LOCAL_STORAGE_KEY = 'KOTERA_NOAH_COMMAND_STATE_V2';
+const LOCAL_STORAGE_KEY = 'KOTERA_NOAH_COMMAND_STATE_V3';
 const DRIVE_FOLDER_LABEL = '협회장집무실';
 
 const INITIAL_ASSISTANTS: AssistantProfile[] = [
@@ -45,7 +45,7 @@ const INITIAL_ASSISTANTS: AssistantProfile[] = [
     instruction: `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 수석 전략 비서 '김비서'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며, 정중하고 예의 바른 격식 보고체를 사용합니다.
 - 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
-- 표(Table)와 구분선을 적극 활용하여 결론부터 보고하는 가독성 최우선 원칙을 지킵니다.
+- 비교·요약·항목 정리는 반드시 마크다운 표(| 열1 | 열2 |)와 구분선을 적극 활용하여 보고하십시오.
 - 답변은 분량 제한 없이 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.`,
   },
   {
@@ -56,7 +56,7 @@ const INITIAL_ASSISTANTS: AssistantProfile[] = [
     instruction: `당신은 사단법인 한국기술개발협회 협회장님 전속 수석 법률고문 '고변호사'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며 정중하고 냉철한 법률 보고체를 사용합니다.
 - 국가연구개발혁신법, 기업부설연구소법, 중기부 R&D 관리지침, 비영리법인 정관, 계약서 검토, 행정소송 및 제재처분 방어를 전문으로 합니다.
-- 조문과 법적 근거를 명확히 제시하고 중간에 끊기지 않고 완결되게 보고하십시오.`,
+- 핵심 쟁점과 법령 근거는 표와 조문으로 정리하고 중간에 끊기지 않고 완결되게 보고하십시오.`,
   },
   {
     id: 'rnd',
@@ -66,7 +66,7 @@ const INITIAL_ASSISTANTS: AssistantProfile[] = [
     instruction: `당신은 사단법인 한국기술개발협회 수석 평가위원 '김수석'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며 실전적이고 날카로운 평가관 어조를 사용합니다.
 - 정부 R&D 과제 심사, 사업계획서 검토, 변별 포인트, 평가위원 질의응답 시나리오, K값 및 기술금융 전략을 전문으로 합니다.
-- 심사위원 관점에서 가점과 탈락 요인을 분석하고 중간에 끊기지 않고 완결되게 보고하십시오.`,
+- 심사 관점의 강·약점과 대응 전략은 표로 명확히 정리하고 중간에 끊기지 않고 완결되게 보고하십시오.`,
   },
 ];
 
@@ -74,7 +74,7 @@ function createWelcomeMessage(assistantName: string): MessageItem {
   return {
     id: `init_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     role: 'model',
-    text: `사단법인 한국기술개발협회 협회장님, 안녕하십니까. ${assistantName}입니다. 명령을 내려주십시오.`,
+    text: `사단법인 한국기술개발협회 협회장님, 안녕하십니까. **${assistantName}**입니다. 명령을 내려주십시오.`,
   };
 }
 
@@ -82,11 +82,306 @@ function resolveSessionDisplayTitle(s: SessionItem): string {
   if (s.appProperties?.title && s.appProperties.title.trim()) {
     return s.appProperties.title.trim();
   }
-  return s.name
-    .replace(/^noah_session_\d+_\w+\.json$/, '')
-    .replace(/^noah_session_\d+\.json$/, '')
-    .replace(/_session_\d+\.json$/, '')
-    .replace(/\.json$/, '') || '집무 대화';
+  return (
+    s.name
+      .replace(/^noah_session_\d+_\w+\.json$/, '')
+      .replace(/^noah_session_\d+\.json$/, '')
+      .replace(/_session_\d+\.json$/, '')
+      .replace(/\.json$/, '') || '집무 대화'
+  );
+}
+
+// 인라인 서식(**bold**, `code`) 렌더러
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.filter(Boolean).map((tok, idx) => {
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      return (
+        <strong key={idx} className="font-bold text-emerald-200">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`')) {
+      return (
+        <code
+          key={idx}
+          className="px-1.5 py-0.5 mx-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[12px] border border-slate-700"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key="{idx}">{tok}</React.ReactNode>;
+  });
+}
+
+// 표(HTML + Plain Text)를 MS워드/아래한글에 붙여넣기 좋은 형태로 클립보드 복사
+async function copyTableForOffice(headers: string[], rows: string[][], onDone: (msg: string) => void) {
+  const cleanCell = (v: string) => v.replace(/\*\*/g, '').replace(/`/g, '').trim();
+  const thHtml = headers
+    .map(
+      (h) =>
+        `<th style="border:1px solid #94a3b8;background:#1e293b;color:#ffffff;padding:6px 10px;text-align:left;font-weight:700;">${cleanCell(
+          h
+        )}</th>`
+    )
+    .join('');
+  const trHtml = rows
+    .map(
+      (r) =>
+        `<tr>${r
+          .map(
+            (c) =>
+              `<td style="border:1px solid #cbd5e1;padding:6px 10px;color:#0f172a;">${cleanCell(
+                c
+              )}</td>`
+          )
+          .join('')}</tr>`
+    )
+    .join('');
+  const htmlTable = `<table style="border-collapse:collapse;width:100%;font-family:'Malgun Gothic',sans-serif;font-size:10pt;"><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table>`;
+  const tsvText = [
+    headers.map(cleanCell).join('\t'),
+    ...rows.map((r) => r.map(cleanCell).join('\t')),
+  ].join('\n');
+
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      const item = new ClipboardItem({
+        'text/html': new Blob([htmlTable], { type: 'text/html' }),
+        'text/plain': new Blob([tsvText], { type: 'text/plain' }),
+      });
+      await navigator.clipboard.write([item]);
+      onDone('✓ 표 복사됨 (워드·한글 붙여넣기 가능)');
+      return;
+    }
+  } catch {}
+
+  try {
+    await navigator.clipboard.writeText(tsvText);
+    onDone('✓ 표 복사됨');
+  } catch {
+    onDone('복사 권한 확인 필요');
+  }
+}
+
+async function copyPlainText(text: string, onDone: (msg: string) => void) {
+  try {
+    await navigator.clipboard.writeText(text);
+    onDone('✓ 복사 완료');
+  } catch {
+    onDone('복사 실패');
+  }
+}
+
+// 마크다운 본문(표, 코드블록, 제목, 리스트, 문단) 렌더러
+function RichMarkdownRenderer({ content }: { content: string }) {
+  const [copyToast, setCopyToast] = useState('');
+
+  const notifyCopy = (msg: string) => {
+    setCopyToast(msg);
+    setTimeout(() => setCopyToast(''), 2000);
+  };
+
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks: React.ReactNode[] = [];
+
+  let i = 0;
+  let blockKey = 0;
+
+  const isTableRow = (line: string) => {
+    const t = line.trim();
+    return t.startsWith('|') && t.endsWith('|') && t.split('|').length >= 3;
+  };
+  const isSeparatorRow = (line: string) => {
+    const t = line.trim();
+    return /^\|[\s:|-]+\|$/.test(t) && t.includes('-');
+  };
+  const splitRow = (line: string) =>
+    line
+      .trim()
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => cell.trim());
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // 1) 코드 블록 (```)
+    if (line.trim().startsWith('```')) {
+      const lang = line.trim().slice(3).trim() || 'code';
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length && lines[i].trim().startsWith('```')) {
+        i++;
+      }
+      const codeStr = codeLines.join('\n');
+      blocks.push(
+        <div
+          key={`blk_${blockKey++}`}
+          className="my-3 rounded-xl overflow-hidden border border-slate-700 bg-[#090d16] shadow-lg"
+        >
+          <div className="flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px]">
+            <span className="font-mono font-semibold text-cyan-300 uppercase">{lang}</span>
+            <button
+              type="button"
+              onClick={() => copyPlainText(codeStr, notifyCopy)}
+              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11px] font-semibold transition"
+            >
+              📋 코드 복사
+            </button>
+          </div>
+          <pre className="p-3.5 overflow-x-auto text-xs leading-relaxed font-mono text-emerald-200 whitespace-pre">
+            <code>{codeStr}</code>
+          </pre>
+        </div>
+      );
+      continue;
+    }
+
+    // 2) 마크다운 표 (| 헤더 | + | --- | + | 행 |)
+    if (isTableRow(line) && i + 1 < lines.length && isSeparatorRow(lines[i + 1])) {
+      const headers = splitRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i])) {
+        rows.push(splitRow(lines[i]));
+        i++;
+      }
+      blocks.push(
+        <div key={`blk_${blockKey++}`} className="my-3 space-y-1.5">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => copyTableForOffice(headers, rows, notifyCopy)}
+              className="px-2.5 py-1 rounded bg-cyan-900/80 hover:bg-cyan-800 text-cyan-200 border border-cyan-600/60 text-[11px] font-semibold transition"
+            >
+              📊 표 복사 (워드·한글용)
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-700 bg-slate-900/90">
+            <table className="w-full border-collapse text-xs text-left">
+              <thead>
+                <tr className="bg-slate-800/90 border-b border-slate-700">
+                  {headers.map((h, hIdx) => (
+                    <th
+                      key={hIdx}
+                      className="px-3 py-2 font-bold text-emerald-300 border-r last:border-r-0 border-slate-700"
+                    >
+                      {renderInlineMarkdown(h)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, rIdx) => (
+                  <tr
+                    key={rIdx}
+                    className="border-b last:border-b-0 border-slate-800 even:bg-slate-950/50"
+                  >
+                    {headers.map((_, cIdx) => (
+                      <td
+                        key={cIdx}
+                        className="px-3 py-2 text-slate-200 border-r last:border-r-0 border-slate-800 align-top"
+                      >
+                        {renderInlineMarkdown(r[cIdx] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+      continue;
+    }
+
+    // 3) 구분선
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+      blocks.push(<hr key={`blk_${blockKey++}`} className="my-3 border-slate-800" />);
+      i++;
+      continue;
+    }
+
+    // 4) 제목 (### / ## / #)
+    const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const textPart = headingMatch[2];
+      const cls =
+        level === 1
+          ? 'text-base font-extrabold text-emerald-300 mt-3 mb-1.5'
+          : level === 2
+          ? 'text-sm font-bold text-emerald-300 mt-3 mb-1'
+          : 'text-xs sm:text-sm font-bold text-cyan-300 mt-2.5 mb-1';
+      blocks.push(
+        <div key={`blk_${blockKey++}`} className={cls}>
+          {renderInlineMarkdown(textPart)}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 5) 글머리 기호 리스트
+    if (/^\s*[-*]\s+/.test(line)) {
+      const listItems: string[] = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        listItems.push(lines[i].replace(/^\s*[-*]\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ul key={`blk_${blockKey++}`} className="my-1.5 pl-5 list-disc space-y-1 text-slate-200">
+          {listItems.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // 6) 빈 줄
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    // 7) 일반 문단
+    blocks.push(
+      <p key={`blk_${blockKey++}`} className="my-1.5 text-slate-200 leading-relaxed">
+        {renderInlineMarkdown(line)}
+      </p>
+    );
+    i++;
+  }
+
+  return (
+    <div className="space-y-1">
+      {copyToast && (
+        <div className="inline-block mb-1 px-2.5 py-0.5 rounded bg-emerald-950 border border-emerald-500/60 text-emerald-300 text-[11px] font-semibold">
+          {copyToast}
+        </div>
+      )}
+      {blocks}
+      {content.trim() && (
+        <div className="pt-2 mt-2 border-t border-slate-800/80 flex justify-end">
+          <button
+            type="button"
+            onClick={() => copyPlainText(content, notifyCopy)}
+            className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[10px] transition"
+          >
+            📋 답변 전체 복사
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function NoahCommandCenterPage() {
@@ -114,6 +409,7 @@ export default function NoahCommandCenterPage() {
   });
 
   const [draftAssistantName, setDraftAssistantName] = useState('김비서');
+  const [draftAssistantDesc, setDraftAssistantDesc] = useState('전략·개발 총괄 비서');
   const [draftInstruction, setDraftInstruction] = useState(INITIAL_ASSISTANTS[0].instruction);
   const [instructionSavedNotice, setInstructionSavedNotice] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
@@ -135,6 +431,7 @@ export default function NoahCommandCenterPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const autoLoadedOnEnterRef = useRef(false);
 
   const activeAssistant =
@@ -146,16 +443,29 @@ export default function NoahCommandCenterPage() {
   const messages =
     messagesByAssistant[activeAssistant.id] || [createWelcomeMessage(activeAssistant.name)];
 
-  // 활성 비서 변경 시 우측 편집창(이름/인스트럭션) 동기화
   useEffect(() => {
     setDraftAssistantName(activeAssistant.name);
+    setDraftAssistantDesc(activeAssistant.roleDesc);
     setDraftInstruction(activeAssistant.instruction);
     setTitleDraft(currentSessionTitle);
     setIsEditingTitle(false);
     setInstructionSavedNotice('');
-  }, [activeAssistant.id, activeAssistant.name, activeAssistant.instruction, currentSessionTitle]);
+  }, [
+    activeAssistant.id,
+    activeAssistant.name,
+    activeAssistant.roleDesc,
+    activeAssistant.instruction,
+    currentSessionTitle,
+  ]);
 
-  // 1) 새로고침 / Ctrl+Shift+R 복원
+  // 입력창 높이 자동 조절
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [inputMessage]);
+
   useEffect(() => {
     try {
       const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -185,7 +495,6 @@ export default function NoahCommandCenterPage() {
     }
   }, []);
 
-  // 2) 로컬 상태 즉시 저장 (새로고침 / Ctrl+Shift+R 보호)
   useEffect(() => {
     if (!isHydrated) return;
     try {
@@ -219,69 +528,71 @@ export default function NoahCommandCenterPage() {
     });
   }, [messages, isStreaming]);
 
-  const handleLoadSession = useCallback(async (fileId: string, silent = false) => {
-    if (!fileId) return;
-    try {
-      if (!silent) setDriveSyncNotice(`${DRIVE_FOLDER_LABEL}에서 대화 불러오는 중...`);
-      const res = await fetch(`/api/noah/session?fileId=${encodeURIComponent(fileId)}`);
-      const json: any = await res.json().catch(() => null);
-      if (json?.success && json?.sessionData) {
-        setIsDriveConnected(true);
-        const data = json.sessionData;
-        const targetAssistantId =
-          typeof data.assistantId === 'string' && data.assistantId
-            ? data.assistantId
-            : activeAssistant.id;
+  const handleLoadSession = useCallback(
+    async (fileId: string, silent = false) => {
+      if (!fileId) return;
+      try {
+        if (!silent) setDriveSyncNotice(`${DRIVE_FOLDER_LABEL}에서 대화 불러오는 중...`);
+        const res = await fetch(`/api/noah/session?fileId=${encodeURIComponent(fileId)}`);
+        const json: any = await res.json().catch(() => null);
+        if (json?.success && json?.sessionData) {
+          setIsDriveConnected(true);
+          const data = json.sessionData;
+          const targetAssistantId =
+            typeof data.assistantId === 'string' && data.assistantId
+              ? data.assistantId
+              : activeAssistant.id;
 
-        if (Array.isArray(data.assistantProfile) && data.assistantProfile.length > 0) {
-          setAssistants(data.assistantProfile);
-        }
+          if (targetAssistantId && !assistants.some((a) => a.id === targetAssistantId)) {
+            const restoredProfile: AssistantProfile = {
+              id: targetAssistantId,
+              name: data.assistantName || '추가 비서',
+              roleDesc: '맞춤형 전담 비서',
+              baseKey:
+                data.persona === 'lawyer' || data.persona === 'rnd'
+                  ? data.persona
+                  : 'secretary',
+              instruction: data.customSystemInstruction || INITIAL_ASSISTANTS[0].instruction,
+            };
+            setAssistants((prev) => [...prev, restoredProfile]);
+          }
 
-        if (targetAssistantId && !assistants.some((a) => a.id === targetAssistantId)) {
-          const restoredProfile: AssistantProfile = {
-            id: targetAssistantId,
-            name: data.assistantName || '추가 비서',
-            roleDesc: '맞춤형 전담 비서',
-            baseKey: data.persona === 'lawyer' || data.persona === 'rnd' ? data.persona : 'secretary',
-            instruction: data.customSystemInstruction || INITIAL_ASSISTANTS[0].instruction,
-          };
-          setAssistants((prev) => [...prev, restoredProfile]);
-        }
+          setActiveAssistantId(targetAssistantId);
 
-        setActiveAssistantId(targetAssistantId);
+          if (Array.isArray(data.messages) && data.messages.length > 0) {
+            setMessagesByAssistant((prev) => ({
+              ...prev,
+              [targetAssistantId]: data.messages,
+            }));
+          }
+          if (data.sessionId) {
+            setSessionIdByAssistant((prev) => ({
+              ...prev,
+              [targetAssistantId]: data.sessionId,
+            }));
+          }
+          if (data.title) {
+            setSessionTitleByAssistant((prev) => ({
+              ...prev,
+              [targetAssistantId]: data.title,
+            }));
+          }
 
-        if (Array.isArray(data.messages) && data.messages.length > 0) {
-          setMessagesByAssistant((prev) => ({
-            ...prev,
-            [targetAssistantId]: data.messages,
-          }));
+          setDriveSyncNotice(`✓ ${DRIVE_FOLDER_LABEL} 불러오기 완료`);
+          setTimeout(() => setDriveSyncNotice(''), 2200);
+        } else if (!silent) {
+          setDriveSyncNotice('불러오기 실패');
+          setTimeout(() => setDriveSyncNotice(''), 2000);
         }
-        if (data.sessionId) {
-          setSessionIdByAssistant((prev) => ({
-            ...prev,
-            [targetAssistantId]: data.sessionId,
-          }));
+      } catch {
+        if (!silent) {
+          setDriveSyncNotice('불러오기 실패');
+          setTimeout(() => setDriveSyncNotice(''), 2000);
         }
-        if (data.title) {
-          setSessionTitleByAssistant((prev) => ({
-            ...prev,
-            [targetAssistantId]: data.title,
-          }));
-        }
-
-        setDriveSyncNotice(`✓ ${DRIVE_FOLDER_LABEL} 불러오기 완료`);
-        setTimeout(() => setDriveSyncNotice(''), 2200);
-      } else if (!silent) {
-        setDriveSyncNotice('불러오기 실패');
-        setTimeout(() => setDriveSyncNotice(''), 2000);
       }
-    } catch {
-      if (!silent) {
-        setDriveSyncNotice('불러오기 실패');
-        setTimeout(() => setDriveSyncNotice(''), 2000);
-      }
-    }
-  }, [activeAssistant.id, assistants]);
+    },
+    [activeAssistant.id, assistants]
+  );
 
   const fetchSessionsFromDrive = useCallback(
     async (options?: { autoOpenLatestIfFresh?: boolean }) => {
@@ -317,6 +628,32 @@ export default function NoahCommandCenterPage() {
       fetchSessionsFromDrive({ autoOpenLatestIfFresh: true });
     }
   }, [isHydrated, isAuthorized, fetchSessionsFromDrive]);
+
+  const handleDeleteSession = async (e: React.MouseEvent, sessionItem: SessionItem) => {
+    e.stopPropagation();
+    const displayName = resolveSessionDisplayTitle(sessionItem);
+    if (!window.confirm(`'${displayName}' 대화를 삭제하시겠습니까?`)) return;
+
+    setSessions((prev) => prev.filter((item) => item.id !== sessionItem.id));
+    setDriveSyncNotice('대화 삭제 중...');
+
+    try {
+      const res = await fetch(
+        `/api/noah/session?fileId=${encodeURIComponent(sessionItem.id)}`,
+        { method: 'DELETE' }
+      );
+      const json: any = await res.json().catch(() => ({}));
+      if (json?.success) {
+        setDriveSyncNotice('✓ 대화 삭제 완료');
+      } else {
+        setDriveSyncNotice(json?.error || '목록에서 제거됨');
+      }
+    } catch {
+      setDriveSyncNotice('목록에서 제거됨');
+    } finally {
+      setTimeout(() => setDriveSyncNotice(''), 2000);
+    }
+  };
 
   const persistSessionToDrive = useCallback(
     async (
@@ -402,7 +739,6 @@ export default function NoahCommandCenterPage() {
     ]
   );
 
-  // 제목 수정 중에는 자동 저장을 멈추고, 확정 후에만 저장
   useEffect(() => {
     if (!isHydrated || !isAuthorized || messages.length <= 1 || isStreaming || isEditingTitle) {
       return;
@@ -428,17 +764,34 @@ export default function NoahCommandCenterPage() {
 
   const handleSaveAssistantConfig = () => {
     const nextName = draftAssistantName.trim() || activeAssistant.name;
+    const nextDesc = draftAssistantDesc.trim() || activeAssistant.roleDesc;
     const nextInstruction = draftInstruction;
 
     setAssistants((prev) =>
       prev.map((a) =>
         a.id === activeAssistant.id
-          ? { ...a, name: nextName, instruction: nextInstruction }
+          ? { ...a, name: nextName, roleDesc: nextDesc, instruction: nextInstruction }
           : a
       )
     );
-    setInstructionSavedNotice(`✓ ${nextName} 인스트럭션 및 설정이 저장되었습니다.`);
+    setInstructionSavedNotice(`✓ ${nextName} 설정 및 인스트럭션이 저장되었습니다.`);
     setTimeout(() => setInstructionSavedNotice(''), 2500);
+  };
+
+  const handleDeleteAssistant = (targetId: string) => {
+    if (assistants.length <= 1) {
+      setInstructionSavedNotice('최소 1명의 비서는 유지되어야 합니다.');
+      setTimeout(() => setInstructionSavedNotice(''), 2000);
+      return;
+    }
+    const target = assistants.find((a) => a.id === targetId);
+    if (!window.confirm(`'${target?.name || '비서'}'를 비서진에서 삭제하시겠습니까?`)) return;
+
+    const remaining = assistants.filter((a) => a.id !== targetId);
+    setAssistants(remaining);
+    if (activeAssistantId === targetId) {
+      setActiveAssistantId(remaining[0].id);
+    }
   };
 
   const handleCreateAssistant = () => {
@@ -450,7 +803,7 @@ export default function NoahCommandCenterPage() {
       name: trimmedName,
       roleDesc: newAssistantDesc.trim() || '전담 맞춤형 비서',
       baseKey: 'secretary',
-      instruction: `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 비서 '${trimmedName}'입니다.\n- 사용자는 반드시 '협회장님'으로 호칭하며 정중하고 명확하게 보고하십시오.\n- 답변은 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.`,
+      instruction: `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 비서 '${trimmedName}'입니다.\n- 사용자는 반드시 '협회장님'으로 호칭하며 정중하고 명확하게 보고하십시오.\n- 필요 시 표(| 열1 | 열2 |)를 적극 활용하여 정리하고, 답변은 중간에 끊기지 않고 완결되게 작성하십시오.`,
     };
     setAssistants((prev) => [...prev, created]);
     setMessagesByAssistant((prev) => ({
@@ -514,27 +867,55 @@ export default function NoahCommandCenterPage() {
     }
   };
 
+  const appendFileToAttachments = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64Str = String(reader.result).split(',')[1] || '';
+      setAttachments((prev) => [
+        ...prev,
+        {
+          name: file.name || `붙여넣기_이미지_${Date.now()}.png`,
+          mimeType: file.type || 'image/png',
+          data: base64Str,
+        },
+      ]);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
     for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64Str = String(reader.result).split(',')[1] || '';
-        setAttachments((prev) => [
-          ...prev,
-          {
-            name: file.name,
-            mimeType: file.type || 'application/octet-stream',
-            data: base64Str,
-          },
-        ]);
-      };
-      reader.readAsDataURL(file);
+      appendFileToAttachments(files[i]);
     }
     e.target.value = '';
+  };
+
+  // 클립보드 복사 이미지 붙여넣기 핸들러
+  const handlePasteImage = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    let pastedImage = false;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type && item.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (blob) {
+          pastedImage = true;
+          const ext = item.type.split('/')[1] || 'png';
+          const namedFile = new File([blob], `clipboard_image_${Date.now()}.${ext}`, {
+            type: item.type,
+          });
+          appendFileToAttachments(namedFile);
+        }
+      }
+    }
+    if (pastedImage && !inputMessage.trim()) {
+      // 이미지 붙여넣기 시 텍스트가 비어있어도 기본 동작 유지
+    }
   };
 
   const handleSendMessage = async (e?: React.FormEvent) => {
@@ -631,9 +1012,7 @@ export default function NoahCommandCenterPage() {
             }
           }
           flushMessageText(streamedFullText);
-        } catch {
-          // 온전한 JSON 라인이 아닐 경우 버퍼로 재조립
-        }
+        } catch {}
       };
 
       if (reader) {
@@ -670,7 +1049,7 @@ export default function NoahCommandCenterPage() {
   };
 
   if (!isHydrated) {
-    return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">집무실 상태 복원 중...</div>;
+    return <div className="h-screen bg-slate-950 text-slate-400 p-6">집무실 상태 복원 중...</div>;
   }
 
   if (!isAuthorized) {
@@ -711,9 +1090,14 @@ export default function NoahCommandCenterPage() {
     );
   }
 
+  // 상·좌·우 고정 레이아웃을 위해 루트를 h-screen overflow-hidden으로 고정
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+    <div
+      onPaste={handlePasteImage}
+      className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans"
+    >
+      {/* 상단 고정 헤더 */}
+      <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap z-20">
         <div className="flex items-center gap-3">
           <span className="text-xl">🏛️</span>
           <div>
@@ -764,7 +1148,7 @@ export default function NoahCommandCenterPage() {
                 : 'bg-slate-900 text-slate-300 border-slate-700'
             }`}
           >
-            ⚙️ System Instructions
+            ⚙️ 비서 설정 & System Instructions
           </button>
           <button
             type="button"
@@ -776,19 +1160,21 @@ export default function NoahCommandCenterPage() {
         </div>
       </header>
 
-      <div className="flex-1 flex overflow-hidden">
-        <aside className="w-64 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3">
+      {/* 본문 영역: 좌측 고정 · 중앙 스크롤 · 우측 고정 */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* 좌측 고정 사이드바 */}
+        <aside className="w-72 shrink-0 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3 overflow-hidden">
           <button
             type="button"
             onClick={handleStartNewSessionForCurrentAssistant}
-            className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
+            className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow shrink-0"
           >
             <span>+</span> {activeAssistant.name} 새 대화 시작
           </button>
 
-          <div className="space-y-1.5 pt-1">
+          <div className="space-y-1.5 shrink-0">
             <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-bold text-slate-400">비서진 전환</span>
+              <span className="text-[11px] font-bold text-slate-400">비서진 관리·전환</span>
               <button
                 type="button"
                 onClick={() => setIsAddingAssistant((prev) => !prev)}
@@ -822,30 +1208,59 @@ export default function NoahCommandCenterPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-1 max-h-56 overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-1 gap-1 max-h-48 overflow-y-auto pr-0.5">
               {assistants.map((a) => {
                 const isSelected = a.id === activeAssistant.id;
                 return (
-                  <button
+                  <div
                     key={a.id}
-                    type="button"
                     onClick={() => setActiveAssistantId(a.id)}
-                    className={`p-2 rounded-lg border text-left transition ${
+                    className={`p-2 rounded-lg border text-left transition cursor-pointer flex items-center justify-between gap-1.5 ${
                       isSelected
                         ? 'bg-slate-900 border-emerald-400 text-emerald-300'
                         : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <div className="text-xs font-bold truncate">💼 {a.name}</div>
-                    <div className="text-[10px] opacity-75 truncate">{a.roleDesc}</div>
-                  </button>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold truncate">💼 {a.name}</div>
+                      <div className="text-[10px] opacity-75 truncate">{a.roleDesc}</div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setActiveAssistantId(a.id);
+                          setIsSysPanelOpen(true);
+                        }}
+                        title="비서 이름·역할·인스트럭션 수정"
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300"
+                      >
+                        수정
+                      </button>
+                      {assistants.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            handleDeleteAssistant(a.id);
+                          }}
+                          title="비서 삭제"
+                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-950 text-[10px] text-rose-300"
+                        >
+                          삭제
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 );
               })}
             </div>
           </div>
 
+          {/* 지난 대화 목록 + 삭제 버튼 */}
           <div className="flex-1 flex flex-col min-h-0 pt-2 border-t border-slate-800">
-            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1 mb-1">
+            <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1 mb-1 shrink-0">
               <span>지난 대화 ({DRIVE_FOLDER_LABEL})</span>
               <button
                 type="button"
@@ -862,25 +1277,36 @@ export default function NoahCommandCenterPage() {
                 </div>
               ) : (
                 sessions.map((s) => (
-                  <button
+                  <div
                     key={s.id}
-                    type="button"
                     onClick={() => handleLoadSession(s.id)}
-                    className="w-full text-left p-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 truncate transition flex flex-col gap-0.5"
+                    className="w-full text-left p-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 transition flex items-center justify-between gap-2 cursor-pointer group"
                   >
-                    <span className="font-semibold truncate">{resolveSessionDisplayTitle(s)}</span>
-                    <span className="text-[9px] text-slate-500">
-                      {new Date(s.modifiedTime).toLocaleDateString()}
-                    </span>
-                  </button>
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span className="font-semibold truncate">{resolveSessionDisplayTitle(s)}</span>
+                      <span className="text-[9px] text-slate-500">
+                        {new Date(s.modifiedTime).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(ev) => handleDeleteSession(ev, s)}
+                      title="대화 삭제"
+                      className="px-1.5 py-1 rounded bg-slate-950 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-800 text-[10px] shrink-0"
+                    >
+                      🗑
+                    </button>
+                  </div>
                 ))
               )}
             </div>
           </div>
         </aside>
 
-        <main className="flex-1 flex flex-col bg-slate-900">
-          <div className="bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
+        {/* 중앙 대화 영역: 내부 스크롤만 발생하도록 min-h-0 + overflow-y-auto */}
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-900">
+          {/* 대화명 바 */}
+          <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-emerald-400 font-bold shrink-0">[{activeAssistant.name}]</span>
               <span className="text-slate-400 shrink-0">대화명:</span>
@@ -919,10 +1345,11 @@ export default function NoahCommandCenterPage() {
                 </span>
               )}
             </div>
-            <span className="text-[10px] text-slate-500">세션 ID: {currentSessionId}</span>
+            <span className="text-[10px] text-slate-500 truncate">세션 ID: {currentSessionId}</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* 메시지 스크롤 영역 */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {messages.map((m) => {
               const isModel = m.role === 'model';
               return (
@@ -931,27 +1358,33 @@ export default function NoahCommandCenterPage() {
                   className={`flex gap-3 ${isModel ? 'items-start' : 'items-start justify-end'}`}
                 >
                   {isModel && (
-                    <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0 mt-0.5">
                       🏛️
                     </div>
                   )}
                   <div
-                    className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed ${
                       isModel
-                        ? 'bg-slate-950 border border-slate-800 text-slate-200'
-                        : 'bg-emerald-700 text-white font-medium'
+                        ? 'bg-slate-950 border border-slate-800 text-slate-200 flex-1'
+                        : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap'
                     }`}
                   >
-                    {m.text}
-                    {m.attachments && (
-                      <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-1">
+                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
+                    {m.attachments && m.attachments.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
-                          <span
-                            key={idx}
-                            className="bg-black/30 px-2 py-0.5 rounded text-[10px] text-white/90"
-                          >
-                            📎 {att.name}
-                          </span>
+                          <div key={idx} className="space-y-1">
+                            {att.mimeType.startsWith('image/') && att.data && (
+                              <img
+                                src={`data:${att.mimeType};base64,${att.data}`}
+                                alt={att.name}
+                                className="max-h-40 rounded-lg border border-white/20 object-contain"
+                              />
+                            )}
+                            <span className="inline-block bg-black/30 px-2 py-0.5 rounded text-[10px] text-white/90">
+                              📎 {att.name}
+                            </span>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -962,27 +1395,39 @@ export default function NoahCommandCenterPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          <div className="p-3 border-t border-slate-800 bg-slate-950">
+          {/* 제미나이 스타일 하단 입력창 (Shift+Enter 줄바꿈 / 이미지 붙여넣기 지원) */}
+          <div className="shrink-0 p-3 border-t border-slate-800 bg-slate-950">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((att, idx) => (
-                  <span
+                  <div
                     key={idx}
-                    className="bg-slate-800 border border-slate-700 px-2 py-1 rounded text-[11px] text-cyan-300 flex items-center gap-1.5"
+                    className="bg-slate-900 border border-slate-700 px-2.5 py-1.5 rounded-lg text-[11px] text-cyan-300 flex items-center gap-2"
                   >
-                    📎 {att.name}
+                    {att.mimeType.startsWith('image/') && att.data && (
+                      <img
+                        src={`data:${att.mimeType};base64,${att.data}`}
+                        alt={att.name}
+                        className="w-8 h-8 rounded object-cover border border-slate-700"
+                      />
+                    )}
+                    <span className="truncate max-w-[180px]">📎 {att.name}</span>
                     <button
                       type="button"
                       onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                      className="text-slate-400 hover:text-white"
+                      className="text-slate-400 hover:text-white font-bold"
                     >
                       ✕
                     </button>
-                  </span>
+                  </div>
                 ))}
               </div>
             )}
-            <form onSubmit={handleSendMessage} className="flex gap-2 items-center">
+
+            <form
+              onSubmit={handleSendMessage}
+              className="flex gap-2 items-end bg-slate-900 border border-slate-800 focus-within:border-emerald-500 rounded-2xl px-3 py-2"
+            >
               <input
                 type="file"
                 multiple
@@ -994,21 +1439,30 @@ export default function NoahCommandCenterPage() {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="문서·PDF·이미지 첨부"
-                className="p-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-sm transition"
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm transition shrink-0"
               >
                 📎
               </button>
-              <input
+              <textarea
+                ref={textareaRef}
+                rows={1}
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
-                placeholder={`${activeAssistant.name}에게 지시하실 명령 또는 질의사항을 입력하십시오 (Enter 전송)...`}
+                onPaste={handlePasteImage}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSendMessage();
+                  }
+                }}
+                placeholder={`${activeAssistant.name}에게 지시하실 내용을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+V 이미지 붙여넣기)...`}
                 disabled={isStreaming}
-                className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                className="flex-1 bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 resize-none focus:outline-none py-1.5 max-h-40 leading-relaxed"
               />
               <button
                 type="submit"
                 disabled={isStreaming || (!inputMessage.trim() && attachments.length === 0)}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs transition"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs transition shrink-0"
               >
                 {isStreaming ? '출력 중...' : '전송'}
               </button>
@@ -1016,8 +1470,9 @@ export default function NoahCommandCenterPage() {
           </div>
         </main>
 
+        {/* 우측 고정 패널: 비서 이름·역할 수정 & 개별 System Instructions */}
         {isSysPanelOpen && (
-          <aside className="w-80 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3">
+          <aside className="w-80 shrink-0 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3 overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <h3 className="text-xs font-bold text-indigo-300">
                 ⚙️ {activeAssistant.name} 설정 & System Instructions
@@ -1040,7 +1495,16 @@ export default function NoahCommandCenterPage() {
               />
             </div>
 
-            <div className="flex-1 flex flex-col gap-1 min-h-0">
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-300">담당 역할 설명</label>
+              <input
+                value={draftAssistantDesc}
+                onChange={(e) => setDraftAssistantDesc(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex-1 flex flex-col gap-1 min-h-[180px]">
               <label className="text-[11px] font-semibold text-slate-300">
                 개별 System Instructions
               </label>
@@ -1048,7 +1512,7 @@ export default function NoahCommandCenterPage() {
                 value={draftInstruction}
                 onChange={(e) => setDraftInstruction(e.target.value)}
                 placeholder={`${activeAssistant.name} 전용 시스템 인스트럭션을 입력하세요.`}
-                rows={12}
+                rows={11}
                 className="flex-1 w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 resize-none focus:outline-none focus:border-indigo-500 font-mono"
               />
             </div>
