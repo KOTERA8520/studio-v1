@@ -35,6 +35,7 @@ interface AssistantProfile {
 
 const LOCAL_STORAGE_KEY = 'KOTERA_NOAH_COMMAND_STATE_V3';
 const DRIVE_FOLDER_LABEL = '협회장집무실';
+const TARGET_GOOGLE_EMAIL = 'kotera8520@gmail.com';
 
 const INITIAL_ASSISTANTS: AssistantProfile[] = [
   {
@@ -586,7 +587,7 @@ export default function NoahCommandCenterPage() {
   const fetchSessionsFromDrive = useCallback(
     async (options?: { autoOpenLatestIfFresh?: boolean }) => {
       try {
-        const res = await fetch('/api/noah/session');
+        const res = await fetch('/api/noah/session', { cache: 'no-store' });
         const json: any = await res.json().catch(() => null);
         if (res.status === 401 || json?.needAuth) {
           setIsDriveConnected(false);
@@ -595,7 +596,8 @@ export default function NoahCommandCenterPage() {
         }
         if (json?.success && Array.isArray(json.sessions)) {
           setIsDriveConnected(true);
-          setDriveSyncNotice('');
+          setDriveSyncNotice(`✓ ${DRIVE_FOLDER_LABEL} 연결됨`);
+          setTimeout(() => setDriveSyncNotice(''), 2000);
           setSessions(json.sessions);
           const hasLocalConversation = messages.length > 1;
           if (
@@ -616,6 +618,18 @@ export default function NoahCommandCenterPage() {
     },
     [handleLoadSession, messages.length]
   );
+
+  useEffect(() => {
+    if (!isHydrated || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('drive') === 'connected') {
+      url.searchParams.delete('drive');
+      window.history.replaceState({}, '', url.toString());
+      setIsAuthorized(true);
+      setDriveSyncNotice('구글 드라이브 연결 확인 중...');
+      fetchSessionsFromDrive({ autoOpenLatestIfFresh: true });
+    }
+  }, [isHydrated, fetchSessionsFromDrive]);
 
   useEffect(() => {
     if (isHydrated && isAuthorized) {
@@ -831,10 +845,12 @@ export default function NoahCommandCenterPage() {
 
   const handleConnectGoogleDrive = useCallback(() => {
     const currentUrl =
-      typeof window !== 'undefined' && window.location?.origin
-        ? `${window.location.origin}/noah`
-        : '[https://noah.kotera.or.kr/noah](https://noah.kotera.or.kr/noah)';
-    const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(currentUrl)}&login_hint=${encodeURIComponent('kotera8520@gmail.com')}`;
+      typeof window !== 'undefined' && window.location?.href
+        ? window.location.href
+        : '[https://noah.kotera.or.kr/](https://noah.kotera.or.kr/)';
+    const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(
+      currentUrl
+    )}&login_hint=${encodeURIComponent(TARGET_GOOGLE_EMAIL)}`;
     if (window.top && window.top !== window.self) {
       window.top.location.href = authUrl;
     } else {
@@ -1122,7 +1138,7 @@ export default function NoahCommandCenterPage() {
               onClick={handleConnectGoogleDrive}
               className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/60 text-xs font-bold transition shadow"
             >
-              🔗 구글 드라이브 연결 (kotera8520@gmail.com)
+              🔗 구글 드라이브 연결 ({TARGET_GOOGLE_EMAIL})
             </button>
           )}
           <button
