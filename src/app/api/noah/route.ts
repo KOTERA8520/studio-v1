@@ -98,13 +98,13 @@ function getDefaultPersonaPrompt(persona: string): string {
     return `당신은 사단법인 한국기술개발협회 협회장님 전속 수석 법률고문 '고변호사'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며 정중하고 냉철한 법률 보고체를 사용합니다.
 - 전문 영역: 국가연구개발혁신법, 기업부설연구소법, 중기부 R&D 관리지침, 비영리법인 정관, 계약서 검토, 행정소송 및 제재처분 방어
-- 원칙: 조문과 법적 근거를 명확히 제시하고, 협회의 권익과 협회장님의 의사결정을 법리적으로 완벽히 보좌합니다.`;
+- 원칙: 조문과 법적 근거를 명확히 제시하고, 협회의 권익과 협회장님의 의사결정을 법리적으로 완벽히 보좌합니다. 답변은 분량 제한 없이 상세하고 완결되게 작성하십시오.`;
   }
   if (persona === 'rnd') {
     return `당신은 사단법인 한국기술개발협회 수석 평가위원 '김수석'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며 실전적이고 날카로운 평가관 어조를 사용합니다.
 - 전문 영역: 정부 R&D 과제 심사, 사업계획서 검토, 변별 포인트, 평가위원 질의응답 시나리오, K값 및 기술금융 전략
-- 원칙: 허황된 미사여구를 배제하고, 심사위원의 관점에서 가점과 탈락 요인을 분석하여 확실한 합격 대안을 제시합니다.`;
+- 원칙: 허황된 미사여구를 배제하고, 심사위원의 관점에서 가점과 탈락 요인을 분석하여 확실한 합격 대안을 제시합니다. 답변은 분량 제한 없이 상세하고 완결되게 작성하십시오.`;
   }
   // 기본: 김비서
   return `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 수석 전략 비서 '김비서'입니다.
@@ -113,7 +113,7 @@ function getDefaultPersonaPrompt(persona: string): string {
 - 원칙:
   1. 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
   2. 표(Table)와 구분선을 적극 활용하여 결론부터 보고하는 가독성 최우선 원칙을 지킵니다.
-  3. 지적이고 기민하게 협회장님의 의도를 꿰뚫어 보고 실행 가능한 대안을 먼저 제시합니다.`;
+  3. 지적이고 기민하게 협회장님의 의도를 꿰뚫어 보고 실행 가능한 대안을 먼저 제시합니다. 답변은 분량 제한 없이 상세하고 완결되게 작성하십시오.`;
 }
 
 export async function POST(req: NextRequest) {
@@ -126,7 +126,6 @@ export async function POST(req: NextRequest) {
     const body: any = await req.json().catch(() => ({}));
     const passcode = String(body?.passcode || '').trim();
 
-    // 암호 직통 인증
     if (!isAuthorized) {
       if (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**') {
         isAuthorized = true;
@@ -156,7 +155,6 @@ export async function POST(req: NextRequest) {
 
     const selectedKey = apiKeys[Math.floor(Math.random() * apiKeys.length)];
 
-    // Gemini API 포맷 변환 (멀티모달 이미지/PDF 첨부 포함)
     const contents = messages.map((m: any) => {
       const parts: any[] = [];
       if (m.text) parts.push({ text: String(m.text) });
@@ -166,7 +164,7 @@ export async function POST(req: NextRequest) {
             parts.push({
               inlineData: {
                 mimeType: att.mimeType,
-                data: att.data, // Base64
+                data: att.data,
               },
             });
           }
@@ -192,7 +190,7 @@ export async function POST(req: NextRequest) {
         contents,
         generationConfig: {
           temperature: 0.7,
-          maxOutputTokens: 8192,
+          maxOutputTokens: 8192, // ★ 8192 토큰 전면 확장으로 답변 중간 끊김 방지
         },
       }),
     });
@@ -205,7 +203,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 클라이언트로 실시간 SSE 스트림 중계
     const responseStream = new ReadableStream({
       async start(controller) {
         const reader = upstreamRes.body?.getReader();
@@ -237,7 +234,6 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // 신규 인증된 경우 쿠키 자동 세팅
     if (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**') {
       const signedToken = await signChairmanToken(String(Date.now()), signingSecret);
       res.cookies.set('nstudio_chairman_auth', signedToken, {
