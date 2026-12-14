@@ -857,14 +857,7 @@ export default function NoahCommandCenterPage() {
     } catch {}
   };
 
-  const handleConnectGoogleDrive = () => {
-    const authUrl = '/api/drive/auth';
-    if (window.top && window.top !== window.self) {
-      window.top.location.href = authUrl;
-    } else {
-      window.location.href = authUrl;
-    }
-  };
+const handleConnectGoogleDrive = () => {
 
   const appendFileToAttachments = (file: File) => {
     const reader = new FileReader();
