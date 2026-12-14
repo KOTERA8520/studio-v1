@@ -112,7 +112,7 @@ export default function NoahCommandCenterPage() {
     try {
       setDriveSyncNotice('대화 불러오는 중...');
       const res = await fetch(`/api/noah/session?fileId=${fileId}`);
-      const json = await res.json().catch(() => null);
+      const json: any = await res.json().catch(() => null);
       if (json?.success && json?.sessionData) {
         const data = json.sessionData;
         setMessages(data.messages || []);
