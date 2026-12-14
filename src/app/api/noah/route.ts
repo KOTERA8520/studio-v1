@@ -6,19 +6,60 @@ export const runtime = 'edge';
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const NOAH_MODEL = 'gemini-4-hydrogen';
 const UPSTREAM_TIMEOUT_MS = 90_000;
-const MAX_INLINE_BASE64_CHARS = 5_500_000; // 약 4MB 내외 안전선
+const MAX_INLINE_BASE64_CHARS = 5_500_000;
+const MAX_TEXT_FILE_CHARS = 350_000;
 
-const ALLOWED_MIME_TYPES = new Set([
+const BINARY_INLINE_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
-  'image/jpg',
   'image/webp',
   'image/gif',
   'application/pdf',
-  'text/plain',
-  'text/csv',
-  'application/json',
 ]);
+
+const TEXT_MIME_EXACT = new Set([
+  'application/json',
+  'application/javascript',
+  'application/typescript',
+  'application/x-typescript',
+  'application/xml',
+  'application/sql',
+  'application/x-sh',
+  'application/x-yaml',
+]);
+
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl',
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs',
+  'html', 'htm', 'css', 'scss', 'sass', 'less',
+  'py', 'sql', 'xml', 'yml', 'yaml', 'toml', 'ini', 'env', 'log', 'sh', 'bat',
+]);
+
+function getExt(name: string): string {
+  const parts = String(name || '').toLowerCase().split('.');
+  return parts.length > 1 ? parts.pop() || '' : '';
+}
+
+function normalizeMime(mime: string): string {
+  const clean = String(mime || '').toLowerCase().split(';')[0].trim();
+  return clean === 'image/jpg' ? 'image/jpeg' : clean;
+}
+
+function isTextFile(mime: string, name: string): boolean {
+  if (mime.startsWith('text/') || TEXT_MIME_EXACT.has(mime)) return true;
+  return TEXT_EXTENSIONS.has(getExt(name));
+}
+
+function decodeBase64Utf8(b64: string): string | null {
+  try {
+    const bin = atob(b64.replace(/\s+/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
@@ -176,26 +217,48 @@ export async function POST(req: NextRequest) {
         parts.push({ text: rawText });
       }
 
-      // 이전 턴의 대용량 Base64 이미지 누적 방지: 마지막 메시지 첨부만 inline_data로 전송
       if (idx === lastIndex && Array.isArray(m?.attachments)) {
         for (const att of m.attachments) {
-          const mime = String(att?.mimeType || '').toLowerCase();
-          const b64 = String(att?.data || '').trim();
-          if (!mime || !b64) continue;
-          if (!ALLOWED_MIME_TYPES.has(mime)) {
+          const fileName = String(att?.name || '첨부파일');
+          const mime = normalizeMime(att?.mimeType || '');
+          const b64 = String(att?.data || '').replace(/\s+/g, '');
+          if (!b64) continue;
+
+          if (isTextFile(mime, fileName)) {
+            const decoded = decodeBase64Utf8(b64);
+            if (decoded !== null) {
+              const clipped =
+                decoded.length > MAX_TEXT_FILE_CHARS
+                  ? `${decoded.slice(0, MAX_TEXT_FILE_CHARS)}\n... [용량 초과 생략]`
+                  : decoded;
+              const ext = getExt(fileName) || 'txt';
+              parts.push({
+                text: `\n[첨부 파일: ${fileName}]\n\`\`\`${ext}\n${clipped}\n\`\`\`\n`,
+              });
+            } else {
+              parts.push({ text: `[첨부파일 '${fileName}' 텍스트 변환 실패]` });
+            }
             continue;
           }
-          if (b64.length > MAX_INLINE_BASE64_CHARS) {
+
+          if (BINARY_INLINE_MIME_TYPES.has(mime)) {
+            if (b64.length > MAX_INLINE_BASE64_CHARS) {
+              parts.push({
+                text: `[첨부파일 '${fileName}' 용량이 커서 본문 바이너리 전송이 생략되었습니다. 더 작은 파일로 나누어 첨부해 주십시오.]`,
+              });
+              continue;
+            }
             parts.push({
-              text: `[첨부파일 '${att?.name || '파일'}' 용량이 커서 본문 바이너리 전송이 생략되었습니다. 더 작은 파일로 나누어 첨부해 주십시오.]`,
+              inline_data: {
+                mime_type: mime,
+                data: b64,
+              },
             });
             continue;
           }
+
           parts.push({
-            inline_data: {
-              mime_type: mime,
-              data: b64,
-            },
+            text: `[미지원 바이너리 첨부 '${fileName}' (${mime || 'unknown'}): 이미지·PDF·텍스트/코드 파일만 직접 분석 가능합니다.]`,
           });
         }
       } else if (idx < lastIndex && Array.isArray(m?.attachments) && m.attachments.length > 0) {
