@@ -19,16 +19,75 @@ interface SessionItem {
   id: string;
   name: string;
   modifiedTime: string;
+  appProperties?: {
+    sessionId?: string;
+    title?: string;
+  };
 }
 
-const LOCAL_STORAGE_KEY = 'KOTERA_NOAH_COMMAND_STATE_V1';
+interface AssistantProfile {
+  id: string;
+  name: string;
+  roleDesc: string;
+  baseKey: 'secretary' | 'lawyer' | 'rnd';
+  instruction: string;
+}
+
+const LOCAL_STORAGE_KEY = 'KOTERA_NOAH_COMMAND_STATE_V2';
 const DRIVE_FOLDER_LABEL = '협회장집무실';
 
-const DEFAULT_WELCOME_MESSAGE: MessageItem = {
-  id: 'init-1',
-  role: 'model',
-  text: '사단법인 한국기술개발협회 협회장님, 안녕하십니까. 하이드로젠 엔진 기반 전담 최고 전략 사령부입니다. 명령을 내려주십시오.',
-};
+const INITIAL_ASSISTANTS: AssistantProfile[] = [
+  {
+    id: 'secretary',
+    name: '김비서',
+    roleDesc: '전략·개발 총괄 비서',
+    baseKey: 'secretary',
+    instruction: `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 수석 전략 비서 '김비서'입니다.
+- 사용자는 반드시 '협회장님'으로 호칭하며, 정중하고 예의 바른 격식 보고체를 사용합니다.
+- 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
+- 표(Table)와 구분선을 적극 활용하여 결론부터 보고하는 가독성 최우선 원칙을 지킵니다.
+- 답변은 분량 제한 없이 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.`,
+  },
+  {
+    id: 'lawyer',
+    name: '고변호사',
+    roleDesc: '법률·정관·규정 검토',
+    baseKey: 'lawyer',
+    instruction: `당신은 사단법인 한국기술개발협회 협회장님 전속 수석 법률고문 '고변호사'입니다.
+- 사용자는 반드시 '협회장님'으로 호칭하며 정중하고 냉철한 법률 보고체를 사용합니다.
+- 국가연구개발혁신법, 기업부설연구소법, 중기부 R&D 관리지침, 비영리법인 정관, 계약서 검토, 행정소송 및 제재처분 방어를 전문으로 합니다.
+- 조문과 법적 근거를 명확히 제시하고 중간에 끊기지 않고 완결되게 보고하십시오.`,
+  },
+  {
+    id: 'rnd',
+    name: '김수석',
+    roleDesc: 'R&D 과제·심사·평가',
+    baseKey: 'rnd',
+    instruction: `당신은 사단법인 한국기술개발협회 수석 평가위원 '김수석'입니다.
+- 사용자는 반드시 '협회장님'으로 호칭하며 실전적이고 날카로운 평가관 어조를 사용합니다.
+- 정부 R&D 과제 심사, 사업계획서 검토, 변별 포인트, 평가위원 질의응답 시나리오, K값 및 기술금융 전략을 전문으로 합니다.
+- 심사위원 관점에서 가점과 탈락 요인을 분석하고 중간에 끊기지 않고 완결되게 보고하십시오.`,
+  },
+];
+
+function createWelcomeMessage(assistantName: string): MessageItem {
+  return {
+    id: `init_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    role: 'model',
+    text: `사단법인 한국기술개발협회 협회장님, 안녕하십니까. ${assistantName}입니다. 명령을 내려주십시오.`,
+  };
+}
+
+function resolveSessionDisplayTitle(s: SessionItem): string {
+  if (s.appProperties?.title && s.appProperties.title.trim()) {
+    return s.appProperties.title.trim();
+  }
+  return s.name
+    .replace(/^noah_session_\d+_\w+\.json$/, '')
+    .replace(/^noah_session_\d+\.json$/, '')
+    .replace(/_session_\d+\.json$/, '')
+    .replace(/\.json$/, '') || '집무 대화';
+}
 
 export default function NoahCommandCenterPage() {
   const [isHydrated, setIsHydrated] = useState(false);
@@ -36,20 +95,41 @@ export default function NoahCommandCenterPage() {
   const [passcode, setPasscode] = useState('');
   const [passcodeError, setPasscodeError] = useState('');
 
-  const [persona, setPersona] = useState<'secretary' | 'lawyer' | 'rnd'>('secretary');
-  const [customSystemInstruction, setCustomSystemInstruction] = useState('');
+  const [assistants, setAssistants] = useState<AssistantProfile[]>(INITIAL_ASSISTANTS);
+  const [activeAssistantId, setActiveAssistantId] = useState<string>('secretary');
+  const [messagesByAssistant, setMessagesByAssistant] = useState<Record<string, MessageItem[]>>({
+    secretary: [createWelcomeMessage('김비서')],
+    lawyer: [createWelcomeMessage('고변호사')],
+    rnd: [createWelcomeMessage('김수석')],
+  });
+  const [sessionIdByAssistant, setSessionIdByAssistant] = useState<Record<string, string>>({
+    secretary: `session_${Date.now()}_sec`,
+    lawyer: `session_${Date.now()}_law`,
+    rnd: `session_${Date.now()}_rnd`,
+  });
+  const [sessionTitleByAssistant, setSessionTitleByAssistant] = useState<Record<string, string>>({
+    secretary: '김비서 집무 대화',
+    lawyer: '고변호사 법률 검토',
+    rnd: '김수석 R&D 심사',
+  });
+
+  const [draftAssistantName, setDraftAssistantName] = useState('김비서');
+  const [draftInstruction, setDraftInstruction] = useState(INITIAL_ASSISTANTS[0].instruction);
+  const [instructionSavedNotice, setInstructionSavedNotice] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
 
-  const [messages, setMessages] = useState<MessageItem[]>([DEFAULT_WELCOME_MESSAGE]);
+  const [isAddingAssistant, setIsAddingAssistant] = useState(false);
+  const [newAssistantName, setNewAssistantName] = useState('');
+  const [newAssistantDesc, setNewAssistantDesc] = useState('');
+
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
   const [isDriveConnected, setIsDriveConnected] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
-  const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
-  const [currentSessionTitle, setCurrentSessionTitle] = useState('새 집무 대화');
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
   const [isManualSaving, setIsManualSaving] = useState(false);
   const [driveSyncNotice, setDriveSyncNotice] = useState('');
 
@@ -57,42 +137,55 @@ export default function NoahCommandCenterPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const autoLoadedOnEnterRef = useRef(false);
 
-  // 1) 새로고침 / Ctrl+Shift+R 대비 로컬 상태 즉시 복원
+  const activeAssistant =
+    assistants.find((a) => a.id === activeAssistantId) || assistants[0];
+  const currentSessionId =
+    sessionIdByAssistant[activeAssistant.id] || `session_${activeAssistant.id}`;
+  const currentSessionTitle =
+    sessionTitleByAssistant[activeAssistant.id] || `${activeAssistant.name} 집무 대화`;
+  const messages =
+    messagesByAssistant[activeAssistant.id] || [createWelcomeMessage(activeAssistant.name)];
+
+  // 활성 비서 변경 시 우측 편집창(이름/인스트럭션) 동기화
+  useEffect(() => {
+    setDraftAssistantName(activeAssistant.name);
+    setDraftInstruction(activeAssistant.instruction);
+    setTitleDraft(currentSessionTitle);
+    setIsEditingTitle(false);
+    setInstructionSavedNotice('');
+  }, [activeAssistant.id, activeAssistant.name, activeAssistant.instruction, currentSessionTitle]);
+
+  // 1) 새로고침 / Ctrl+Shift+R 복원
   useEffect(() => {
     try {
       const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (typeof parsed.isAuthorized === 'boolean') {
-          setIsAuthorized(parsed.isAuthorized);
+        if (typeof parsed.isAuthorized === 'boolean') setIsAuthorized(parsed.isAuthorized);
+        if (typeof parsed.passcode === 'string') setPasscode(parsed.passcode);
+        if (Array.isArray(parsed.assistants) && parsed.assistants.length > 0) {
+          setAssistants(parsed.assistants);
         }
-        if (typeof parsed.passcode === 'string') {
-          setPasscode(parsed.passcode);
+        if (typeof parsed.activeAssistantId === 'string' && parsed.activeAssistantId) {
+          setActiveAssistantId(parsed.activeAssistantId);
         }
-        if (parsed.persona === 'lawyer' || parsed.persona === 'rnd' || parsed.persona === 'secretary') {
-          setPersona(parsed.persona);
+        if (parsed.messagesByAssistant && typeof parsed.messagesByAssistant === 'object') {
+          setMessagesByAssistant(parsed.messagesByAssistant);
         }
-        if (typeof parsed.customSystemInstruction === 'string') {
-          setCustomSystemInstruction(parsed.customSystemInstruction);
+        if (parsed.sessionIdByAssistant && typeof parsed.sessionIdByAssistant === 'object') {
+          setSessionIdByAssistant(parsed.sessionIdByAssistant);
         }
-        if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
-          setMessages(parsed.messages);
-        }
-        if (typeof parsed.currentSessionId === 'string' && parsed.currentSessionId.trim()) {
-          setCurrentSessionId(parsed.currentSessionId);
-        }
-        if (typeof parsed.currentSessionTitle === 'string' && parsed.currentSessionTitle.trim()) {
-          setCurrentSessionTitle(parsed.currentSessionTitle);
+        if (parsed.sessionTitleByAssistant && typeof parsed.sessionTitleByAssistant === 'object') {
+          setSessionTitleByAssistant(parsed.sessionTitleByAssistant);
         }
       }
-    } catch {
-      // ignore storage errors
-    } finally {
+    } catch {}
+    finally {
       setIsHydrated(true);
     }
   }, []);
 
-  // 2) 상태 변경 시 localStorage에 즉시 저장 (새로고침·강제 새로고침 시 대화 유실 방지)
+  // 2) 로컬 상태 즉시 저장 (새로고침 / Ctrl+Shift+R 보호)
   useEffect(() => {
     if (!isHydrated) return;
     try {
@@ -101,25 +194,23 @@ export default function NoahCommandCenterPage() {
         JSON.stringify({
           isAuthorized,
           passcode,
-          persona,
-          customSystemInstruction,
-          messages,
-          currentSessionId,
-          currentSessionTitle,
+          assistants,
+          activeAssistantId,
+          messagesByAssistant,
+          sessionIdByAssistant,
+          sessionTitleByAssistant,
         })
       );
-    } catch {
-      // ignore storage quota errors
-    }
+    } catch {}
   }, [
     isHydrated,
     isAuthorized,
     passcode,
-    persona,
-    customSystemInstruction,
-    messages,
-    currentSessionId,
-    currentSessionTitle,
+    assistants,
+    activeAssistantId,
+    messagesByAssistant,
+    sessionIdByAssistant,
+    sessionTitleByAssistant,
   ]);
 
   useEffect(() => {
@@ -137,14 +228,47 @@ export default function NoahCommandCenterPage() {
       if (json?.success && json?.sessionData) {
         setIsDriveConnected(true);
         const data = json.sessionData;
+        const targetAssistantId =
+          typeof data.assistantId === 'string' && data.assistantId
+            ? data.assistantId
+            : activeAssistant.id;
+
+        if (Array.isArray(data.assistantProfile) && data.assistantProfile.length > 0) {
+          setAssistants(data.assistantProfile);
+        }
+
+        if (targetAssistantId && !assistants.some((a) => a.id === targetAssistantId)) {
+          const restoredProfile: AssistantProfile = {
+            id: targetAssistantId,
+            name: data.assistantName || '추가 비서',
+            roleDesc: '맞춤형 전담 비서',
+            baseKey: data.persona === 'lawyer' || data.persona === 'rnd' ? data.persona : 'secretary',
+            instruction: data.customSystemInstruction || INITIAL_ASSISTANTS[0].instruction,
+          };
+          setAssistants((prev) => [...prev, restoredProfile]);
+        }
+
+        setActiveAssistantId(targetAssistantId);
+
         if (Array.isArray(data.messages) && data.messages.length > 0) {
-          setMessages(data.messages);
+          setMessagesByAssistant((prev) => ({
+            ...prev,
+            [targetAssistantId]: data.messages,
+          }));
         }
-        if (data.sessionId) setCurrentSessionId(data.sessionId);
-        if (data.title) setCurrentSessionTitle(data.title);
-        if (data.persona === 'lawyer' || data.persona === 'rnd' || data.persona === 'secretary') {
-          setPersona(data.persona);
+        if (data.sessionId) {
+          setSessionIdByAssistant((prev) => ({
+            ...prev,
+            [targetAssistantId]: data.sessionId,
+          }));
         }
+        if (data.title) {
+          setSessionTitleByAssistant((prev) => ({
+            ...prev,
+            [targetAssistantId]: data.title,
+          }));
+        }
+
         setDriveSyncNotice(`✓ ${DRIVE_FOLDER_LABEL} 불러오기 완료`);
         setTimeout(() => setDriveSyncNotice(''), 2200);
       } else if (!silent) {
@@ -157,7 +281,7 @@ export default function NoahCommandCenterPage() {
         setTimeout(() => setDriveSyncNotice(''), 2000);
       }
     }
-  }, []);
+  }, [activeAssistant.id, assistants]);
 
   const fetchSessionsFromDrive = useCallback(
     async (options?: { autoOpenLatestIfFresh?: boolean }) => {
@@ -188,7 +312,6 @@ export default function NoahCommandCenterPage() {
     [handleLoadSession, messages.length]
   );
 
-  // 3) 집무실 입장 시 '협회장집무실' 폴더의 대화 목록 자동 불러오기
   useEffect(() => {
     if (isHydrated && isAuthorized) {
       fetchSessionsFromDrive({ autoOpenLatestIfFresh: true });
@@ -196,9 +319,28 @@ export default function NoahCommandCenterPage() {
   }, [isHydrated, isAuthorized, fetchSessionsFromDrive]);
 
   const persistSessionToDrive = useCallback(
-    async (mode: 'AUTO' | 'MANUAL') => {
+    async (
+      mode: 'AUTO' | 'MANUAL',
+      override?: {
+        sessionId?: string;
+        title?: string;
+        messages?: MessageItem[];
+        assistantId?: string;
+        assistantName?: string;
+        instruction?: string;
+        baseKey?: 'secretary' | 'lawyer' | 'rnd';
+      }
+    ) => {
       if (!isAuthorized) return;
-      if (mode === 'AUTO' && messages.length <= 1) return;
+      const targetMessages = override?.messages ?? messages;
+      if (mode === 'AUTO' && targetMessages.length <= 1) return;
+
+      const targetSessionId = override?.sessionId ?? currentSessionId;
+      const targetTitle = override?.title ?? currentSessionTitle;
+      const targetAssistantId = override?.assistantId ?? activeAssistant.id;
+      const targetAssistantName = override?.assistantName ?? activeAssistant.name;
+      const targetInstruction = override?.instruction ?? activeAssistant.instruction;
+      const targetBaseKey = override?.baseKey ?? activeAssistant.baseKey;
 
       if (mode === 'MANUAL') {
         setIsManualSaving(true);
@@ -212,10 +354,13 @@ export default function NoahCommandCenterPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            sessionId: currentSessionId,
-            title: currentSessionTitle,
-            persona,
-            messages,
+            sessionId: targetSessionId,
+            title: targetTitle,
+            persona: targetBaseKey,
+            assistantId: targetAssistantId,
+            assistantName: targetAssistantName,
+            customSystemInstruction: targetInstruction,
+            messages: targetMessages,
           }),
         });
         const json: any = await res.json().catch(() => ({}));
@@ -247,17 +392,95 @@ export default function NoahCommandCenterPage() {
         }
       }
     },
-    [isAuthorized, messages, currentSessionId, currentSessionTitle, persona, fetchSessionsFromDrive]
+    [
+      isAuthorized,
+      messages,
+      currentSessionId,
+      currentSessionTitle,
+      activeAssistant,
+      fetchSessionsFromDrive,
+    ]
   );
 
-  // 4) 자동 저장 (오토세이브) - '협회장집무실' 폴더에 반영
+  // 제목 수정 중에는 자동 저장을 멈추고, 확정 후에만 저장
   useEffect(() => {
-    if (!isHydrated || !isAuthorized || messages.length <= 1 || isStreaming) return;
+    if (!isHydrated || !isAuthorized || messages.length <= 1 || isStreaming || isEditingTitle) {
+      return;
+    }
     const timer = setTimeout(() => {
       persistSessionToDrive('AUTO');
     }, 2000);
     return () => clearTimeout(timer);
-  }, [isHydrated, isAuthorized, messages, isStreaming, persistSessionToDrive]);
+  }, [isHydrated, isAuthorized, messages, isStreaming, isEditingTitle, persistSessionToDrive]);
+
+  const commitTitleChange = async () => {
+    const cleaned = titleDraft.trim() || `${activeAssistant.name} 집무 대화`;
+    setIsEditingTitle(false);
+    setTitleDraft(cleaned);
+    setSessionTitleByAssistant((prev) => ({
+      ...prev,
+      [activeAssistant.id]: cleaned,
+    }));
+    if (messages.length > 1) {
+      await persistSessionToDrive('MANUAL', { title: cleaned });
+    }
+  };
+
+  const handleSaveAssistantConfig = () => {
+    const nextName = draftAssistantName.trim() || activeAssistant.name;
+    const nextInstruction = draftInstruction;
+
+    setAssistants((prev) =>
+      prev.map((a) =>
+        a.id === activeAssistant.id
+          ? { ...a, name: nextName, instruction: nextInstruction }
+          : a
+      )
+    );
+    setInstructionSavedNotice(`✓ ${nextName} 인스트럭션 및 설정이 저장되었습니다.`);
+    setTimeout(() => setInstructionSavedNotice(''), 2500);
+  };
+
+  const handleCreateAssistant = () => {
+    const trimmedName = newAssistantName.trim();
+    if (!trimmedName) return;
+    const newId = `assistant_${Date.now()}`;
+    const created: AssistantProfile = {
+      id: newId,
+      name: trimmedName,
+      roleDesc: newAssistantDesc.trim() || '전담 맞춤형 비서',
+      baseKey: 'secretary',
+      instruction: `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 비서 '${trimmedName}'입니다.\n- 사용자는 반드시 '협회장님'으로 호칭하며 정중하고 명확하게 보고하십시오.\n- 답변은 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.`,
+    };
+    setAssistants((prev) => [...prev, created]);
+    setMessagesByAssistant((prev) => ({
+      ...prev,
+      [newId]: [createWelcomeMessage(trimmedName)],
+    }));
+    setSessionIdByAssistant((prev) => ({
+      ...prev,
+      [newId]: `session_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    setSessionTitleByAssistant((prev) => ({
+      ...prev,
+      [newId]: `${trimmedName} 집무 대화`,
+    }));
+    setActiveAssistantId(newId);
+    setNewAssistantName('');
+    setNewAssistantDesc('');
+    setIsAddingAssistant(false);
+  };
+
+  const handleStartNewSessionForCurrentAssistant = () => {
+    const newSid = `session_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const defaultTitle = `${activeAssistant.name} 새 대화`;
+    setSessionIdByAssistant((prev) => ({ ...prev, [activeAssistant.id]: newSid }));
+    setSessionTitleByAssistant((prev) => ({ ...prev, [activeAssistant.id]: defaultTitle }));
+    setMessagesByAssistant((prev) => ({
+      ...prev,
+      [activeAssistant.id]: [createWelcomeMessage(activeAssistant.name)],
+    }));
+  };
 
   const handleUnlock = (e: React.FormEvent) => {
     e.preventDefault();
@@ -319,6 +542,11 @@ export default function NoahCommandCenterPage() {
     const trimmed = inputMessage.trim();
     if ((!trimmed && attachments.length === 0) || isStreaming) return;
 
+    const targetAssistant = activeAssistant;
+    const targetAssistantId = targetAssistant.id;
+    const baseMessages =
+      messagesByAssistant[targetAssistantId] || [createWelcomeMessage(targetAssistant.name)];
+
     const userMsg: MessageItem = {
       id: `msg_${Date.now()}`,
       role: 'user',
@@ -326,23 +554,38 @@ export default function NoahCommandCenterPage() {
       attachments: attachments.length > 0 ? [...attachments] : undefined,
     };
 
-    if (messages.length <= 1 && trimmed) {
-      setCurrentSessionTitle(trimmed.slice(0, 15));
+    if (baseMessages.length <= 1 && trimmed) {
+      setSessionTitleByAssistant((prev) => ({
+        ...prev,
+        [targetAssistantId]: trimmed.slice(0, 20),
+      }));
     }
 
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
+    const nextMessages = [...baseMessages, userMsg];
+    setMessagesByAssistant((prev) => ({
+      ...prev,
+      [targetAssistantId]: nextMessages,
+    }));
     setInputMessage('');
     setAttachments([]);
     setIsStreaming(true);
 
     const modelMsgId = `model_${Date.now()}`;
-    setMessages((prev) => [...prev, { id: modelMsgId, role: 'model', text: '' }]);
+    setMessagesByAssistant((prev) => ({
+      ...prev,
+      [targetAssistantId]: [
+        ...(prev[targetAssistantId] || nextMessages),
+        { id: modelMsgId, role: 'model', text: '' },
+      ],
+    }));
 
     const flushMessageText = (textToRender: string) => {
-      setMessages((prev) =>
-        prev.map((msg) => (msg.id === modelMsgId ? { ...msg, text: textToRender } : msg))
-      );
+      setMessagesByAssistant((prev) => ({
+        ...prev,
+        [targetAssistantId]: (prev[targetAssistantId] || []).map((msg) =>
+          msg.id === modelMsgId ? { ...msg, text: textToRender } : msg
+        ),
+      }));
     };
 
     try {
@@ -351,8 +594,8 @@ export default function NoahCommandCenterPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           passcode,
-          persona,
-          customSystemInstruction,
+          persona: targetAssistant.baseKey,
+          customSystemInstruction: targetAssistant.instruction,
           messages: nextMessages.map((m) => ({
             role: m.role,
             text: m.text,
@@ -413,13 +656,14 @@ export default function NoahCommandCenterPage() {
         }
       }
     } catch (err: any) {
-      setMessages((prev) =>
-        prev.map((msg) =>
+      setMessagesByAssistant((prev) => ({
+        ...prev,
+        [targetAssistantId]: (prev[targetAssistantId] || []).map((msg) =>
           msg.id === modelMsgId
             ? { ...msg, text: `⚠️ 하이드로젠 응답 오류: ${err?.message || '통신 실패'}` }
             : msg
-        )
-      );
+        ),
+      }));
     } finally {
       setIsStreaming(false);
     }
@@ -482,7 +726,9 @@ export default function NoahCommandCenterPage() {
                 폴더: {DRIVE_FOLDER_LABEL}
               </span>
             </h1>
-            <p className="text-[11px] text-slate-400">noah.kotera.or.kr · 전담 수석 비서실</p>
+            <p className="text-[11px] text-slate-400">
+              noah.kotera.or.kr · 현재 담당: {activeAssistant.name}
+            </p>
           </div>
         </div>
 
@@ -534,44 +780,67 @@ export default function NoahCommandCenterPage() {
         <aside className="w-64 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3">
           <button
             type="button"
-            onClick={() => {
-              setCurrentSessionId(`session_${Date.now()}`);
-              setCurrentSessionTitle('새 집무 대화');
-              setMessages([
-                {
-                  id: `init_${Date.now()}`,
-                  role: 'model',
-                  text: '새 집무 대화를 시작합니다. 명령을 내려주십시오, 협회장님.',
-                },
-              ]);
-            }}
+            onClick={handleStartNewSessionForCurrentAssistant}
             className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
           >
-            <span>+</span> 새 대화 시작하기
+            <span>+</span> {activeAssistant.name} 새 대화 시작
           </button>
 
           <div className="space-y-1.5 pt-1">
-            <div className="text-[11px] font-bold text-slate-400 px-1">비서진 전환</div>
-            <div className="grid grid-cols-1 gap-1">
-              {[
-                { key: 'secretary', label: '💼 김비서 (전략·개발)', desc: '총괄 전략 및 시스템 아키텍트' },
-                { key: 'lawyer', label: '⚖️ 고변호사 (법률·정관)', desc: '혁신법·지침·소송·계약 검토' },
-                { key: 'rnd', label: '📊 김수석 (R&D·심사)', desc: '과제기획·변별포인트·K값 평가' },
-              ].map((p) => (
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11px] font-bold text-slate-400">비서진 전환</span>
+              <button
+                type="button"
+                onClick={() => setIsAddingAssistant((prev) => !prev)}
+                className="text-[10px] px-2 py-0.5 rounded bg-indigo-950 hover:bg-indigo-900 text-indigo-200 border border-indigo-700/60 font-semibold"
+              >
+                {isAddingAssistant ? '취소' : '+ 비서 추가'}
+              </button>
+            </div>
+
+            {isAddingAssistant && (
+              <div className="p-2 rounded-lg bg-slate-900 border border-indigo-600/60 space-y-1.5">
+                <input
+                  value={newAssistantName}
+                  onChange={(e) => setNewAssistantName(e.target.value)}
+                  placeholder="새 비서 이름 (예: 박실장)"
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-white"
+                />
+                <input
+                  value={newAssistantDesc}
+                  onChange={(e) => setNewAssistantDesc(e.target.value)}
+                  placeholder="담당 역할 (선택)"
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-300"
+                />
                 <button
-                  key={p.key}
                   type="button"
-                  onClick={() => setPersona(p.key as any)}
-                  className={`p-2 rounded-lg border text-left transition ${
-                    persona === p.key
-                      ? 'bg-slate-900 border-emerald-400 text-emerald-300'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
+                  onClick={handleCreateAssistant}
+                  className="w-full py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold"
                 >
-                  <div className="text-xs font-bold">{p.label}</div>
-                  <div className="text-[10px] opacity-75">{p.desc}</div>
+                  비서 등록하기
                 </button>
-              ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-1 max-h-56 overflow-y-auto pr-0.5">
+              {assistants.map((a) => {
+                const isSelected = a.id === activeAssistant.id;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setActiveAssistantId(a.id)}
+                    className={`p-2 rounded-lg border text-left transition ${
+                      isSelected
+                        ? 'bg-slate-900 border-emerald-400 text-emerald-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="text-xs font-bold truncate">💼 {a.name}</div>
+                    <div className="text-[10px] opacity-75 truncate">{a.roleDesc}</div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -599,9 +868,7 @@ export default function NoahCommandCenterPage() {
                     onClick={() => handleLoadSession(s.id)}
                     className="w-full text-left p-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 truncate transition flex flex-col gap-0.5"
                   >
-                    <span className="font-semibold truncate">
-                      {s.name.replace(/_session_\d+\.json$/, '')}
-                    </span>
+                    <span className="font-semibold truncate">{resolveSessionDisplayTitle(s)}</span>
                     <span className="text-[9px] text-slate-500">
                       {new Date(s.modifiedTime).toLocaleDateString()}
                     </span>
@@ -615,19 +882,36 @@ export default function NoahCommandCenterPage() {
         <main className="flex-1 flex flex-col bg-slate-900">
           <div className="bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
+              <span className="text-emerald-400 font-bold shrink-0">[{activeAssistant.name}]</span>
               <span className="text-slate-400 shrink-0">대화명:</span>
               {isEditingTitle ? (
-                <input
-                  value={currentSessionTitle}
-                  onChange={(e) => setCurrentSessionTitle(e.target.value)}
-                  onBlur={() => setIsEditingTitle(false)}
-                  onKeyDown={(e) => e.key === 'Enter' && setIsEditingTitle(false)}
-                  className="bg-slate-900 border border-emerald-500 rounded px-2 py-0.5 text-xs text-white font-semibold"
-                  autoFocus
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitTitleChange();
+                      }
+                    }}
+                    className="bg-slate-900 border border-emerald-500 rounded px-2 py-0.5 text-xs text-white font-semibold"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={commitTitleChange}
+                    className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
+                  >
+                    확인
+                  </button>
+                </div>
               ) : (
                 <span
-                  onClick={() => setIsEditingTitle(true)}
+                  onClick={() => {
+                    setTitleDraft(currentSessionTitle);
+                    setIsEditingTitle(true);
+                  }}
                   className="font-bold text-emerald-300 truncate cursor-pointer hover:underline"
                   title="클릭하여 대화명 수정"
                 >
@@ -717,7 +1001,7 @@ export default function NoahCommandCenterPage() {
               <input
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
-                placeholder="지시하실 명령 또는 질의사항을 입력하십시오 (Enter 전송)..."
+                placeholder={`${activeAssistant.name}에게 지시하실 명령 또는 질의사항을 입력하십시오 (Enter 전송)...`}
                 disabled={isStreaming}
                 className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
               />
@@ -735,7 +1019,9 @@ export default function NoahCommandCenterPage() {
         {isSysPanelOpen && (
           <aside className="w-80 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-xs font-bold text-indigo-300">⚙️ System Instructions</h3>
+              <h3 className="text-xs font-bold text-indigo-300">
+                ⚙️ {activeAssistant.name} 설정 & System Instructions
+              </h3>
               <button
                 type="button"
                 onClick={() => setIsSysPanelOpen(false)}
@@ -744,22 +1030,41 @@ export default function NoahCommandCenterPage() {
                 ✕
               </button>
             </div>
-            <p className="text-[11px] text-slate-400">
-              하이드로젠에게 실시간으로 주입할 맞춤형 프롬프트(페르소나, 출력 규칙, 표 생성 지침 등)입니다.
-            </p>
-            <textarea
-              value={customSystemInstruction}
-              onChange={(e) => setCustomSystemInstruction(e.target.value)}
-              placeholder="예: '모든 답변은 마크다운 표(Table) 양식을 적극 활용하여 꼼꼼하게 보고하라' 등"
-              rows={15}
-              className="flex-1 w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 resize-none focus:outline-none focus:border-indigo-500 font-mono"
-            />
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-300">비서 이름 수정</label>
+              <input
+                value={draftAssistantName}
+                onChange={(e) => setDraftAssistantName(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-semibold focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex-1 flex flex-col gap-1 min-h-0">
+              <label className="text-[11px] font-semibold text-slate-300">
+                개별 System Instructions
+              </label>
+              <textarea
+                value={draftInstruction}
+                onChange={(e) => setDraftInstruction(e.target.value)}
+                placeholder={`${activeAssistant.name} 전용 시스템 인스트럭션을 입력하세요.`}
+                rows={12}
+                className="flex-1 w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 resize-none focus:outline-none focus:border-indigo-500 font-mono"
+              />
+            </div>
+
+            {instructionSavedNotice && (
+              <div className="text-[11px] text-emerald-300 font-semibold">
+                {instructionSavedNotice}
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => setCustomSystemInstruction('')}
-              className="py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium"
+              onClick={handleSaveAssistantConfig}
+              className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
             >
-              기본 페르소나로 초기화
+              ✓ 저장 / 확인
             </button>
           </aside>
         )}
