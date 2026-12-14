@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
 
 export const runtime = 'edge';
 
@@ -64,6 +65,22 @@ function resolveSharedCookieDomain(req: NextRequest): string | undefined {
   return undefined;
 }
 
+function isSafeRedirectTarget(target: string | undefined, origin: string): boolean {
+  if (!target) return false;
+  try {
+    const u = new URL(target);
+    const host = u.hostname.toLowerCase();
+    return (
+      u.origin === origin ||
+      host === 'kotera.or.kr' ||
+      host.endsWith('.kotera.or.kr') ||
+      host === 'localhost'
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function fetchGoogleNickname(
   accessToken: string,
   idToken?: string
@@ -100,20 +117,45 @@ async function fetchGoogleNickname(
     }
   }
 
-  return '작업자';
+  return '협회장님';
 }
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code');
   const error = req.nextUrl.searchParams.get('error');
+  const stateParam = req.nextUrl.searchParams.get('state') || '';
   const origin = req.nextUrl.origin;
+  const cookieStore = await cookies();
+  const savedReturnTo = cookieStore.get('nstudio_drive_return_to')?.value;
+
+  let redirectDest = `${origin}/?drive=connected`;
+  if (stateParam) {
+    try {
+      const decoded = decodeURIComponent(stateParam);
+      if (decoded.startsWith('http')) {
+        if (isSafeRedirectTarget(decoded, origin)) {
+          redirectDest = decoded;
+        }
+      } else if (decoded.startsWith('/')) {
+        redirectDest = `${origin}${decoded}`;
+      }
+    } catch {
+      // ignore
+    }
+  } else if (savedReturnTo && isSafeRedirectTarget(savedReturnTo, origin)) {
+    redirectDest = savedReturnTo;
+  }
 
   if (error) {
     return debugFail('oauth_query_error', { error });
   }
 
   if (!code) {
-    return NextResponse.redirect(`${origin}/api/drive/auth`);
+    const authRedirect = new URL(`${origin}/api/drive/auth`);
+    if (redirectDest) {
+      authRedirect.searchParams.set('returnTo', redirectDest);
+    }
+    return NextResponse.redirect(authRedirect.toString());
   }
 
   const clientId = readEnv(req, ['GOOGLE_CLIENT_ID', 'GDRIVE_CLIENT_ID']);
@@ -162,8 +204,11 @@ export async function GET(req: NextRequest) {
       tokens.id_token
     );
 
-    const res = NextResponse.redirect(`${origin}/?drive=connected`);
-    const isSecure = origin.startsWith('https://');
+    const finalUrl = new URL(redirectDest);
+    finalUrl.searchParams.set('drive', 'connected');
+
+    const res = NextResponse.redirect(finalUrl.toString());
+    const isSecure = finalUrl.protocol === 'https:' || origin.startsWith('https://');
     const cookieDomain = resolveSharedCookieDomain(req);
     const maxAge = Number(tokens.expires_in || 3500);
     const persistentMaxAge = 60 * 60 * 24 * 30;
