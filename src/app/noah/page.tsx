@@ -35,7 +35,6 @@ export default function NoahCommandCenterPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
-  const [sessions, setSessions] = useState<{ id: string; name: string; modifiedTime: string }[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState(`session_${Date.now()}`);
   const [driveSyncNotice, setDriveSyncNotice] = useState('');
 
@@ -223,7 +222,6 @@ export default function NoahCommandCenterPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      {/* 최상단 헤더 */}
       <header className="border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="text-xl">🏛️</span>
@@ -257,9 +255,7 @@ export default function NoahCommandCenterPage() {
         </div>
       </header>
 
-      {/* 3단 메인 레이아웃 */}
       <div className="flex-1 flex overflow-hidden">
-        {/* 좌측 패널: 세션 & 비서진 선택 */}
         <aside className="w-64 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3">
           <button
             onClick={() => {
@@ -303,7 +299,6 @@ export default function NoahCommandCenterPage() {
           </div>
         </aside>
 
-        {/* 중앙: 하이드로젠 스트리밍 대화창 */}
         <main className="flex-1 flex flex-col bg-slate-900">
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {messages.map((m) => {
@@ -329,7 +324,6 @@ export default function NoahCommandCenterPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* 입력창 + 파일 첨부 */}
           <div className="p-3 border-t border-slate-800 bg-slate-950">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
@@ -369,7 +363,6 @@ export default function NoahCommandCenterPage() {
           </div>
         </main>
 
-        {/* 우측 패널: System Instructions 실시간 설정 */}
         {isSysPanelOpen && (
           <aside className="w-80 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
