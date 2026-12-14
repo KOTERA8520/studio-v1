@@ -22,7 +22,7 @@ const NOVEL_TOKEN_LIMITS: Record<TierKey, number> = {
   ULTRA: 6144,
 };
 
-const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const MAX_TOTAL_BUDGET_MS = 85000;
 
 let roundRobinCursor = 0;
@@ -315,8 +315,10 @@ async function callGeminiTextWithPool(params: {
 
   const safeModel = cleanModelName(params.model, TIER_MODEL_MAP.FLASH);
   const encodedModel = encodeURIComponent(safeModel);
-  const streamEndpoint = `${GEMINI_API_BASE}${encodedModel}:streamGenerateContent?alt=sse`;
-  const unaryEndpoint = `${GEMINI_API_BASE}${encodedModel}:generateContent`;
+  const streamPath = `v1beta/models/${encodedModel}:streamGenerateContent`;
+  const unaryPath = `v1beta/models/${encodedModel}:generateContent`;
+  const streamEndpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
+  const unaryEndpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(unaryPath)}`;
   new URL(streamEndpoint);
 
   const startTime = Date.now();
@@ -430,7 +432,6 @@ async function callGeminiTextWithPool(params: {
           );
           lastError = err;
 
-          // 인증 오류 또는 일일 한도(per day) 완전 소진 키는 즉시 풀에서 제외하여 불필요한 동일 키 재시도 방지
           if (
             isAuthKeyError(res.status, apiErrMsg) ||
             isDailyQuotaExhausted(res.status, apiErrMsg)
