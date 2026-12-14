@@ -63,7 +63,7 @@ export default function NoahCommandCenterPage() {
             messages,
           }),
         });
-        const json = await res.json().catch(() => null);
+        const json: any = await res.json().catch(() => ({}));
         if (json?.success) {
           setDriveSyncNotice('✓ 드라이브 저장됨');
           setTimeout(() => setDriveSyncNotice(''), 2000);
