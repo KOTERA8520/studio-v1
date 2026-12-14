@@ -1050,30 +1050,37 @@ function normalizeProjectData(raw: any): ProjectWorkspaceData {
 }
 
 export default function OneStopStudioPage() {
-  const [isBotDomain, setIsBotDomain] = useState<boolean | null>(null);
+  const [subdomainRoute, setSubdomainRoute] = useState<'BOT' | 'NOAH' | 'MAIN' | null>(null);
 
   useEffect(() => {
     const hostname = window.location.hostname.toLowerCase();
-    if (hostname === 'bot.kotera.or.kr') {
-      setIsBotDomain(true);
+    if (hostname === 'noah.kotera.or.kr') {
+      setSubdomainRoute('NOAH');
+      document.title = 'KOTERA 최고 전략 사령부 | (사)한국기술개발협회';
+    } else if (hostname === 'bot.kotera.or.kr') {
+      setSubdomainRoute('BOT');
       document.title = 'AI기업R&D지도사 도우미 | (사)한국기술개발협회';
     } else {
-      setIsBotDomain(false);
+      setSubdomainRoute('MAIN');
     }
   }, []);
 
-  if (isBotDomain === null) {
+  if (subdomainRoute === null) {
     return <div className="min-h-screen bg-slate-950" />;
   }
 
-  if (isBotDomain) {
+  if (subdomainRoute === 'NOAH') {
+    return (
+      <main className="fixed inset-0 w-full h-full bg-slate-950 z-50">
+        <iframe src="/noah" className="w-full h-full border-0" title="KOTERA 최고 전략 사령부" />
+      </main>
+    );
+  }
+
+  if (subdomainRoute === 'BOT') {
     return (
       <main className="fixed inset-0 w-full h-full bg-slate-900 z-50">
-        <iframe
-          src="/kotera-widget"
-          className="w-full h-full border-0"
-          title="AI기업R&D지도사 도우미"
-        />
+        <iframe src="/kotera-widget" className="w-full h-full border-0" title="AI기업R&D지도사 도우미" />
       </main>
     );
   }
