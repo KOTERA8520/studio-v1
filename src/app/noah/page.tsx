@@ -112,7 +112,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
         </code>
       );
     }
-    return <React.Fragment key="{idx}">{tok}</React.ReactNode>;
+    return <React.Fragment key={idx}>{tok}</React.ReactNode>;
   });
 }
 
@@ -458,7 +458,6 @@ export default function NoahCommandCenterPage() {
     currentSessionTitle,
   ]);
 
-  // 입력창 높이 자동 조절
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -632,7 +631,7 @@ export default function NoahCommandCenterPage() {
   const handleDeleteSession = async (e: React.MouseEvent, sessionItem: SessionItem) => {
     e.stopPropagation();
     const displayName = resolveSessionDisplayTitle(sessionItem);
-    if (!window.confirm(`'${displayName}' 대화를 삭제하시겠습니까?`)) return;
+    if (!window.confirm(`'${displayName}' 대화를 구글 드라이브와 목록에서 삭제하시겠습니까?`)) return;
 
     setSessions((prev) => prev.filter((item) => item.id !== sessionItem.id));
     setDriveSyncNotice('대화 삭제 중...');
@@ -644,7 +643,7 @@ export default function NoahCommandCenterPage() {
       );
       const json: any = await res.json().catch(() => ({}));
       if (json?.success) {
-        setDriveSyncNotice('✓ 대화 삭제 완료');
+        setDriveSyncNotice('✓ 드라이브 대화 삭제 완료');
       } else {
         setDriveSyncNotice(json?.error || '목록에서 제거됨');
       }
@@ -893,18 +892,15 @@ export default function NoahCommandCenterPage() {
     e.target.value = '';
   };
 
-  // 클립보드 복사 이미지 붙여넣기 핸들러
   const handlePasteImage = (e: React.ClipboardEvent) => {
     const items = e.clipboardData?.items;
     if (!items) return;
 
-    let pastedImage = false;
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (item.type && item.type.startsWith('image/')) {
         const blob = item.getAsFile();
         if (blob) {
-          pastedImage = true;
           const ext = item.type.split('/')[1] || 'png';
           const namedFile = new File([blob], `clipboard_image_${Date.now()}.${ext}`, {
             type: item.type,
@@ -912,9 +908,6 @@ export default function NoahCommandCenterPage() {
           appendFileToAttachments(namedFile);
         }
       }
-    }
-    if (pastedImage && !inputMessage.trim()) {
-      // 이미지 붙여넣기 시 텍스트가 비어있어도 기본 동작 유지
     }
   };
 
@@ -1090,13 +1083,11 @@ export default function NoahCommandCenterPage() {
     );
   }
 
-  // 상·좌·우 고정 레이아웃을 위해 루트를 h-screen overflow-hidden으로 고정
   return (
     <div
       onPaste={handlePasteImage}
       className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans"
     >
-      {/* 상단 고정 헤더 */}
       <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap z-20">
         <div className="flex items-center gap-3">
           <span className="text-xl">🏛️</span>
@@ -1160,9 +1151,7 @@ export default function NoahCommandCenterPage() {
         </div>
       </header>
 
-      {/* 본문 영역: 좌측 고정 · 중앙 스크롤 · 우측 고정 */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* 좌측 고정 사이드바 */}
         <aside className="w-72 shrink-0 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3 overflow-hidden">
           <button
             type="button"
@@ -1258,7 +1247,6 @@ export default function NoahCommandCenterPage() {
             </div>
           </div>
 
-          {/* 지난 대화 목록 + 삭제 버튼 */}
           <div className="flex-1 flex flex-col min-h-0 pt-2 border-t border-slate-800">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1 mb-1 shrink-0">
               <span>지난 대화 ({DRIVE_FOLDER_LABEL})</span>
@@ -1303,9 +1291,7 @@ export default function NoahCommandCenterPage() {
           </div>
         </aside>
 
-        {/* 중앙 대화 영역: 내부 스크롤만 발생하도록 min-h-0 + overflow-y-auto */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-900">
-          {/* 대화명 바 */}
           <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-emerald-400 font-bold shrink-0">[{activeAssistant.name}]</span>
@@ -1348,7 +1334,6 @@ export default function NoahCommandCenterPage() {
             <span className="text-[10px] text-slate-500 truncate">세션 ID: {currentSessionId}</span>
           </div>
 
-          {/* 메시지 스크롤 영역 */}
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
             {messages.map((m) => {
               const isModel = m.role === 'model';
@@ -1369,7 +1354,7 @@ export default function NoahCommandCenterPage() {
                         : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap'
                     }`}
                   >
-                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
+                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
@@ -1395,7 +1380,6 @@ export default function NoahCommandCenterPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* 제미나이 스타일 하단 입력창 (Shift+Enter 줄바꿈 / 이미지 붙여넣기 지원) */}
           <div className="shrink-0 p-3 border-t border-slate-800 bg-slate-950">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
@@ -1470,7 +1454,6 @@ export default function NoahCommandCenterPage() {
           </div>
         </main>
 
-        {/* 우측 고정 패널: 비서 이름·역할 수정 & 개별 System Instructions */}
         {isSysPanelOpen && (
           <aside className="w-80 shrink-0 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3 overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
