@@ -51,8 +51,10 @@ export default function NoahCommandCenterPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({
+      behavior: isStreaming ? 'auto' : 'smooth',
+    });
+  }, [messages, isStreaming]);
 
   const fetchSessionsFromDrive = async () => {
     try {
@@ -71,7 +73,7 @@ export default function NoahCommandCenterPage() {
   }, [isAuthorized]);
 
   useEffect(() => {
-    if (!isAuthorized || messages.length <= 1) return;
+    if (!isAuthorized || messages.length <= 1 || isStreaming) return;
     const timer = setTimeout(async () => {
       try {
         setDriveSyncNotice('구글 드라이브 저장 중...');
@@ -96,7 +98,7 @@ export default function NoahCommandCenterPage() {
       }
     }, 2000);
     return () => clearTimeout(timer);
-  }, [messages, isAuthorized, currentSessionId, currentSessionTitle, persona]);
+  }, [messages, isAuthorized, currentSessionId, currentSessionTitle, persona, isStreaming]);
 
   const handleUnlock = (e: React.FormEvent) => {
     e.preventDefault();
@@ -151,7 +153,7 @@ export default function NoahCommandCenterPage() {
     e.target.value = '';
   };
 
-  // ★ 스트리밍 파서 완벽 보강 (모든 파트 토큰 유실 없이 100% 누적)
+  // ★ 줄 단위 버퍼링이 적용된 스트리밍 파서 (청크 잘림으로 인한 토큰 누락 방지)
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = inputMessage.trim();
@@ -177,6 +179,12 @@ export default function NoahCommandCenterPage() {
     const modelMsgId = `model_${Date.now()}`;
     setMessages((prev) => [...prev, { id: modelMsgId, role: 'model', text: '' }]);
 
+    const flushMessageText = (textToRender: string) => {
+      setMessages((prev) =>
+        prev.map((msg) => (msg.id === modelMsgId ? { ...msg, text: textToRender } : msg))
+      );
+    };
+
     try {
       const res = await fetch('/api/noah', {
         method: 'POST',
@@ -201,35 +209,49 @@ export default function NoahCommandCenterPage() {
       const reader = res.body?.getReader();
       const decoder = new TextDecoder('utf-8');
       let streamedFullText = '';
+      let lineBuffer = '';
+
+      const processSseLine = (rawLine: string) => {
+        const trimmedLine = rawLine.trim();
+        if (!trimmedLine.startsWith('data:')) return;
+        const dataStr = trimmedLine.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') return;
+
+        try {
+          const parsed = JSON.parse(dataStr);
+          const parts = parsed?.candidates?.[0]?.content?.parts;
+          if (Array.isArray(parts)) {
+            for (const p of parts) {
+              if (typeof p?.text === 'string' && p?.thought !== true) {
+                streamedFullText += p.text;
+              }
+            }
+          }
+          flushMessageText(streamedFullText);
+        } catch {
+          // 온전한 JSON 라인이 아닐 경우 무시 (버퍼로 재조립됨)
+        }
+      };
 
       if (reader) {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
+
+          lineBuffer += decoder.decode(value, { stream: true });
+          const lines = lineBuffer.split('\n');
+          // 마지막 요소는 아직 개행(\n)이 오지 않은 미완성 줄이므로 버퍼에 보관
+          lineBuffer = lines.pop() ?? '';
 
           for (const line of lines) {
-            const trimmedLine = line.trim();
-            if (trimmedLine.startsWith('data:')) {
-              const dataStr = trimmedLine.slice(5).trim();
-              if (!dataStr || dataStr === '[DONE]') continue;
-              try {
-                const parsed = JSON.parse(dataStr);
-                const parts = parsed?.candidates?.[0]?.content?.parts;
-                if (Array.isArray(parts)) {
-                  for (const p of parts) {
-                    if (typeof p?.text === 'string' && p?.thought !== true) {
-                      streamedFullText += p.text;
-                    }
-                  }
-                }
-                setMessages((prev) =>
-                  prev.map((msg) => (msg.id === modelMsgId ? { ...msg, text: streamedFullText } : msg))
-                );
-              } catch {}
-            }
+            processSseLine(line);
           }
+        }
+
+        // 스트림 종료 후 버퍼에 남은 마지막 줄 처리
+        lineBuffer += decoder.decode();
+        if (lineBuffer.trim()) {
+          processSseLine(lineBuffer);
         }
       }
     } catch (err: any) {
