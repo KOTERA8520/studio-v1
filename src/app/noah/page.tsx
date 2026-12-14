@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 
 interface ChatAttachment {
   name: string;
@@ -21,7 +21,17 @@ interface SessionItem {
   modifiedTime: string;
 }
 
+const LOCAL_STORAGE_KEY = 'KOTERA_NOAH_COMMAND_STATE_V1';
+const DRIVE_FOLDER_LABEL = '협회장집무실';
+
+const DEFAULT_WELCOME_MESSAGE: MessageItem = {
+  id: 'init-1',
+  role: 'model',
+  text: '사단법인 한국기술개발협회 협회장님, 안녕하십니까. 하이드로젠 엔진 기반 전담 최고 전략 사령부입니다. 명령을 내려주십시오.',
+};
+
 export default function NoahCommandCenterPage() {
+  const [isHydrated, setIsHydrated] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [passcodeError, setPasscodeError] = useState('');
@@ -30,25 +40,86 @@ export default function NoahCommandCenterPage() {
   const [customSystemInstruction, setCustomSystemInstruction] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
 
-  const [messages, setMessages] = useState<MessageItem[]>([
-    {
-      id: 'init-1',
-      role: 'model',
-      text: '사단법인 한국기술개발협회 협회장님, 안녕하십니까. 하이드로젠 엔진 기반 전담 최고 전략 사령부입니다. 명령을 내려주십시오.',
-    },
-  ]);
+  const [messages, setMessages] = useState<MessageItem[]>([DEFAULT_WELCOME_MESSAGE]);
   const [inputMessage, setInputMessage] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
 
   const [sessions, setSessions] = useState<SessionItem[]>([]);
-  const [currentSessionId, setCurrentSessionId] = useState(`session_${Date.now()}`);
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => `session_${Date.now()}`);
   const [currentSessionTitle, setCurrentSessionTitle] = useState('새 집무 대화');
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [isManualSaving, setIsManualSaving] = useState(false);
   const [driveSyncNotice, setDriveSyncNotice] = useState('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const autoLoadedOnEnterRef = useRef(false);
+
+  // 1) 새로고침 / Ctrl+Shift+R 대비 로컬 상태 즉시 복원
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.isAuthorized === 'boolean') {
+          setIsAuthorized(parsed.isAuthorized);
+        }
+        if (typeof parsed.passcode === 'string') {
+          setPasscode(parsed.passcode);
+        }
+        if (parsed.persona === 'lawyer' || parsed.persona === 'rnd' || parsed.persona === 'secretary') {
+          setPersona(parsed.persona);
+        }
+        if (typeof parsed.customSystemInstruction === 'string') {
+          setCustomSystemInstruction(parsed.customSystemInstruction);
+        }
+        if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+          setMessages(parsed.messages);
+        }
+        if (typeof parsed.currentSessionId === 'string' && parsed.currentSessionId.trim()) {
+          setCurrentSessionId(parsed.currentSessionId);
+        }
+        if (typeof parsed.currentSessionTitle === 'string' && parsed.currentSessionTitle.trim()) {
+          setCurrentSessionTitle(parsed.currentSessionTitle);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    } finally {
+      setIsHydrated(true);
+    }
+  }, []);
+
+  // 2) 상태 변경 시 localStorage에 즉시 저장 (새로고침·강제 새로고침 시 대화 유실 방지)
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      localStorage.setItem(
+        LOCAL_STORAGE_KEY,
+        JSON.stringify({
+          isAuthorized,
+          passcode,
+          persona,
+          customSystemInstruction,
+          messages,
+          currentSessionId,
+          currentSessionTitle,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    isHydrated,
+    isAuthorized,
+    passcode,
+    persona,
+    customSystemInstruction,
+    messages,
+    currentSessionId,
+    currentSessionTitle,
+  ]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
@@ -56,27 +127,83 @@ export default function NoahCommandCenterPage() {
     });
   }, [messages, isStreaming]);
 
-  const fetchSessionsFromDrive = async () => {
+  const handleLoadSession = useCallback(async (fileId: string, silent = false) => {
+    if (!fileId) return;
     try {
-      const res = await fetch('/api/noah/session');
+      if (!silent) setDriveSyncNotice(`${DRIVE_FOLDER_LABEL}에서 대화 불러오는 중...`);
+      const res = await fetch(`/api/noah/session?fileId=${encodeURIComponent(fileId)}`);
       const json: any = await res.json().catch(() => null);
-      if (json?.success && Array.isArray(json.sessions)) {
-        setSessions(json.sessions);
+      if (json?.success && json?.sessionData) {
+        const data = json.sessionData;
+        if (Array.isArray(data.messages) && data.messages.length > 0) {
+          setMessages(data.messages);
+        }
+        if (data.sessionId) setCurrentSessionId(data.sessionId);
+        if (data.title) setCurrentSessionTitle(data.title);
+        if (data.persona === 'lawyer' || data.persona === 'rnd' || data.persona === 'secretary') {
+          setPersona(data.persona);
+        }
+        setDriveSyncNotice(`✓ ${DRIVE_FOLDER_LABEL} 불러오기 완료`);
+        setTimeout(() => setDriveSyncNotice(''), 2200);
+      } else if (!silent) {
+        setDriveSyncNotice('불러오기 실패');
+        setTimeout(() => setDriveSyncNotice(''), 2000);
       }
-    } catch {}
-  };
-
-  useEffect(() => {
-    if (isAuthorized) {
-      fetchSessionsFromDrive();
+    } catch {
+      if (!silent) {
+        setDriveSyncNotice('불러오기 실패');
+        setTimeout(() => setDriveSyncNotice(''), 2000);
+      }
     }
-  }, [isAuthorized]);
+  }, []);
 
-  useEffect(() => {
-    if (!isAuthorized || messages.length <= 1 || isStreaming) return;
-    const timer = setTimeout(async () => {
+  const fetchSessionsFromDrive = useCallback(
+    async (options?: { autoOpenLatestIfFresh?: boolean }) => {
       try {
-        setDriveSyncNotice('구글 드라이브 저장 중...');
+        const res = await fetch('/api/noah/session');
+        const json: any = await res.json().catch(() => null);
+        if (res.status === 401 || json?.needAuth) {
+          setDriveSyncNotice('구글 드라이브 연결 필요 (로컬 기록 유지 중)');
+          return;
+        }
+        if (json?.success && Array.isArray(json.sessions)) {
+          setSessions(json.sessions);
+          const hasLocalConversation = messages.length > 1;
+          if (
+            options?.autoOpenLatestIfFresh &&
+            !autoLoadedOnEnterRef.current &&
+            !hasLocalConversation &&
+            json.sessions.length > 0
+          ) {
+            autoLoadedOnEnterRef.current = true;
+            await handleLoadSession(json.sessions[0].id, true);
+          }
+        }
+      } catch {}
+    },
+    [handleLoadSession, messages.length]
+  );
+
+  // 3) 집무실 입장 시 '협회장집무실' 폴더의 대화 목록 자동 불러오기
+  useEffect(() => {
+    if (isHydrated && isAuthorized) {
+      fetchSessionsFromDrive({ autoOpenLatestIfFresh: true });
+    }
+  }, [isHydrated, isAuthorized, fetchSessionsFromDrive]);
+
+  const persistSessionToDrive = useCallback(
+    async (mode: 'AUTO' | 'MANUAL') => {
+      if (!isAuthorized) return;
+      if (mode === 'AUTO' && messages.length <= 1) return;
+
+      if (mode === 'MANUAL') {
+        setIsManualSaving(true);
+        setDriveSyncNotice(`${DRIVE_FOLDER_LABEL}에 대화 저장 중...`);
+      } else {
+        setDriveSyncNotice(`${DRIVE_FOLDER_LABEL} 오토세이브 중...`);
+      }
+
+      try {
         const res = await fetch('/api/noah/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -88,21 +215,48 @@ export default function NoahCommandCenterPage() {
           }),
         });
         const json: any = await res.json().catch(() => ({}));
+        if (res.status === 401 || json?.needAuth) {
+          setDriveSyncNotice('드라이브 미연결 (로컬 보관 중)');
+          setTimeout(() => setDriveSyncNotice(''), 2500);
+          return;
+        }
         if (json?.success) {
-          setDriveSyncNotice('✓ 구글 드라이브 저장됨');
-          fetchSessionsFromDrive();
-          setTimeout(() => setDriveSyncNotice(''), 2000);
+          setDriveSyncNotice(
+            mode === 'MANUAL'
+              ? `✓ ${DRIVE_FOLDER_LABEL} 폴더에 저장 완료`
+              : `✓ ${DRIVE_FOLDER_LABEL} 자동 저장됨`
+          );
+          await fetchSessionsFromDrive();
+          setTimeout(() => setDriveSyncNotice(''), 2200);
+        } else {
+          setDriveSyncNotice(json?.error || '저장 실패');
+          setTimeout(() => setDriveSyncNotice(''), 2500);
         }
       } catch {
-        setDriveSyncNotice('');
+        setDriveSyncNotice('드라이브 저장 통신 실패');
+        setTimeout(() => setDriveSyncNotice(''), 2500);
+      } finally {
+        if (mode === 'MANUAL') {
+          setIsManualSaving(false);
+        }
       }
+    },
+    [isAuthorized, messages, currentSessionId, currentSessionTitle, persona, fetchSessionsFromDrive]
+  );
+
+  // 4) 자동 저장 (오토세이브) - '협회장집무실' 폴더에 반영
+  useEffect(() => {
+    if (!isHydrated || !isAuthorized || messages.length <= 1 || isStreaming) return;
+    const timer = setTimeout(() => {
+      persistSessionToDrive('AUTO');
     }, 2000);
     return () => clearTimeout(timer);
-  }, [messages, isAuthorized, currentSessionId, currentSessionTitle, persona, isStreaming]);
+  }, [isHydrated, isAuthorized, messages, isStreaming, persistSessionToDrive]);
 
   const handleUnlock = (e: React.FormEvent) => {
     e.preventDefault();
     if (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**') {
+      autoLoadedOnEnterRef.current = false;
       setIsAuthorized(true);
       setPasscodeError('');
     } else {
@@ -110,24 +264,16 @@ export default function NoahCommandCenterPage() {
     }
   };
 
-  const handleLoadSession = async (fileId: string) => {
+  const handleLockRoom = () => {
+    setIsAuthorized(false);
     try {
-      setDriveSyncNotice('대화 불러오는 중...');
-      const res = await fetch(`/api/noah/session?fileId=${fileId}`);
-      const json: any = await res.json().catch(() => null);
-      if (json?.success && json?.sessionData) {
-        const data = json.sessionData;
-        setMessages(data.messages || []);
-        setCurrentSessionId(data.sessionId || fileId);
-        setCurrentSessionTitle(data.title || '집무 대화');
-        if (data.persona) setPersona(data.persona);
-        setDriveSyncNotice('✓ 불러오기 완료');
-        setTimeout(() => setDriveSyncNotice(''), 2000);
-      }
-    } catch {
-      setDriveSyncNotice('불러오기 실패');
-      setTimeout(() => setDriveSyncNotice(''), 2000);
-    }
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      localStorage.setItem(
+        LOCAL_STORAGE_KEY,
+        JSON.stringify({ ...parsed, isAuthorized: false })
+      );
+    } catch {}
   };
 
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -153,7 +299,6 @@ export default function NoahCommandCenterPage() {
     e.target.value = '';
   };
 
-  // ★ 줄 단위 버퍼링이 적용된 스트리밍 파서 (청크 잘림으로 인한 토큰 누락 방지)
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = inputMessage.trim();
@@ -229,7 +374,7 @@ export default function NoahCommandCenterPage() {
           }
           flushMessageText(streamedFullText);
         } catch {
-          // 온전한 JSON 라인이 아닐 경우 무시 (버퍼로 재조립됨)
+          // 온전한 JSON 라인이 아닐 경우 버퍼로 재조립
         }
       };
 
@@ -240,7 +385,6 @@ export default function NoahCommandCenterPage() {
 
           lineBuffer += decoder.decode(value, { stream: true });
           const lines = lineBuffer.split('\n');
-          // 마지막 요소는 아직 개행(\n)이 오지 않은 미완성 줄이므로 버퍼에 보관
           lineBuffer = lines.pop() ?? '';
 
           for (const line of lines) {
@@ -248,7 +392,6 @@ export default function NoahCommandCenterPage() {
           }
         }
 
-        // 스트림 종료 후 버퍼에 남은 마지막 줄 처리
         lineBuffer += decoder.decode();
         if (lineBuffer.trim()) {
           processSseLine(lineBuffer);
@@ -267,14 +410,23 @@ export default function NoahCommandCenterPage() {
     }
   };
 
+  if (!isHydrated) {
+    return <div className="min-h-screen bg-slate-950 text-slate-400 p-6">집무실 상태 복원 중...</div>;
+  }
+
   if (!isAuthorized) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 font-sans text-slate-100">
-        <form onSubmit={handleUnlock} className="bg-slate-900 border border-emerald-500/50 rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-4 shadow-2xl">
+        <form
+          onSubmit={handleUnlock}
+          className="bg-slate-900 border border-emerald-500/50 rounded-2xl p-6 sm:p-8 max-w-md w-full space-y-4 shadow-2xl"
+        >
           <div className="text-center space-y-2">
             <div className="text-3xl">🏛️</div>
             <h1 className="text-xl font-bold text-emerald-400">사단법인 한국기술개발협회</h1>
-            <p className="text-xs text-slate-400">협회장님 전용 하이드로젠 전략 사령부 (noah.kotera.or.kr)</p>
+            <p className="text-xs text-slate-400">
+              협회장님 전용 하이드로젠 전략 사령부 (noah.kotera.or.kr)
+            </p>
           </div>
           <div className="space-y-1.5 pt-2">
             <input
@@ -285,9 +437,14 @@ export default function NoahCommandCenterPage() {
               className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-center text-sm font-semibold tracking-wider text-emerald-300 focus:outline-none focus:border-emerald-400"
               autoFocus
             />
-            {passcodeError && <div className="text-[11px] text-rose-400 text-center">{passcodeError}</div>}
+            {passcodeError && (
+              <div className="text-[11px] text-rose-400 text-center">{passcodeError}</div>
+            )}
           </div>
-          <button type="submit" className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg">
+          <button
+            type="submit"
+            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg"
+          >
             집무실 입장하기 →
           </button>
         </form>
@@ -297,32 +454,51 @@ export default function NoahCommandCenterPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3">
+      <header className="border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">
           <span className="text-xl">🏛️</span>
           <div>
-            <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-2">
+            <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-2 flex-wrap">
               KOTERA 최고 전략 사령부
               <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700/60 px-2 py-0.5 rounded font-mono">
                 gemini-4-hydrogen (US Relay)
+              </span>
+              <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-2 py-0.5 rounded">
+                폴더: {DRIVE_FOLDER_LABEL}
               </span>
             </h1>
             <p className="text-[11px] text-slate-400">noah.kotera.or.kr · 전담 수석 비서실</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          {driveSyncNotice && <span className="text-cyan-300 font-mono text-[11px] animate-pulse">{driveSyncNotice}</span>}
+        <div className="flex items-center gap-2 text-xs flex-wrap">
+          {driveSyncNotice && (
+            <span className="text-cyan-300 font-mono text-[11px] animate-pulse">
+              {driveSyncNotice}
+            </span>
+          )}
           <button
+            type="button"
+            onClick={() => persistSessionToDrive('MANUAL')}
+            disabled={isManualSaving || isStreaming}
+            className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-white border border-cyan-500/60 text-xs font-bold transition"
+          >
+            {isManualSaving ? '저장 중...' : '💾 대화 저장하기'}
+          </button>
+          <button
+            type="button"
             onClick={() => setIsSysPanelOpen((prev) => !prev)}
             className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
-              isSysPanelOpen ? 'bg-indigo-700 text-white border-indigo-500' : 'bg-slate-900 text-slate-300 border-slate-700'
+              isSysPanelOpen
+                ? 'bg-indigo-700 text-white border-indigo-500'
+                : 'bg-slate-900 text-slate-300 border-slate-700'
             }`}
           >
             ⚙️ System Instructions
           </button>
           <button
-            onClick={() => setIsAuthorized(false)}
+            type="button"
+            onClick={handleLockRoom}
             className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-rose-950 text-slate-400 hover:text-rose-300 border border-slate-700 text-xs"
           >
             집무실 잠금
@@ -333,10 +509,17 @@ export default function NoahCommandCenterPage() {
       <div className="flex-1 flex overflow-hidden">
         <aside className="w-64 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3">
           <button
+            type="button"
             onClick={() => {
               setCurrentSessionId(`session_${Date.now()}`);
               setCurrentSessionTitle('새 집무 대화');
-              setMessages([{ id: `init_${Date.now()}`, role: 'model', text: '새 집무 대화를 시작합니다. 명령을 내려주십시오, 협회장님.' }]);
+              setMessages([
+                {
+                  id: `init_${Date.now()}`,
+                  role: 'model',
+                  text: '새 집무 대화를 시작합니다. 명령을 내려주십시오, 협회장님.',
+                },
+              ]);
             }}
             className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow"
           >
@@ -353,9 +536,12 @@ export default function NoahCommandCenterPage() {
               ].map((p) => (
                 <button
                   key={p.key}
+                  type="button"
                   onClick={() => setPersona(p.key as any)}
                   className={`p-2 rounded-lg border text-left transition ${
-                    persona === p.key ? 'bg-slate-900 border-emerald-400 text-emerald-300' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                    persona === p.key
+                      ? 'bg-slate-900 border-emerald-400 text-emerald-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   <div className="text-xs font-bold">{p.label}</div>
@@ -367,21 +553,34 @@ export default function NoahCommandCenterPage() {
 
           <div className="flex-1 flex flex-col min-h-0 pt-2 border-t border-slate-800">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1 mb-1">
-              <span>지난 대화 (구글 드라이브)</span>
-              <button onClick={fetchSessionsFromDrive} className="text-[10px] text-cyan-400 hover:underline">새로고침</button>
+              <span>지난 대화 ({DRIVE_FOLDER_LABEL})</span>
+              <button
+                type="button"
+                onClick={() => fetchSessionsFromDrive()}
+                className="text-[10px] text-cyan-400 hover:underline"
+              >
+                새로고침
+              </button>
             </div>
             <div className="flex-1 overflow-y-auto space-y-1 pr-1 text-xs text-slate-300">
               {sessions.length === 0 ? (
-                <div className="text-[11px] text-slate-500 p-2">저장된 지난 대화가 없습니다.</div>
+                <div className="text-[11px] text-slate-500 p-2">
+                  {DRIVE_FOLDER_LABEL} 폴더에 저장된 지난 대화가 없습니다.
+                </div>
               ) : (
                 sessions.map((s) => (
                   <button
                     key={s.id}
+                    type="button"
                     onClick={() => handleLoadSession(s.id)}
                     className="w-full text-left p-2 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 truncate transition flex flex-col gap-0.5"
                   >
-                    <span className="font-semibold truncate">{s.name.replace(/_session_\d+\.json$/, '')}</span>
-                    <span className="text-[9px] text-slate-500">{new Date(s.modifiedTime).toLocaleDateString()}</span>
+                    <span className="font-semibold truncate">
+                      {s.name.replace(/_session_\d+\.json$/, '')}
+                    </span>
+                    <span className="text-[9px] text-slate-500">
+                      {new Date(s.modifiedTime).toLocaleDateString()}
+                    </span>
                   </button>
                 ))
               )}
@@ -403,7 +602,11 @@ export default function NoahCommandCenterPage() {
                   autoFocus
                 />
               ) : (
-                <span onClick={() => setIsEditingTitle(true)} className="font-bold text-emerald-300 truncate cursor-pointer hover:underline" title="클릭하여 대화명 수정">
+                <span
+                  onClick={() => setIsEditingTitle(true)}
+                  className="font-bold text-emerald-300 truncate cursor-pointer hover:underline"
+                  title="클릭하여 대화명 수정"
+                >
                   {currentSessionTitle} ✏️
                 </span>
               )}
@@ -415,16 +618,32 @@ export default function NoahCommandCenterPage() {
             {messages.map((m) => {
               const isModel = m.role === 'model';
               return (
-                <div key={m.id} className={`flex gap-3 ${isModel ? 'items-start' : 'items-start justify-end'}`}>
-                  {isModel && <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0">🏛️</div>}
-                  <div className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
-                    isModel ? 'bg-slate-950 border border-slate-800 text-slate-200' : 'bg-emerald-700 text-white font-medium'
-                  }`}>
+                <div
+                  key={m.id}
+                  className={`flex gap-3 ${isModel ? 'items-start' : 'items-start justify-end'}`}
+                >
+                  {isModel && (
+                    <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0">
+                      🏛️
+                    </div>
+                  )}
+                  <div
+                    className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+                      isModel
+                        ? 'bg-slate-950 border border-slate-800 text-slate-200'
+                        : 'bg-emerald-700 text-white font-medium'
+                    }`}
+                  >
                     {m.text}
                     {m.attachments && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-1">
                         {m.attachments.map((att, idx) => (
-                          <span key={idx} className="bg-black/30 px-2 py-0.5 rounded text-[10px] text-white/90">📎 {att.name}</span>
+                          <span
+                            key={idx}
+                            className="bg-black/30 px-2 py-0.5 rounded text-[10px] text-white/90"
+                          >
+                            📎 {att.name}
+                          </span>
                         ))}
                       </div>
                     )}
@@ -439,15 +658,30 @@ export default function NoahCommandCenterPage() {
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((att, idx) => (
-                  <span key={idx} className="bg-slate-800 border border-slate-700 px-2 py-1 rounded text-[11px] text-cyan-300 flex items-center gap-1.5">
+                  <span
+                    key={idx}
+                    className="bg-slate-800 border border-slate-700 px-2 py-1 rounded text-[11px] text-cyan-300 flex items-center gap-1.5"
+                  >
                     📎 {att.name}
-                    <button onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))} className="text-slate-400 hover:text-white">✕</button>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-slate-400 hover:text-white"
+                    >
+                      ✕
+                    </button>
                   </span>
                 ))}
               </div>
             )}
             <form onSubmit={handleSendMessage} className="flex gap-2 items-center">
-              <input type="file" multiple ref={fileInputRef} onChange={handleFileAttach} className="hidden" />
+              <input
+                type="file"
+                multiple
+                ref={fileInputRef}
+                onChange={handleFileAttach}
+                className="hidden"
+              />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -478,7 +712,13 @@ export default function NoahCommandCenterPage() {
           <aside className="w-80 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <h3 className="text-xs font-bold text-indigo-300">⚙️ System Instructions</h3>
-              <button onClick={() => setIsSysPanelOpen(false)} className="text-slate-400 hover:text-white text-xs">✕</button>
+              <button
+                type="button"
+                onClick={() => setIsSysPanelOpen(false)}
+                className="text-slate-400 hover:text-white text-xs"
+              >
+                ✕
+              </button>
             </div>
             <p className="text-[11px] text-slate-400">
               하이드로젠에게 실시간으로 주입할 맞춤형 프롬프트(페르소나, 출력 규칙, 표 생성 지침 등)입니다.
@@ -491,6 +731,7 @@ export default function NoahCommandCenterPage() {
               className="flex-1 w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-200 resize-none focus:outline-none focus:border-indigo-500 font-mono"
             />
             <button
+              type="button"
               onClick={() => setCustomSystemInstruction('')}
               className="py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium"
             >
