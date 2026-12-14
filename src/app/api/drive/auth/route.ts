@@ -35,6 +35,30 @@ function readEnv(req: NextRequest, keys: string[]): string | undefined {
   return undefined;
 }
 
+function resolveSharedCookieDomain(req: NextRequest): string | undefined {
+  const host = (req.nextUrl.hostname || '').toLowerCase();
+  if (host === 'kotera.or.kr' || host.endsWith('.kotera.or.kr')) {
+    return '.kotera.or.kr';
+  }
+  return undefined;
+}
+
+function isSafeReturnTo(target: string | null, origin: string): boolean {
+  if (!target) return false;
+  try {
+    const u = new URL(target);
+    const host = u.hostname.toLowerCase();
+    return (
+      u.origin === origin ||
+      host === 'kotera.or.kr' ||
+      host.endsWith('.kotera.or.kr') ||
+      host === 'localhost'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const clientId = readEnv(req, ['GOOGLE_CLIENT_ID', 'GDRIVE_CLIENT_ID']);
   const origin = req.nextUrl.origin;
@@ -49,8 +73,20 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const rawReturnTo = req.nextUrl.searchParams.get('returnTo');
+  const loginHint =
+    req.nextUrl.searchParams.get('login_hint')?.trim() || 'kotera8520@gmail.com';
+
+  let returnTo = `${origin}/`;
+  if (rawReturnTo && isSafeReturnTo(rawReturnTo, origin)) {
+    returnTo = rawReturnTo;
+  } else if (rawReturnTo && rawReturnTo.startsWith('/')) {
+    returnTo = `${origin}${rawReturnTo}`;
+  }
+
   const state =
     req.nextUrl.searchParams.get('state') ||
+    encodeURIComponent(returnTo) ||
     `ST-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -59,11 +95,35 @@ export async function GET(req: NextRequest) {
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set(
     'scope',
-    'https://www.googleapis.com/auth/drive.file openid profile'
+    'https://www.googleapis.com/auth/drive.file openid profile email'
   );
   authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('prompt', 'select_account consent');
+  authUrl.searchParams.set('login_hint', loginHint);
   authUrl.searchParams.set('state', state);
 
-  return NextResponse.redirect(authUrl.toString());
+  const res = NextResponse.redirect(authUrl.toString());
+  const isSecure = origin.startsWith('https://');
+  const cookieDomain = resolveSharedCookieDomain(req);
+
+  const returnCookieOpts: {
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: 'lax';
+    path: string;
+    maxAge: number;
+    domain?: string;
+  } = {
+    httpOnly: true,
+    secure: isSecure,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 60 * 10,
+  };
+  if (cookieDomain) {
+    returnCookieOpts.domain = cookieDomain;
+  }
+
+  res.cookies.set('nstudio_drive_return_to', returnTo, returnCookieOpts);
+  return res;
 }
