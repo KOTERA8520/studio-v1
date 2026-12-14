@@ -93,9 +93,6 @@ function resolveSessionDisplayTitle(s: SessionItem): string {
 }
 
 function resolveFileMimeType(file: File): string {
-  if (file.type && file.type.trim()) {
-    return file.type.trim().toLowerCase();
-  }
   const lowerName = (file.name || '').toLowerCase();
   if (/\.(ts|tsx|js|jsx|mjs|cjs|py|java|c|cpp|h|hpp|cs|go|rs|sql|sh|bat|ps1|md|txt|csv|log|yaml|yml|xml|html|css)$/.test(lowerName)) {
     return 'text/plain';
@@ -117,6 +114,9 @@ function resolveFileMimeType(file: File): string {
   }
   if (lowerName.endsWith('.gif')) {
     return 'image/gif';
+  }
+  if (file.type && file.type.trim() && file.type.trim().toLowerCase() !== 'video/mp2t') {
+    return file.type.trim().toLowerCase();
   }
   return 'application/octet-stream';
 }
@@ -442,7 +442,7 @@ export default function NoahCommandCenterPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDragOverChat, setIsDragOverChat] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
-
+  const [isDraggingOver, setIsDraggingOver] = useState(false); // ← 이 1줄 추가
   const [isDriveConnected, setIsDriveConnected] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -1586,7 +1586,6 @@ export default function NoahCommandCenterPage() {
                 rows={1}
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
-                onPaste={handlePasteImage}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
