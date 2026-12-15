@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
 
 interface ChatAttachment {
   name: string;
@@ -98,24 +97,12 @@ function resolveFileMimeType(file: File): string {
   if (/\.(ts|tsx|js|jsx|mjs|cjs|py|java|c|cpp|h|hpp|cs|go|rs|sql|sh|bat|ps1|md|txt|csv|log|yaml|yml|xml|html|css)$/.test(lowerName)) {
     return 'text/plain';
   }
-  if (lowerName.endsWith('.json')) {
-    return 'application/json';
-  }
-  if (lowerName.endsWith('.pdf')) {
-    return 'application/pdf';
-  }
-  if (lowerName.endsWith('.png')) {
-    return 'image/png';
-  }
-  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) {
-    return 'image/jpeg';
-  }
-  if (lowerName.endsWith('.webp')) {
-    return 'image/webp';
-  }
-  if (lowerName.endsWith('.gif')) {
-    return 'image/gif';
-  }
+  if (lowerName.endsWith('.json')) return 'application/json';
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.gif')) return 'image/gif';
   if (file.type && file.type.trim() && file.type.trim().toLowerCase() !== 'video/mp2t') {
     return file.type.trim().toLowerCase();
   }
@@ -182,7 +169,7 @@ async function copyTableForOffice(headers: string[], rows: string[][], onDone: (
         'text/plain': new Blob([tsvText], { type: 'text/plain' }),
       });
       await navigator.clipboard.write([item]);
-      onDone('✓ 표 복사됨 (워드·한글 붙여넣기 가능)');
+      onDone('✓ 표 복사됨');
       return;
     }
   } catch {}
@@ -191,7 +178,7 @@ async function copyTableForOffice(headers: string[], rows: string[][], onDone: (
     await navigator.clipboard.writeText(tsvText);
     onDone('✓ 표 복사됨');
   } catch {
-    onDone('복사 권한 확인 필요');
+    onDone('복사 실패');
   }
 }
 
@@ -206,7 +193,6 @@ async function copyPlainText(text: string, onDone: (msg: string) => void) {
 
 function RichMarkdownRenderer({ content }: { content: string }) {
   const [copyToast, setCopyToast] = useState('');
-
   const notifyCopy = (msg: string) => {
     setCopyToast(msg);
     setTimeout(() => setCopyToast(''), 2000);
@@ -214,7 +200,6 @@ function RichMarkdownRenderer({ content }: { content: string }) {
 
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
-
   let i = 0;
   let blockKey = 0;
 
@@ -227,11 +212,7 @@ function RichMarkdownRenderer({ content }: { content: string }) {
     return /^\|[\s:|-]+\|$/.test(t) && t.includes('-');
   };
   const splitRow = (line: string) =>
-    line
-      .trim()
-      .slice(1, -1)
-      .split('|')
-      .map((cell) => cell.trim());
+    line.trim().slice(1, -1).split('|').map((cell) => cell.trim());
 
   while (i < lines.length) {
     const line = lines[i];
@@ -244,21 +225,16 @@ function RichMarkdownRenderer({ content }: { content: string }) {
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length && lines[i].trim().startsWith('```')) {
-        i++;
-      }
+      if (i < lines.length && lines[i].trim().startsWith('```')) i++;
       const codeStr = codeLines.join('\n');
       blocks.push(
-        <div
-          key={`blk_${blockKey++}`}
-          className="my-3 rounded-xl overflow-hidden border border-slate-700 bg-[#090d16] shadow-lg"
-        >
+        <div key={`blk_${blockKey++}`} className="my-3 rounded-xl overflow-hidden border border-slate-700 bg-[#090d16] shadow-lg">
           <div className="flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px]">
             <span className="font-mono font-semibold text-cyan-300 uppercase">{lang}</span>
             <button
               type="button"
               onClick={() => copyPlainText(codeStr, notifyCopy)}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11px] font-semibold transition"
+              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11px]"
             >
               📋 코드 복사
             </button>
@@ -285,7 +261,7 @@ function RichMarkdownRenderer({ content }: { content: string }) {
             <button
               type="button"
               onClick={() => copyTableForOffice(headers, rows, notifyCopy)}
-              className="px-2.5 py-1 rounded bg-cyan-900/80 hover:bg-cyan-800 text-cyan-200 border border-cyan-600/60 text-[11px] font-semibold transition"
+              className="px-2.5 py-1 rounded bg-cyan-900/80 hover:bg-cyan-800 text-cyan-200 border border-cyan-600/60 text-[11px] font-semibold"
             >
               📊 표 복사 (워드·한글용)
             </button>
@@ -295,10 +271,7 @@ function RichMarkdownRenderer({ content }: { content: string }) {
               <thead>
                 <tr className="bg-slate-800/90 border-b border-slate-700">
                   {headers.map((h, hIdx) => (
-                    <th
-                      key={hIdx}
-                      className="px-3 py-2 font-bold text-emerald-300 border-r last:border-r-0 border-slate-700"
-                    >
+                    <th key={hIdx} className="px-3 py-2 font-bold text-emerald-300 border-r last:border-r-0 border-slate-700">
                       {renderInlineMarkdown(h)}
                     </th>
                   ))}
@@ -306,15 +279,9 @@ function RichMarkdownRenderer({ content }: { content: string }) {
               </thead>
               <tbody>
                 {rows.map((r, rIdx) => (
-                  <tr
-                    key={rIdx}
-                    className="border-b last:border-b-0 border-slate-800 even:bg-slate-950/50"
-                  >
+                  <tr key={rIdx} className="border-b last:border-b-0 border-slate-800 even:bg-slate-950/50">
                     {headers.map((_, cIdx) => (
-                      <td
-                        key={cIdx}
-                        className="px-3 py-2 text-slate-200 border-r last:border-r-0 border-slate-800 align-top"
-                      >
+                      <td key={cIdx} className="px-3 py-2 text-slate-200 border-r last:border-r-0 border-slate-800 align-top">
                         {renderInlineMarkdown(r[cIdx] ?? '')}
                       </td>
                     ))}
@@ -395,7 +362,7 @@ function RichMarkdownRenderer({ content }: { content: string }) {
           <button
             type="button"
             onClick={() => copyPlainText(content, notifyCopy)}
-            className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[10px] transition"
+            className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 text-[10px]"
           >
             📋 답변 전체 복사
           </button>
@@ -434,7 +401,6 @@ export default function NoahCommandCenterPage() {
   const [draftInstruction, setDraftInstruction] = useState(INITIAL_ASSISTANTS[0].instruction);
   const [instructionSavedNotice, setInstructionSavedNotice] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
-  const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
   const [newAssistantName, setNewAssistantName] = useState('');
@@ -515,7 +481,8 @@ export default function NoahCommandCenterPage() {
           setSessionTitleByAssistant(parsed.sessionTitleByAssistant);
         }
       }
-    } catch {} finally {
+    } catch {}
+    finally {
       setIsHydrated(true);
     }
   }, []);
@@ -900,7 +867,7 @@ export default function NoahCommandCenterPage() {
     const currentUrl =
       typeof window !== 'undefined' && window.location?.href
         ? window.location.href
-        : '[https://noah.kotera.or.kr/](https://noah.kotera.or.kr/)';
+        : 'https://noah.kotera.or.kr/';
     const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(
       currentUrl
     )}&login_hint=${encodeURIComponent(TARGET_GOOGLE_EMAIL)}`;
@@ -1131,7 +1098,7 @@ export default function NoahCommandCenterPage() {
         const trimmedLine = rawLine.trim();
         if (!trimmedLine.startsWith('data:')) return;
         const dataStr = trimmedLine.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') return;
+        if (!dataStr || dataStr === '[DONE]') continue;
 
         try {
           const parsed = JSON.parse(dataStr);
@@ -1213,8 +1180,7 @@ export default function NoahCommandCenterPage() {
           </div>
           <button
             type="submit"
-            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg"
-          >
+            className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg">
             집무실 입장하기 →
           </button>
         </form>
@@ -1265,13 +1231,6 @@ export default function NoahCommandCenterPage() {
             className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-white border border-cyan-500/60 text-xs font-bold transition"
           >
             {isManualSaving ? '저장 중...' : '💾 대화 저장하기'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsPatchModalOpen(true)}
-            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-400/60 text-xs font-bold transition shadow"
-          >
-            🔧 GitHub 자동 패치
           </button>
           <button
             type="button"
@@ -1378,7 +1337,7 @@ export default function NoahCommandCenterPage() {
                             handleDeleteAssistant(a.id);
                           }}
                           title="비서 삭제"
-                          className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-950 text-[10px] text-rose-300"
+                          className="px-1.5 py-1 rounded bg-slate-800 hover:bg-rose-950 text-[10px] text-rose-300"
                         >
                           삭제
                         </button>
@@ -1530,7 +1489,7 @@ export default function NoahCommandCenterPage() {
                         🗑 삭제
                       </button>
                     </div>
-                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
+                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
@@ -1703,14 +1662,6 @@ export default function NoahCommandCenterPage() {
           </aside>
         )}
       </div>
-
-      {/* GitHub 자동 패치 전용 모달 */}
-      <NoahGithubPatchModal isOpen="{isPatchModalOpen}" onClose="{()"> setIsPatchModalOpen(false)}
-        passcode={passcode}
-      />
     </div>
   );
 }
-```[cite: 3]
-
-이 코드로 교체하신 뒤 다시 디플로이해 보시고, 혹시 다른 줄에서 에러가 나오면 바로 알려주십시오.
