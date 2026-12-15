@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
 
 interface ChatAttachment {
   name: string;
@@ -514,8 +515,7 @@ export default function NoahCommandCenterPage() {
           setSessionTitleByAssistant(parsed.sessionTitleByAssistant);
         }
       }
-    } catch {}
-    finally {
+    } catch {} finally {
       setIsHydrated(true);
     }
   }, []);
@@ -547,7 +547,6 @@ export default function NoahCommandCenterPage() {
     sessionTitleByAssistant,
   ]);
 
-  // ★ 스크롤 제어: 스트리밍 중 강제 스크롤 차단 (독서 위치 완벽 고정)
   const handleChatScroll = () => {
     const container = chatScrollContainerRef.current;
     if (!container) return;
@@ -897,12 +896,11 @@ export default function NoahCommandCenterPage() {
     }));
   };
 
-  // ★ 드라이브 연결 URL 마크다운 오타 완벽 교정
   const handleConnectGoogleDrive = useCallback(() => {
     const currentUrl =
       typeof window !== 'undefined' && window.location?.href
         ? window.location.href
-        : 'https://noah.kotera.or.kr/';
+        : '[https://noah.kotera.or.kr/](https://noah.kotera.or.kr/)';
     const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(
       currentUrl
     )}&login_hint=${encodeURIComponent(TARGET_GOOGLE_EMAIL)}`;
@@ -1090,7 +1088,6 @@ export default function NoahCommandCenterPage() {
       ],
     }));
 
-    // 질문 직후에만 1회 부드럽게 스크롤 정렬
     setTimeout(() => {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, 50);
@@ -1269,7 +1266,6 @@ export default function NoahCommandCenterPage() {
           >
             {isManualSaving ? '저장 중...' : '💾 대화 저장하기'}
           </button>
-          {/* ★ 신설된 원클릭 GitHub 자동 패치 버튼 */}
           <button
             type="button"
             onClick={() => setIsPatchModalOpen(true)}
@@ -1299,7 +1295,6 @@ export default function NoahCommandCenterPage() {
       </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* 좌측 사이드바 */}
         <aside className="w-72 shrink-0 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3 overflow-hidden">
           <button
             type="button"
@@ -1439,7 +1434,6 @@ export default function NoahCommandCenterPage() {
           </div>
         </aside>
 
-        {/* 중앙 메인 대화 영역 */}
         <main
           onDragEnter={handleChatDragEnter}
           onDragOver={handleChatDragOver}
@@ -1497,7 +1491,6 @@ export default function NoahCommandCenterPage() {
             <span className="text-[10px] text-slate-500 truncate">세션 ID: {currentSessionId}</span>
           </div>
 
-          {/* ★ 스크롤 컨테이너 (사용자 스크롤 위치 보존 & 리스너 등록) */}
           <div
             ref={chatScrollContainerRef}
             onScroll={handleChatScroll}
@@ -1537,7 +1530,7 @@ export default function NoahCommandCenterPage() {
                         🗑 삭제
                       </button>
                     </div>
-                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
+                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
@@ -1562,7 +1555,6 @@ export default function NoahCommandCenterPage() {
             })}
             <div ref={messagesEndRef} />
 
-            {/* ★ 신설된 [↓ 맨 아래로] 플로팅 버튼 */}
             {showScrollBottomBtn && (
               <button
                 type="button"
@@ -1575,7 +1567,6 @@ export default function NoahCommandCenterPage() {
             )}
           </div>
 
-          {/* 입력창 + 파일 첨부 */}
           <div className="shrink-0 p-3 border-t border-slate-800 bg-slate-950">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
@@ -1713,12 +1704,15 @@ export default function NoahCommandCenterPage() {
         )}
       </div>
 
-{/* GitHub 자동 패치 전용 모달 */}
-      <NoahGithubPatchModal
-        isOpen={isPatchModalOpen}
-        onClose={() => setIsPatchModalOpen(false)}
+      {/* GitHub 자동 패치 전용 모달 */}
+      <NoahGithubPatchModal isOpen="{isPatchModalOpen}" onClose="{()"> setIsPatchModalOpen(false)}
         passcode={passcode}
       />
     </div>
   );
 }
+```[cite: 3]
+
+### 확인 사항
+* 혹시 `src/components/NoahGithubPatchModal.tsx` 쪽 `props` 타입이 다르다면(예: `passcode`를 안 받거나 이름이 다른 경우), 그 파일의 `props` 정의만 맞춰주시면 빌드가 통과됩니다[cite: 3].
+* 이 코드로 반영하신 뒤 재배포했을 때 빌드가 통과되는지 확인해 주십시오[cite: 3].
