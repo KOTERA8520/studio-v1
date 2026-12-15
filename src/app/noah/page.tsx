@@ -1324,11 +1324,11 @@ export default function NoahCommandCenterPage() {
               className="h-7 w-auto object-contain"
             />
           </a>
-          <div>
-            <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-2 flex-wrap">
-              협회장 집무실
+          <div className="min-w-0">
+            <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-1.5 truncate">
+              <span className="truncate">협회장 집무실</span>
               <span
-                className={`text-[10px] px-2 py-0.5 rounded font-mono border ${
+                className={`hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded font-mono border shrink-0 ${
                   engineMode === 'ultra'
                     ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
                     : 'bg-amber-950 text-amber-300 border-amber-600/60'
@@ -1629,8 +1629,8 @@ export default function NoahCommandCenterPage() {
             </div>
           )}
 
-          <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-4 py-2 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-3 py-1.5 md:px-4 md:py-2 flex items-center justify-between gap-2 text-xs overflow-x-auto">
+            <div className="flex items-center gap-1.5 md:gap-2 min-w-0 shrink-0">
               <span className="text-emerald-400 font-bold shrink-0">[{activeAssistant.name}]</span>
               <span className="text-slate-400 shrink-0">대화명:</span>
               {isEditingTitle ? (
