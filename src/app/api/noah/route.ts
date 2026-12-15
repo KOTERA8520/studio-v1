@@ -4,14 +4,17 @@ import { cookies } from 'next/headers';
 export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
-const NOAH_MODEL = 'gemini-4-hydrogen';
+const ULTRA_MODEL = 'gemini-4-hydrogen';
+const PRO_MODEL = 'gemini-3.8-flash';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
 const MAX_INLINE_BASE64_CHARS = 5_500_000;
 const MAX_TEXT_FILE_CHARS = 350_000;
+const MAX_HISTORY_MESSAGES = 16;
+const MAX_HISTORY_TEXT_CHARS = 45_000;
 
-const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
+const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503]);
 
 const BINARY_INLINE_MIME_TYPES = new Set([
   'image/png',
@@ -216,6 +219,8 @@ export async function POST(req: NextRequest) {
     }
 
     const persona = String(body?.persona || 'secretary');
+    const mode = String(body?.mode || 'ultra').trim().toLowerCase() === 'pro' ? 'pro' : 'ultra';
+    const selectedModel = mode === 'pro' ? PRO_MODEL : ULTRA_MODEL;
     const customSystemInstruction = String(body?.customSystemInstruction || '').trim();
     const finalSystemPrompt = customSystemInstruction || getDefaultPersonaPrompt(persona);
 
@@ -227,9 +232,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const lastIndex = messages.length - 1;
+    const recentRaw = messages.slice(-MAX_HISTORY_MESSAGES);
+    let historyStartIdx = Math.max(0, recentRaw.length - 1);
+    let accChars = 0;
+    for (let idx = recentRaw.length - 2; idx >= 0; idx--) {
+      const txtLen = typeof recentRaw[idx]?.text === 'string' ? recentRaw[idx].text.length : 0;
+      if (accChars + txtLen > MAX_HISTORY_TEXT_CHARS && idx < recentRaw.length - 2) {
+        break;
+      }
+      accChars += txtLen;
+      historyStartIdx = idx;
+    }
+    while (historyStartIdx < recentRaw.length - 1 && recentRaw[historyStartIdx]?.role === 'model') {
+      historyStartIdx++;
+    }
+    const trimmedMessages = recentRaw.slice(historyStartIdx);
+    const lastIndex = trimmedMessages.length - 1;
 
-    const contents = messages.map((m: any, idx: number) => {
+    const contents = trimmedMessages.map((m: any, idx: number) => {
       const parts: any[] = [];
       const rawText = typeof m?.text === 'string' ? m.text.trim() : '';
       if (rawText) {
@@ -291,7 +311,7 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    const streamPath = `v1beta/models/${encodeURIComponent(NOAH_MODEL)}:streamGenerateContent`;
+    const streamPath = `v1beta/models/${encodeURIComponent(selectedModel)}:streamGenerateContent`;
     const targetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
     const requestPayload = JSON.stringify({
       systemInstruction: { parts: [{ text: finalSystemPrompt }] },
@@ -332,7 +352,7 @@ export async function POST(req: NextRequest) {
 
         const errText = await candidateRes.text().catch(() => '');
         lastErrorStatus = candidateRes.status;
-        lastErrorMessage = `하이드로젠 엔진 오류 (HTTP ${candidateRes.status})`;
+        lastErrorMessage = `AI 엔진 오류 (HTTP ${candidateRes.status})`;
         lastErrorDetail = errText.slice(0, 1000);
 
         if (RETRYABLE_HTTP_STATUSES.has(candidateRes.status) && attempt < MAX_TRANSIENT_RETRIES) {
@@ -353,11 +373,11 @@ export async function POST(req: NextRequest) {
         const isTimeout = fetchErr?.name === 'AbortError';
         lastErrorStatus = isTimeout ? 504 : 502;
         lastErrorMessage = isTimeout
-          ? '하이드로젠 엔진 응답 시간 초과 (타임아웃)'
+          ? 'AI 엔진 응답 시간 초과 (타임아웃)'
           : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`;
         lastErrorDetail = '';
 
-        if (attempt < MAX_TRANSIENT_RETRIES) {
+        if (!isTimeout && attempt < MAX_TRANSIENT_RETRIES) {
           await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
           continue;
         }
