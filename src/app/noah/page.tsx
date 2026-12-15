@@ -457,6 +457,7 @@ export default function NoahCommandCenterPage() {
   const [instructionSavedNotice, setInstructionSavedNotice] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
   const [newAssistantName, setNewAssistantName] = useState('');
@@ -1300,8 +1301,16 @@ export default function NoahCommandCenterPage() {
 
   return (
     <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap z-20">
-        <div className="flex items-center gap-3">
+      <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-3 py-2 md:px-4 md:py-2.5 flex items-center justify-between gap-2 z-20">
+        <div className="flex items-center gap-2 md:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsMobileSidebarOpen((prev) => !prev)}
+            className="md:hidden p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-sm shrink-0"
+            title="사이드바 메뉴"
+          >
+            ☰
+          </button>
           <a
             href="https://noah.kotera.or.kr"
             target="_blank"
@@ -1367,7 +1376,7 @@ export default function NoahCommandCenterPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs flex-wrap">
+        <div className="hidden md:flex items-center gap-2 text-xs flex-wrap">
           {driveSyncNotice && (
             <span className="text-cyan-300 font-mono text-[11px] animate-pulse">
               {driveSyncNotice}
@@ -1418,8 +1427,18 @@ export default function NoahCommandCenterPage() {
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <aside className="w-72 shrink-0 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3 overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        {isMobileSidebarOpen && (
+          <div
+            onClick={() => setIsMobileSidebarOpen(false)}
+            className="fixed inset-0 bg-black/60 z-30 md:hidden backdrop-blur-sm"
+          />
+        )}
+        <aside
+          className={`fixed inset-y-0 left-0 z-40 w-72 md:static md:z-auto shrink-0 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3 overflow-hidden transition-transform duration-200 ease-in-out ${
+            isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+          }`}
+        >
           <button
             type="button"
             onClick={handleStartNewSessionForCurrentAssistant}
@@ -1512,6 +1531,43 @@ export default function NoahCommandCenterPage() {
                 );
               })}
             </div>
+          </div>
+
+          {/* 모바일 전용 빠른 관리 버튼들 */}
+          <div className="md:hidden flex flex-col gap-1.5 pt-2 border-t border-slate-800 shrink-0">
+            <div className="grid grid-cols-2 gap-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPatchModalOpen(true);
+                  setIsMobileSidebarOpen(false);
+                }}
+                className="p-1.5 rounded bg-emerald-900/60 border border-emerald-600/60 text-emerald-300 font-bold"
+              >
+                🔧 GitHub 패치
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  persistSessionToDrive('MANUAL');
+                  setIsMobileSidebarOpen(false);
+                }}
+                disabled={isManualSaving || isStreaming}
+                className="p-1.5 rounded bg-cyan-950 border border-cyan-700/60 text-cyan-300 font-bold"
+              >
+                💾 대화 저장
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                handleLockRoom();
+                setIsMobileSidebarOpen(false);
+              }}
+              className="w-full p-1.5 rounded bg-rose-950/60 border border-rose-800/60 text-rose-300 text-[11px] font-semibold"
+            >
+              🔒 집무실 잠금
+            </button>
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 pt-2 border-t border-slate-800">
@@ -1766,7 +1822,7 @@ export default function NoahCommandCenterPage() {
         </main>
 
         {isSysPanelOpen && (
-          <aside className="w-80 shrink-0 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3 overflow-y-auto">
+          <aside className="fixed inset-y-0 right-0 z-50 w-full sm:w-96 md:static md:z-auto md:w-80 shrink-0 border-l border-slate-800 bg-slate-950 p-4 flex flex-col gap-3 overflow-y-auto shadow-2xl md:shadow-none">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <h3 className="text-xs font-bold text-indigo-300">
                 ⚙️ {activeAssistant.name} 설정 & System Instructions
