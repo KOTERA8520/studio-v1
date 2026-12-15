@@ -466,6 +466,7 @@ export default function NoahCommandCenterPage() {
   const [isDragOverChat, setIsDragOverChat] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false);
+  const [engineMode, setEngineMode] = useState<'ultra' | 'pro'>('ultra');
 
   const [isDriveConnected, setIsDriveConnected] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
@@ -930,13 +931,37 @@ export default function NoahCommandCenterPage() {
   };
 
   const handleStartNewSessionForCurrentAssistant = () => {
+    const currentMsgs = messagesByAssistant[activeAssistant.id] || [];
+    let initialMsg = createWelcomeMessage(activeAssistant.name);
+
+    if (currentMsgs.length > 1) {
+      const recentSummary = currentMsgs
+        .slice(1)
+        .slice(-6)
+        .map((m) => {
+          const speaker = m.role === 'user' ? '협회장님' : activeAssistant.name;
+          const clean = (m.text || '').replace(/\s+/g, ' ').trim();
+          const snippet = clean.length > 260 ? `${clean.slice(0, 260)}...` : clean;
+          const att = m.attachments?.length
+            ? ` [첨부: ${m.attachments.map((a) => a.name).join(', ')}]`
+            : '';
+          return `- **${speaker}**: ${snippet || '(내용 없음)'}${att}`;
+        })
+        .join('\n');
+
+      initialMsg = {
+        ...initialMsg,
+        text: `${initialMsg.text}\n\n---\n### 📌 이전 대화 맥락 인계 (${currentSessionTitle})\n${recentSummary}\n\n> 위 맥락을 이어서 대기 중입니다. 계속 지시해 주십시오, 협회장님.`,
+      };
+    }
+
     const newSid = `session_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const defaultTitle = `${activeAssistant.name} 새 대화`;
     setSessionIdByAssistant((prev) => ({ ...prev, [activeAssistant.id]: newSid }));
     setSessionTitleByAssistant((prev) => ({ ...prev, [activeAssistant.id]: defaultTitle }));
     setMessagesByAssistant((prev) => ({
       ...prev,
-      [activeAssistant.id]: [createWelcomeMessage(activeAssistant.name)],
+      [activeAssistant.id]: [initialMsg],
     }));
   };
 
@@ -1151,6 +1176,7 @@ export default function NoahCommandCenterPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           passcode,
+          mode: engineMode,
           persona: targetAssistant.baseKey,
           customSystemInstruction: targetAssistant.instruction,
           messages: nextMessages.map((m) => ({
@@ -1163,6 +1189,11 @@ export default function NoahCommandCenterPage() {
 
       if (!res.ok) {
         const json: any = await res.json().catch(() => ({}));
+        if (res.status === 504) {
+          throw new Error(
+            'HTTP 504 (응답 시간 초과) — 상단 스위치를 [⚡ Pro]로 전환해 재시도해 보십시오.'
+          );
+        }
         throw new Error(json?.error || `HTTP ${res.status}`);
       }
 
@@ -1274,9 +1305,45 @@ export default function NoahCommandCenterPage() {
           <div>
             <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-2 flex-wrap">
               KOTERA 최고 전략 사령부
-              <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-700/60 px-2 py-0.5 rounded font-mono">
-                gemini-4-hydrogen (US Relay)
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded font-mono border ${
+                  engineMode === 'ultra'
+                    ? 'bg-emerald-950 text-emerald-300 border-emerald-700/60'
+                    : 'bg-amber-950 text-amber-300 border-amber-600/60'
+                }`}
+              >
+                {engineMode === 'ultra'
+                  ? 'gemini-4-hydrogen (Ultra)'
+                  : 'gemini-3.8-flash (Pro 고속)'}
               </span>
+              <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => setEngineMode('ultra')}
+                  className={`px-2 py-0.5 rounded font-bold transition ${
+                    engineMode === 'ultra'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="심층 추론·전략 보고용 (장문 시 504 주의)"
+                >
+                  🔥 Ultra
+                </button>
+                <button
+                  type="button"
+                  disabled={isStreaming}
+                  onClick={() => setEngineMode('pro')}
+                  className={`px-2 py-0.5 rounded font-bold transition ${
+                    engineMode === 'pro'
+                      ? 'bg-amber-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="초고속 응답·504 타임아웃 회피용"
+                >
+                  ⚡ Pro
+                </button>
+              </div>
               <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-2 py-0.5 rounded">
                 폴더: {DRIVE_FOLDER_LABEL}
               </span>
