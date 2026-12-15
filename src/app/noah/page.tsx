@@ -514,6 +514,20 @@ export default function NoahCommandCenterPage() {
   }, [inputMessage]);
 
   useEffect(() => {
+    if (!isHydrated || !isAuthorized) return;
+    const timer = setTimeout(() => {
+      const container = chatScrollContainerRef.current;
+      if (container) {
+        container.scrollTop = container.scrollHeight;
+      } else {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      }
+      setShowScrollBottomBtn(false);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [isHydrated, isAuthorized, activeAssistantId, currentSessionId]);
+
+  useEffect(() => {
     try {
       const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
       if (raw) {
@@ -644,6 +658,15 @@ export default function NoahCommandCenterPage() {
 
           setDriveSyncNotice(`✓ ${DRIVE_FOLDER_LABEL} 불러오기 완료`);
           setTimeout(() => setDriveSyncNotice(''), 2200);
+          setTimeout(() => {
+            const container = chatScrollContainerRef.current;
+            if (container) {
+              container.scrollTop = container.scrollHeight;
+            } else {
+              messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+            }
+            setShowScrollBottomBtn(false);
+          }, 100);
         } else if (!silent) {
           setDriveSyncNotice('불러오기 실패');
           setTimeout(() => setDriveSyncNotice(''), 2000);
