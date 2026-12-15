@@ -1316,16 +1316,16 @@ export default function NoahCommandCenterPage() {
             target="_blank"
             rel="noopener noreferrer"
             title="한국기술개발협회(KOTERA) 바로가기"
-            className="shrink-0 bg-white/95 rounded px-1.5 py-0.5 hover:opacity-90 transition"
+            className="shrink-0 bg-white/95 rounded px-1 py-0.5 sm:px-1.5 hover:opacity-90 transition"
           >
             <img
               src="https://kotera.or.kr/logo.jpg"
               alt="한국기술개발협회 로고"
-              className="h-7 w-auto object-contain"
+              className="h-5 sm:h-7 w-auto object-contain"
             />
           </a>
           <div className="min-w-0">
-            <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-1.5 truncate">
+            <h1 className="text-xs sm:text-sm font-bold text-emerald-400 flex items-center gap-1.5 truncate">
               <span className="truncate">협회장 집무실</span>
               <span
                 className={`hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded font-mono border shrink-0 ${
@@ -1366,12 +1366,12 @@ export default function NoahCommandCenterPage() {
                   ⚡ Pro
                 </button>
               </div>
-              <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-2 py-0.5 rounded">
+              <span className="hidden md:inline-block text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-2 py-0.5 rounded shrink-0">
                 폴더: {DRIVE_FOLDER_LABEL}
               </span>
             </h1>
-            <p className="text-[11px] text-slate-400">
-              noah.kotera.or.kr · 현재 담당: {activeAssistant.name}
+            <p className="text-[11px] text-slate-400 truncate">
+              <span className="hidden sm:inline">noah.kotera.or.kr · </span>현재 담당: {activeAssistant.name}
             </p>
           </div>
         </div>
@@ -1674,25 +1674,25 @@ export default function NoahCommandCenterPage() {
           <div
             ref={chatScrollContainerRef}
             onScroll={handleChatScroll}
-            className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 relative"
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 space-y-3 sm:space-y-4 relative"
           >
             {messages.map((m) => {
               const isModel = m.role === 'model';
               return (
                 <div
                   key={m.id}
-                  className={`flex gap-3 group ${isModel ? 'items-start' : 'items-start justify-end'}`}
+                  className={`flex gap-2 sm:gap-3 group min-w-0 ${isModel ? 'items-start' : 'items-start justify-end'}`}
                 >
                   {isModel && (
-                    <div className="w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 flex items-center justify-center text-sm shrink-0 mt-0.5">
+                    <div className="hidden sm:flex w-8 h-8 rounded-lg bg-emerald-950 border border-emerald-500/60 items-center justify-center text-sm shrink-0 mt-0.5">
                       🏛️
                     </div>
                   )}
                   <div
-                    className={`max-w-4xl rounded-xl p-3.5 text-xs sm:text-sm leading-relaxed relative ${
+                    className={`max-w-4xl rounded-xl p-3 sm:p-3.5 text-xs sm:text-sm leading-relaxed relative min-w-0 break-words ${
                       isModel
-                        ? 'bg-slate-950 border border-slate-800 text-slate-200 flex-1'
-                        : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap'
+                        ? 'bg-slate-950 border border-slate-800 text-slate-200 flex-1 overflow-x-hidden max-md:[&_table]:block max-md:[&_table]:max-w-full max-md:[&_table]:overflow-x-auto max-md:[&_th]:whitespace-nowrap max-md:[&_td]:min-w-[90px] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_a]:break-all'
+                        : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap max-w-[88%] sm:max-w-2xl'
                     }`}
                   >
                     <div className="flex items-center justify-end mb-1">
@@ -1806,9 +1806,9 @@ export default function NoahCommandCenterPage() {
                     handleSendMessage();
                   }
                 }}
-                placeholder={`${activeAssistant.name}에게 지시하실 내용을 입력하세요 (Enter 전송 · Shift+Enter 줄바꿈 · Ctrl+V 붙여넣기 · 드래그앤드롭 가능)...`}
+                placeholder={`${activeAssistant.name}에게 지시할 내용 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 파일 첨부 가능)`}
                 disabled={isStreaming}
-                className="flex-1 bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 resize-none focus:outline-none py-1.5 max-h-40 leading-relaxed"
+                className="flex-1 bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 resize-none focus:outline-none py-1.5 min-h-[44px] sm:min-h-[36px] max-h-40 leading-relaxed"
               />
               <button
                 type="submit"
