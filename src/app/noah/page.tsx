@@ -1530,7 +1530,7 @@ export default function NoahCommandCenterPage() {
                         🗑 삭제
                       </button>
                     </div>
-                    {isModel ? <RichMarkdownRenderer content="{m.text}"/> : m.text}
+                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
@@ -1705,9 +1705,11 @@ export default function NoahCommandCenterPage() {
       </div>
 
       {/* GitHub 자동 패치 전용 모달 */}
-      <NoahGithubPatchModal isOpen="{isPatchModalOpen}" onClose="{()"> setIsPatchModalOpen(false)}
-        passcode={passcode}
-      />
+      <NoahGithubPatchModal
+  isOpen={isPatchModalOpen}
+  onClose={() => setIsPatchModalOpen(false)}
+  passcode={passcode}
+/>
     </div>
   );
 }
