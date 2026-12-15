@@ -1713,6 +1713,4 @@ export default function NoahCommandCenterPage() {
     </div>
   );
 }
-```[cite: 3]
 
-이 코드로 교체해 디플로이해 보시고, 혹시 다른 줄에서 오류가 잡히면 바로 그 로그를 보여주십시오.
