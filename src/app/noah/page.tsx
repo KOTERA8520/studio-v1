@@ -251,21 +251,42 @@ function RichMarkdownRenderer({ content }: { content: string }) {
       blocks.push(
         <div
           key={`blk_${blockKey++}`}
-          className="my-3 rounded-xl overflow-hidden border border-slate-700 bg-[#090d16] shadow-lg"
+          className="my-3 rounded-xl overflow-hidden border border-cyan-500/50 bg-[#050a14] shadow-[0_0_20px_rgba(6,182,212,0.16)] ring-1 ring-emerald-500/20"
         >
-          <div className="flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px]">
-            <span className="font-mono font-semibold text-cyan-300 uppercase">{lang}</span>
+          <div className="flex items-center justify-between px-3.5 py-2 bg-gradient-to-r from-[#0b1324] via-[#0e1a2f] to-[#0b1324] border-b border-cyan-500/30 text-[11px]">
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-rose-500/80" />
+                <span className="w-2 h-2 rounded-full bg-amber-400/80" />
+                <span className="w-2 h-2 rounded-full bg-emerald-400/80" />
+              </span>
+              <span className="ml-1 px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 font-mono font-bold text-cyan-300 uppercase tracking-wider shadow-[0_0_8px_rgba(34,211,238,0.25)]">
+                {lang}
+              </span>
+              <span className="text-[10px] text-slate-400 font-mono">{codeLines.length} lines</span>
+            </div>
             <button
               type="button"
               onClick={() => copyPlainText(codeStr, notifyCopy)}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-[11px] font-semibold transition"
+              className="px-2.5 py-1 rounded-md bg-emerald-950/70 hover:bg-emerald-900/90 text-emerald-300 border border-emerald-500/50 text-[11px] font-semibold transition shadow-[0_0_10px_rgba(16,185,129,0.2)]"
             >
               📋 코드 복사
             </button>
           </div>
-          <pre className="p-3.5 overflow-x-auto text-xs leading-relaxed font-mono text-emerald-200 whitespace-pre">
-            <code>{codeStr}</code>
-          </pre>
+          <div className="overflow-x-auto p-3 bg-[#040811] font-mono text-xs leading-relaxed">
+            <table className="w-full border-collapse">
+              <tbody>
+                {(codeLines.length > 0 ? codeLines : ['']).map((cl, idx) => (
+                  <tr key={idx} className="hover:bg-cyan-950/30 transition-colors">
+                    <td className="select-none pr-3.5 text-right text-[10px] text-cyan-700/80 align-top w-8 border-r border-slate-800/70">
+                      {idx + 1}
+                    </td>
+                    <td className="pl-3.5 whitespace-pre text-emerald-200">{cl || ' '}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       );
       continue;
