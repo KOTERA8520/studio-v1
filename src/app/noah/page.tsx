@@ -1302,10 +1302,22 @@ export default function NoahCommandCenterPage() {
     <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
       <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap z-20">
         <div className="flex items-center gap-3">
-          <span className="text-xl">🏛️</span>
+          <a
+            href="https://noah.kotera.or.kr"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="한국기술개발협회(KOTERA) 바로가기"
+            className="shrink-0 bg-white/95 rounded px-1.5 py-0.5 hover:opacity-90 transition"
+          >
+            <img
+              src="/noah_kotera_logo.png"
+              alt="한국기술개발협회 로고"
+              className="h-6 w-auto object-contain"
+            />
+          </a>
           <div>
             <h1 className="text-sm font-bold text-emerald-400 flex items-center gap-2 flex-wrap">
-              KOTERA 최고 전략 사령부
+              협회장 집무실
               <span
                 className={`text-[10px] px-2 py-0.5 rounded font-mono border ${
                   engineMode === 'ultra'
