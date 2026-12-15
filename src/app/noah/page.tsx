@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
 
 interface ChatAttachment {
   name: string;
@@ -433,6 +434,7 @@ export default function NoahCommandCenterPage() {
   const [draftInstruction, setDraftInstruction] = useState(INITIAL_ASSISTANTS[0].instruction);
   const [instructionSavedNotice, setInstructionSavedNotice] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
+  const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
   const [newAssistantName, setNewAssistantName] = useState('');
@@ -442,7 +444,8 @@ export default function NoahCommandCenterPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDragOverChat, setIsDragOverChat] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [isDraggingOver, setIsDraggingOver] = useState(false); // ← 이 1줄 추가
+  const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false);
+
   const [isDriveConnected, setIsDriveConnected] = useState(false);
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -450,6 +453,7 @@ export default function NoahCommandCenterPage() {
   const [isManualSaving, setIsManualSaving] = useState(false);
   const [driveSyncNotice, setDriveSyncNotice] = useState('');
 
+  const chatScrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -544,11 +548,17 @@ export default function NoahCommandCenterPage() {
     sessionTitleByAssistant,
   ]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({
-      behavior: isStreaming ? 'auto' : 'smooth',
-    });
-  }, [messages, isStreaming]);
+  // ★ 스크롤 제어: 스트리밍 중 강제 스크롤 차단 (독서 위치 완벽 고정)
+  const handleChatScroll = () => {
+    const container = chatScrollContainerRef.current;
+    if (!container) return;
+    const distanceToBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    setShowScrollBottomBtn(distanceToBottom > 180);
+  };
+
+  const scrollToBottomSmooth = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   const handleDeleteSingleMessage = (messageId: string) => {
     if (isStreaming) return;
@@ -888,11 +898,12 @@ export default function NoahCommandCenterPage() {
     }));
   };
 
+  // ★ 드라이브 연결 URL 마크다운 오타 완벽 교정
   const handleConnectGoogleDrive = useCallback(() => {
     const currentUrl =
       typeof window !== 'undefined' && window.location?.href
         ? window.location.href
-        : '[https://noah.kotera.or.kr/](https://noah.kotera.or.kr/)';
+        : 'https://noah.kotera.or.kr/';
     const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(
       currentUrl
     )}&login_hint=${encodeURIComponent(TARGET_GOOGLE_EMAIL)}`;
@@ -986,7 +997,6 @@ export default function NoahCommandCenterPage() {
 
     if (pastedFiles.length > 0) {
       const now = Date.now();
-      // 동일 이벤트 버블링/중복 호출 방어
       if (now - lastPasteTimeRef.current < 150) {
         e.preventDefault();
         e.stopPropagation();
@@ -1080,6 +1090,11 @@ export default function NoahCommandCenterPage() {
         { id: modelMsgId, role: 'model', text: '' },
       ],
     }));
+
+    // 질문 직후에만 1회 부드럽게 스크롤 정렬
+    setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 50);
 
     const flushMessageText = (textToRender: string) => {
       setMessagesByAssistant((prev) => ({
@@ -1255,6 +1270,14 @@ export default function NoahCommandCenterPage() {
           >
             {isManualSaving ? '저장 중...' : '💾 대화 저장하기'}
           </button>
+          {/* ★ 신설된 원클릭 GitHub 자동 패치 버튼 */}
+          <button
+            type="button"
+            onClick={() => setIsPatchModalOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-400/60 text-xs font-bold transition shadow"
+          >
+            🔧 GitHub 자동 패치
+          </button>
           <button
             type="button"
             onClick={() => setIsSysPanelOpen((prev) => !prev)}
@@ -1277,6 +1300,7 @@ export default function NoahCommandCenterPage() {
       </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* 좌측 사이드바 */}
         <aside className="w-72 shrink-0 border-r border-slate-800 bg-slate-950 p-3 flex flex-col gap-3 overflow-hidden">
           <button
             type="button"
@@ -1416,6 +1440,7 @@ export default function NoahCommandCenterPage() {
           </div>
         </aside>
 
+        {/* 중앙 메인 대화 영역 */}
         <main
           onDragEnter={handleChatDragEnter}
           onDragOver={handleChatDragOver}
@@ -1473,7 +1498,12 @@ export default function NoahCommandCenterPage() {
             <span className="text-[10px] text-slate-500 truncate">세션 ID: {currentSessionId}</span>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+          {/* ★ 스크롤 컨테이너 (사용자 스크롤 위치 보존 & 리스너 등록) */}
+          <div
+            ref={chatScrollContainerRef}
+            onScroll={handleChatScroll}
+            className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 relative"
+          >
             {messages.map((m) => {
               const isModel = m.role === 'model';
               return (
@@ -1508,7 +1538,7 @@ export default function NoahCommandCenterPage() {
                         🗑 삭제
                       </button>
                     </div>
-                    {isModel ? <RichMarkdownRenderer content={m.text}/> : m.text}
+                    {isModel ? <RichMarkdownRenderer content={m.text} /> : m.text}
                     {m.attachments && m.attachments.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-white/20 flex flex-wrap gap-2">
                         {m.attachments.map((att, idx) => (
@@ -1532,8 +1562,21 @@ export default function NoahCommandCenterPage() {
               );
             })}
             <div ref={messagesEndRef} />
+
+            {/* ★ 신설된 [↓ 맨 아래로] 플로팅 버튼 */}
+            {showScrollBottomBtn && (
+              <button
+                type="button"
+                onClick={scrollToBottomSmooth}
+                className="fixed bottom-24 right-8 z-30 p-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xl border border-emerald-400 text-xs font-bold transition flex items-center gap-1.5 animate-bounce"
+                title="맨 아래로 스크롤"
+              >
+                <span>↓</span> 맨 아래로
+              </button>
+            )}
           </div>
 
+          {/* 입력창 + 파일 첨부 */}
           <div className="shrink-0 p-3 border-t border-slate-800 bg-slate-950">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
@@ -1586,6 +1629,7 @@ export default function NoahCommandCenterPage() {
                 rows={1}
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
+                onPaste={handlePasteImage}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -1669,6 +1713,13 @@ export default function NoahCommandCenterPage() {
           </aside>
         )}
       </div>
+
+      {/* GitHub 자동 패치 전용 모달 */}
+      <NoahGithubPatchModal
+        isOpen={isPatchModalOpen}
+        onClose={() => setIsPatchModalOpen(false)}
+        passcode={passcode}
+      />
     </div>
   );
 }
