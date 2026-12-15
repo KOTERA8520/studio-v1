@@ -1310,9 +1310,9 @@ export default function NoahCommandCenterPage() {
             className="shrink-0 bg-white/95 rounded px-1.5 py-0.5 hover:opacity-90 transition"
           >
             <img
-              src="/noah_kotera_logo.png"
+              src="https://kotera.or.kr/logo.jpg"
               alt="한국기술개발협회 로고"
-              className="h-6 w-auto object-contain"
+              className="h-7 w-auto object-contain"
             />
           </a>
           <div>
