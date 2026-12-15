@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
 
 interface ChatAttachment {
   name: string;
@@ -1715,7 +1714,6 @@ export default function NoahCommandCenterPage() {
       </div>
 
       {/* GitHub 자동 패치 전용 모달 */}
-      <NoahGithubPatchModal
         isOpen={isPatchModalOpen}
         onClose={() => setIsPatchModalOpen(false)}
         passcode={passcode}
