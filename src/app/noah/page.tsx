@@ -1713,6 +1713,4 @@ export default function NoahCommandCenterPage() {
 }
 ```[cite: 3]
 
-### 확인 사항
-* 혹시 `src/components/NoahGithubPatchModal.tsx` 쪽 `props` 타입이 다르다면(예: `passcode`를 안 받거나 이름이 다른 경우), 그 파일의 `props` 정의만 맞춰주시면 빌드가 통과됩니다[cite: 3].
-* 이 코드로 반영하신 뒤 재배포했을 때 빌드가 통과되는지 확인해 주십시오[cite: 3].
+이 코드로 교체하신 뒤 다시 디플로이해 보시고, 혹시 다른 줄에서 에러가 나오면 바로 알려주십시오.
