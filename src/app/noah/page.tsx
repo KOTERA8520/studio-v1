@@ -953,7 +953,7 @@ export default function NoahCommandCenterPage() {
       recentExchanges.forEach((m) => {
         const speaker = m.role === 'user' ? '👑 협회장님 지시' : `💼 ${activeAssistant.name} 보고`;
         const clean = (m.text || '').replace(/[\r\n]+/g, ' ').trim();
-        const snippet = clean.length > 180 ? `${clean.slice(0, 180)}...` : clean;
+        const snippet = clean.length > 800 ? `${clean.slice(0, 800)}...` : clean;
         const att = m.attachments?.length ? ` 📎 [첨부 ${m.attachments.length}건]` : '';
         lines.push(`- **${speaker}**: ${snippet}${att}`);
       });
@@ -1191,10 +1191,12 @@ export default function NoahCommandCenterPage() {
           mode: engineMode,
           persona: targetAssistant.baseKey,
           customSystemInstruction: targetAssistant.instruction,
-          messages: nextMessages.map((m) => ({
+          messages: nextMessages.map((m, mIdx) => ({
             role: m.role,
-            text: m.text,
-            attachments: m.attachments,
+            text:
+              mIdx < nextMessages.length - 1 && m.attachments?.length
+                ? `${m.text}\n[이전 첨부파일: ${m.attachments.map((a) => a.name).join(', ')}]`: m.text,
+            attachments: mIdx === nextMessages.length - 1 ? m.attachments : undefined,
           })),
         }),
       });
@@ -1206,7 +1208,8 @@ export default function NoahCommandCenterPage() {
             'HTTP 504 (응답 시간 초과) — 상단 스위치를 [⚡ Pro]로 전환해 재시도해 보십시오.'
           );
         }
-        throw new Error(json?.error || `HTTP ${res.status}`);
+        const detailSnippet = json?.detail ? `\n상세: ${String(json.detail).slice(0, 300)}` : '';
+        throw new Error(`${json?.error || `HTTP ${res.status}`}${detailSnippet}`);
       }
 
       const reader = res.body?.getReader();
