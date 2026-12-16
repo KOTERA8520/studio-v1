@@ -282,6 +282,10 @@ export async function POST(req: NextRequest) {
     const customSystemInstruction = String(body?.customSystemInstruction || '').trim();
     const finalSystemPrompt = customSystemInstruction || getDefaultPersonaPrompt(persona);
 
+    const isExplicitNewChat = Boolean(body?.isNewChat);
+    const isSingleTurn = messages.length <= 1;
+    const isNewConversation = isExplicitNewChat || isSingleTurn;
+
     const apiKeys = collectServerApiKeys();
     if (apiKeys.length === 0) {
       return NextResponse.json(
@@ -319,6 +323,23 @@ export async function POST(req: NextRequest) {
     const ghBranch = readServerEnv(['GITHUB_BRANCH']) || 'main';
     const latestUserMsg = trimmedMessages[lastIndex];
     const autoFetchedGitFiles: { name: string; content: string }[] = [];
+    let deepDiveMasterDbContent = '';
+
+    if (isNewConversation && ghToken && ghOwner && ghRepo) {
+      const masterCandidates = [
+        'DEEPDIVE_MASTER_DB.md',
+        'docs/DEEPDIVE_MASTER_DB.md',
+        '.deepdive/DEEPDIVE_MASTER_DB.md',
+        'data/DEEPDIVE_MASTER_DB.md'
+      ];
+      for (const masterPath of masterCandidates) {
+        const fetchedMaster = await fetchGitHubFile(ghOwner, ghRepo, ghBranch, masterPath, ghToken);
+        if (fetchedMaster) {
+          deepDiveMasterDbContent = fetchedMaster;
+          break;
+        }
+      }
+    }
 
     if (ghToken && ghOwner && ghRepo && latestUserMsg?.role !== 'model' && typeof latestUserMsg?.text === 'string') {
       const detectedPaths = extractReferencedFilePaths(latestUserMsg.text);
@@ -340,6 +361,11 @@ export async function POST(req: NextRequest) {
 
     const contents = trimmedMessages.map((m: any, idx: number) => {
       const parts: any[] = [];
+      if (idx === 0 && deepDiveMasterDbContent) {
+        parts.push({
+          text: `[사단법인 한국기술개발협회 딥다이브 마스터 DB]\n아래 데이터는 시스템에 영구 보존된 최우선 의사결정 및 과제 마스터 DB입니다. 모든 응답 시 본 DB의 지침과 사실관계를 최우선 기준으로 준용하십시오.\n\n${deepDiveMasterDbContent}\n`,
+        });
+      }
       if (idx === 0 && handoverContextText) {
         parts.push({ text: `[이전 대화방 인수인계 맥락]\n${handoverContextText}\n` });
       }
