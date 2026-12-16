@@ -96,21 +96,29 @@ function cleanToken(raw: unknown): string {
   return text.replace(/[\r\n\t\s"'`]/g, '').trim();
 }
 
-async function fetchGitHubFile(filePath: string, token: string, repo: string): Promise<string | null> {
+async function fetchGitHubFile(
+  owner: string,
+  repo: string,
+  branch: string,
+  filePath: string,
+  token: string
+): Promise<string | null> {
   try {
-    if (!token || !repo || !filePath) return null;
+    if (!token || !owner || !repo || !filePath) return null;
     const cleanPath = filePath.replace(/^\/+/, '');
-    const url = `https://api.github.com/repos/${repo}/contents/${cleanPath}`;
+    const encodedPath = cleanPath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+    const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
     const res = await fetch(url, {
       headers: {
         Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github.v3+json',
-        'User-Agent': 'KOTERA-Chairman-Assistant',
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'KOTERA-Noah-Command',
       },
     });
     if (!res.ok) return null;
     const data: any = await res.json();
-    if (data && data.encoding === 'base64' && typeof data.content === 'string') {
+    if (data && typeof data.content === 'string') {
       return decodeBase64Utf8(data.content);
     }
     return null;
@@ -294,14 +302,17 @@ export async function POST(req: NextRequest) {
     const lastIndex = trimmedMessages.length - 1;
 
     const ghToken = readServerEnv(['GITHUB_TOKEN', 'GITHUB_PAT', 'GH_TOKEN', 'GITHUB_PERSONAL_ACCESS_TOKEN']);
-    const ghRepo = readServerEnv(['GITHUB_REPO', 'REPO_NAME', 'GITHUB_REPOSITORY', 'NEXT_PUBLIC_GITHUB_REPO']) || 'KOTERA8520/studio-v1';
+    const ghOwner = readServerEnv(['GITHUB_OWNER']) || 'KOTERA8520';
+    const rawRepo = readServerEnv(['GITHUB_REPO', 'REPO_NAME', 'GITHUB_REPOSITORY', 'NEXT_PUBLIC_GITHUB_REPO']) || 'studio-v1';
+    const ghRepo = rawRepo.includes('/') ? rawRepo.split('/')[1] : rawRepo;
+    const ghBranch = readServerEnv(['GITHUB_BRANCH']) || 'main';
     const latestUserMsg = trimmedMessages[lastIndex];
     const autoFetchedGitFiles: { name: string; content: string }[] = [];
 
-    if (ghToken && ghRepo && latestUserMsg?.role !== 'model' && typeof latestUserMsg?.text === 'string') {
+    if (ghToken && ghOwner && ghRepo && latestUserMsg?.role !== 'model' && typeof latestUserMsg?.text === 'string') {
       const detectedPaths = extractReferencedFilePaths(latestUserMsg.text);
-      for (const fp of detectedPaths.slice(0, 3)) {
-        const fetchedContent = await fetchGitHubFile(fp, ghToken, ghRepo);
+      for (const fp of detectedPaths.slice(0, 4)) {
+        const fetchedContent = await fetchGitHubFile(ghOwner, ghRepo, ghBranch, fp, ghToken);
         if (fetchedContent) {
           autoFetchedGitFiles.push({ name: fp, content: fetchedContent });
         }
