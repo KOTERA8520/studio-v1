@@ -1896,13 +1896,10 @@ export default function NoahCommandCenterPage() {
 
       {/* GitHub 자동 패치 전용 모달 */}
       <NoahGithubPatchModal
-  isOpen={isPatchModalOpen}
-  onClose={() => setIsPatchModalOpen(false)}
-  passcode={passcode}
-  onSendToChat={(targetPath) => {
-    setInputMessage(`[참조 파일: ${targetPath}] 이 파일에 대한 검토를 진행해 주십시오.`);
-  }}
-/>
+        isOpen={isPatchModalOpen}
+        onClose={() => setIsPatchModalOpen(false)}
+        passcode={passcode}
+      />
     </div>
   );
 }
