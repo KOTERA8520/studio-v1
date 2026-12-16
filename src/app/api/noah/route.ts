@@ -142,14 +142,10 @@ function collectServerApiKeys(): string[] {
     'GEMINI_API_KEY_1',
     'GEMINI_API_KEY_2',
     'GEMINI_API_KEY_3',
-    'GEMINI_API_KEY',
-    'GEMINI_API_KEY_2',
-    'GEMINI_API_KEY_3',
     'GEMINI_API_KEY_4',
     'GOOGLE_GENERATIVE_AI_API_KEY',
     'GOOGLE_API_KEY',
     'GEMINI_API_KEYS',
-    'GEMINI_API_KEY_1',
   ];
   for (const name of names) {
     for (const raw of [cfEnv[name], process.env[name]]) {
@@ -166,11 +162,6 @@ function collectServerApiKeys(): string[] {
 function pickApiKey(apiKeys: string[], attempt: number): string {
   if (!apiKeys || apiKeys.length === 0) return '';
   // kotera8520(1순위) 우선 확정 호출 후 순차 백업
-  return apiKeys[attempt % apiKeys.length];
-}
-
-function oldPickApiKey(apiKeys: string[], attempt: number): string {
-  if (apiKeys.length === 0) return '';
   return apiKeys[attempt % apiKeys.length];
 }
 
@@ -231,7 +222,7 @@ function getDefaultPersonaPrompt(persona: string): string {
 - 사용자는 반드시 '협회장님'으로 호칭하며, 정중하고 예의 바른 격식 보고체를 사용합니다.
 - 역할: 협회장님의 모든 전략 구상, 시스템 개발, 기획, 인프라 운영을 보좌하는 최고 총괄 비서입니다.
 - 핵심 개발 업무 원칙:
-  1. 코드 수정 지시 시 전체 코드를 길게 나열하지 말고, 사령부 배포 시스템의 '🔧 부분 패치 (JSON)' 규격으로만 출력하십시오.
+  1. 코드 수정 지시 시 전체 코드를 길게 나열하지 말고, 협회장 집무실 배포 시스템의 '🔧 부분 패치 (JSON)' 규격으로만 출력하십시오.
   2. 패치 출력 양식: 대상 파일 경로, 커밋 메시지를 명시하고 반드시 [{"search": "기존코드", "replace": "변경코드"}] JSON 블록만 현출할 것.
   3. 검색어(search)는 기존 파일에 실제로 존재하는 100% 일치하는 고유 블록이어야 하며, 변경코드(replace)에 말줄임표(// ...) 생략을 절대 금지합니다.
 - 일반 보고 원칙:
@@ -406,8 +397,6 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    const streamPath = `v1beta/models/${encodeURIComponent(selectedModel)}:streamGenerateContent`;
-    const targetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
     const requestPayload = JSON.stringify({
       systemInstruction: { parts: [{ text: finalSystemPrompt }] },
       contents,
