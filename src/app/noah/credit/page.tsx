@@ -44,12 +44,12 @@ export default function NoahCreditDashboard() {
         fetch(proxyUrl + encodeURIComponent(usageUrl), { headers })
       ]);
 
-      const subData = await subRes.json();
-      const usageData = await usageRes.json();
+      const subData: any = await subRes.json();
+      const usageData: any = await usageRes.json();
 
       if (subRes.ok && usageRes.ok) {
-        const hardLimit = subData.hard_limit_usd || 0;
-        const total = (usageData.total_usage || 0) / 100;
+        const hardLimit = (subData && subData.hard_limit_usd) || 0;
+        const total = ((usageData && usageData.total_usage) || 0) / 100;
         const remaining = Math.max(0, hardLimit - total);
 
         setTotalUsage(`$${total.toFixed(2)}`);
@@ -59,7 +59,7 @@ export default function NoahCreditDashboard() {
         // 프로젝트 키(v1 규격) 유효성 간이 검증
         const verifyRes = await fetch(proxyUrl + encodeURIComponent("https://api.openai.com/v1/models"), { headers });
         if (verifyRes.ok) {
-          setStatus("상태: API 키 활성화 확인됨 (프로젝트 단위 키는 실시간 한도 조회가 제한될 수 있습니다).");
+          setStatus("상태: API 키 활성화 확인됨 (프로젝트 키는 실시간 한도 조회가 제한될 수 있습니다).");
         } else {
           setStatus("상태: 유효하지 않은 API 키이거나 만료되었습니다.");
         }
