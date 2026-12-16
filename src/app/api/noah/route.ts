@@ -261,7 +261,7 @@ export async function POST(req: NextRequest) {
         parts.push({ text: rawText });
       }
 
-      if (idx === lastIndex && Array.isArray(m?.attachments)) {
+      if (Array.isArray(m?.attachments) && m.attachments.length > 0) {
         for (const att of m.attachments) {
           const fileName = String(att?.name || '첨부파일');
           const mime = normalizeMime(att?.mimeType || '');
@@ -305,9 +305,6 @@ export async function POST(req: NextRequest) {
             text: `[미지원 바이너리 첨부 '${fileName}' (${mime || 'unknown'}): 이미지·PDF·텍스트/코드 파일만 직접 분석 가능합니다.]`,
           });
         }
-      } else if (idx < lastIndex && Array.isArray(m?.attachments) && m.attachments.length > 0) {
-        const names = m.attachments.map((a: any) => a?.name || '첨부파일').join(', ');
-        parts.push({ text: `[이전 첨부 참조: ${names}]` });
       }
 
       return {
@@ -328,18 +325,27 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    let currentModel = selectedModel;
     let upstreamRes: Response | null = null;
     let lastErrorStatus = 502;
     let lastErrorMessage = '릴레이 통신 오류';
     let lastErrorDetail = '';
 
-    for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
+    const maxAttempts = MAX_TRANSIENT_RETRIES + (selectedModel === ULTRA_MODEL ? 1 : 0);
+
+    for (let attempt = 0; attempt <= maxAttempts; attempt++) {
+      if (attempt > 0 && currentModel === ULTRA_MODEL) {
+        currentModel = PRO_MODEL;
+      }
+
+      const streamPath = `v1beta/models/${encodeURIComponent(currentModel)}:streamGenerateContent`;
+      const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 45_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
-        const candidateRes = await fetch(targetUrl, {
+        const candidateRes = await fetch(currentTargetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -360,7 +366,13 @@ export async function POST(req: NextRequest) {
         lastErrorMessage = `AI 엔진 오류 (HTTP ${candidateRes.status})`;
         lastErrorDetail = errText.slice(0, 1000);
 
-        if (RETRYABLE_HTTP_STATUSES.has(candidateRes.status) && attempt < MAX_TRANSIENT_RETRIES) {
+        if (currentModel === ULTRA_MODEL && (candidateRes.status === 504 || candidateRes.status === 503 || candidateRes.status === 502)) {
+          currentModel = PRO_MODEL;
+          await sleep(500);
+          continue;
+        }
+
+        if (RETRYABLE_HTTP_STATUSES.has(candidateRes.status) && attempt < maxAttempts) {
           await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
           continue;
         }
@@ -382,7 +394,13 @@ export async function POST(req: NextRequest) {
           : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`;
         lastErrorDetail = '';
 
-        if (!isTimeout && attempt < MAX_TRANSIENT_RETRIES) {
+        if (currentModel === ULTRA_MODEL) {
+          currentModel = PRO_MODEL;
+          await sleep(500);
+          continue;
+        }
+
+        if (!isTimeout && attempt < maxAttempts) {
           await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
           continue;
         }
