@@ -939,23 +939,31 @@ export default function NoahCommandCenterPage() {
     let initialMsg = createWelcomeMessage(activeAssistant.name);
 
     if (currentMsgs.length > 1) {
-      const recentSummary = currentMsgs
-        .slice(1)
-        .slice(-6)
-        .map((m) => {
-          const speaker = m.role === 'user' ? '협회장님' : activeAssistant.name;
-          const clean = (m.text || '').replace(/\s+/g, ' ').trim();
-          const snippet = clean.length > 260 ? `${clean.slice(0, 260)}...` : clean;
-          const att = m.attachments?.length
-            ? ` [첨부: ${m.attachments.map((a) => a.name).join(', ')}]`
-            : '';
-          return `- **${speaker}**: ${snippet || '(내용 없음)'}${att}`;
-        })
-        .join('\n');
+      const meaningfulMsgs = currentMsgs.filter((m) => m.text && !m.text.startsWith('사단법인 한국기술개발협회 협회장님, 안녕하십니까.'));
+      const recentExchanges = meaningfulMsgs.slice(-8);
+      const lines: string[] = [];
+      lines.push(`### 🏛️ [업무 인수인계 보고] 직전 집무 세션 핵심 요약`);
+      lines.push(`| 구분 | 내용 |`);
+      lines.push(`| :--- | :--- |`);
+      lines.push(`| **직전 세션명** | ${currentSessionTitle} |`);
+      lines.push(`| **담당 비서** | ${activeAssistant.name} (${activeAssistant.roleDesc}) |`);
+      lines.push(`| **인계 일시** | ${new Date().toLocaleString('ko-KR')} |`);
+      lines.push(``);
+      lines.push(`#### 📋 직전 진행 핵심 맥락`);
+      recentExchanges.forEach((m) => {
+        const speaker = m.role === 'user' ? '👑 협회장님 지시' : `💼 ${activeAssistant.name} 보고`;
+        const clean = (m.text || '').replace(/[\r\n]+/g, ' ').trim();
+        const snippet = clean.length > 180 ? `${clean.slice(0, 180)}...` : clean;
+        const att = m.attachments?.length ? ` 📎 [첨부 ${m.attachments.length}건]` : '';
+        lines.push(`- **${speaker}**: ${snippet}${att}`);
+      });
+      lines.push(``);
+      lines.push(`---\n> 직전 집무 맥락과 데이터를 완벽히 인계받아 대기 중입니다. 협회장님, 추가 재가나 다음 명령을 내려주십시오.`);
 
       initialMsg = {
-        ...initialMsg,
-        text: `${initialMsg.text}\n\n---\n### 📌 이전 대화 맥락 인계 (${currentSessionTitle})\n${recentSummary}\n\n> 위 맥락을 이어서 대기 중입니다. 계속 지시해 주십시오, 협회장님.`,
+        id: `handover_${Date.now()}`,
+        role: 'model',
+        text: lines.join('\n'),
       };
     }
 
