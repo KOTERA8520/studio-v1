@@ -1401,6 +1401,14 @@ export default function NoahCommandCenterPage() {
               🔗 구글 드라이브 연결 ({TARGET_GOOGLE_EMAIL})
             </button>
           )}
+          <a
+            href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/60 text-xs font-bold transition flex items-center gap-1"
+          >
+            💳 크레딧 잔액확인
+          </a>
           <button
             type="button"
             onClick={() => persistSessionToDrive('MANUAL')}
