@@ -14,7 +14,7 @@ const MAX_TEXT_FILE_CHARS = 350_000;
 const MAX_HISTORY_MESSAGES = 6;
 const MAX_HISTORY_TEXT_CHARS = 12_000;
 
-const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503]);
+const RETRYABLE_HTTP_STATUSES = new Set([403, 429, 500, 502, 503]);
 
 const BINARY_INLINE_MIME_TYPES = new Set([
   'image/png',
@@ -301,7 +301,12 @@ export async function POST(req: NextRequest) {
       accChars += txtLen;
       historyStartIdx = idx;
     }
+    let handoverContextText = '';
     while (historyStartIdx < recentRaw.length - 1 && recentRaw[historyStartIdx]?.role === 'model') {
+      const droppedText = typeof recentRaw[historyStartIdx]?.text === 'string' ? recentRaw[historyStartIdx].text : '';
+      if (droppedText.includes('업무 인수인계 보고')) {
+        handoverContextText = droppedText;
+      }
       historyStartIdx++;
     }
     const trimmedMessages = recentRaw.slice(historyStartIdx);
@@ -325,6 +330,7 @@ export async function POST(req: NextRequest) {
       for (const fp of detectedPaths.slice(0, 4)) {
         const baseName = fp.split('/').pop()?.toLowerCase() || '';
         if (attachedNames.has(baseName) || attachedNames.has(fp.toLowerCase())) continue;
+        if (latestUserMsg.text.length > 2000 && latestUserMsg.text.includes('import ')) continue;
         const fetchedContent = await fetchGitHubFile(ghOwner, ghRepo, ghBranch, fp, ghToken);
         if (fetchedContent) {
           autoFetchedGitFiles.push({ name: fp, content: fetchedContent });
@@ -334,6 +340,9 @@ export async function POST(req: NextRequest) {
 
     const contents = trimmedMessages.map((m: any, idx: number) => {
       const parts: any[] = [];
+      if (idx === 0 && handoverContextText) {
+        parts.push({ text: `[이전 대화방 인수인계 맥락]\n${handoverContextText}\n` });
+      }
       const rawText = typeof m?.text === 'string' ? m.text.trim() : '';
       if (rawText) {
         parts.push({ text: rawText });
@@ -348,7 +357,12 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const targetAttachments = Array.isArray(m?.attachments) ? m.attachments : [];
+      const rawAttachments = Array.isArray(m?.attachments) ? m.attachments : [];
+      if (idx < lastIndex && rawAttachments.length > 0) {
+        const names = rawAttachments.map((a: any) => String(a?.name || '첨부파일')).join(', ');
+        parts.push({ text: `[이전 턴 첨부파일 참고 기록(중복 전송 생략): ${names}]` });
+      }
+      const targetAttachments = idx === lastIndex ? rawAttachments : [];
 
       if (targetAttachments.length > 0) {
         for (const att of targetAttachments) {
@@ -418,7 +432,7 @@ export async function POST(req: NextRequest) {
     let lastErrorMessage = '릴레이 통신 오류';
     let lastErrorDetail = '';
 
-    const maxAttempts = MAX_TRANSIENT_RETRIES + (currentModel === ULTRA_MODEL ? 1 : 0);
+    const maxAttempts = Math.max(MAX_TRANSIENT_RETRIES, apiKeys.length - 1) + (currentModel === ULTRA_MODEL ? 1 : 0);
 
     for (let attempt = 0; attempt <= maxAttempts; attempt++) {
       if (attempt > 0 && currentModel === ULTRA_MODEL) {
@@ -460,7 +474,7 @@ export async function POST(req: NextRequest) {
         }
 
         if (RETRYABLE_HTTP_STATUSES.has(candidateRes.status) && attempt < maxAttempts) {
-          await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
+          await sleep(candidateRes.status === 403 ? 200 : RETRY_BASE_DELAY_MS * (attempt + 1));
           continue;
         }
 
