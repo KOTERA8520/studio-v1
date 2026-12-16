@@ -1899,6 +1899,29 @@ export default function NoahCommandCenterPage() {
   isOpen={isPatchModalOpen}
   onClose={() => setIsPatchModalOpen(false)}
   passcode={passcode}
+  onSendToChat={(targetPath, fileText) => {
+    if (!fileText) return;
+    try {
+      const utf8Bytes = new TextEncoder().encode(fileText);
+      let binaryStr = '';
+      for (let i = 0; i < utf8Bytes.length; i++) {
+        binaryStr += String.fromCharCode(utf8Bytes[i]);
+      }
+      const base64Data = btoa(binaryStr);
+      const fileName = targetPath.split('/').pop() || targetPath;
+      setAttachments((prev) => [
+        ...prev,
+        {
+          name: fileName,
+          mimeType: 'text/plain',
+          data: base64Data,
+        },
+      ]);
+      setInputMessage(`[파일 자동 전달] ${targetPath} 원문을 불러왔습니다. 이 파일의 코드 구조와 개선점을 파악해 주십시오.`);
+    } catch (e) {
+      setInputMessage(`[참조 경로] ${targetPath}`);
+    }
+  }}
 />
     </div>
   );
