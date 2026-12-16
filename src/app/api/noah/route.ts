@@ -224,7 +224,7 @@ export async function POST(req: NextRequest) {
     }
 
     const persona = String(body?.persona || 'secretary');
-    const mode = String(body?.mode || 'ultra').trim().toLowerCase() === 'pro' ? 'pro' : 'ultra';
+    const mode = String(body?.mode || 'pro').trim().toLowerCase() === 'ultra' ? 'ultra' : 'pro';
     const selectedModel = mode === 'pro' ? PRO_MODEL : ULTRA_MODEL;
     const customSystemInstruction = String(body?.customSystemInstruction || '').trim();
     const finalSystemPrompt = customSystemInstruction || getDefaultPersonaPrompt(persona);
