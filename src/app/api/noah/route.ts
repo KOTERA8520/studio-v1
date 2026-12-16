@@ -96,10 +96,52 @@ function cleanToken(raw: unknown): string {
   return text.replace(/[\r\n\t\s"'`]/g, '').trim();
 }
 
+async function fetchGitHubFile(filePath: string, token: string, repo: string): Promise<string | null> {
+  try {
+    if (!token || !repo || !filePath) return null;
+    const cleanPath = filePath.replace(/^\/+/, '');
+    const url = `https://api.github.com/repos/${repo}/contents/${cleanPath}`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github.v3+json',
+        'User-Agent': 'KOTERA-Chairman-Assistant',
+      },
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    if (data && data.encoding === 'base64' && typeof data.content === 'string') {
+      return decodeBase64Utf8(data.content);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractReferencedFilePaths(text: string): string[] {
+  if (!text) return [];
+  const regex = /(?:^|[\s"'`(\[])([a-zA-Z0-9_\-./]+\.(?:ts|tsx|js|jsx|json|css|html|md|py|sql|yaml|yml|env|txt))(?=[\])'"`\s,;:]|$)/g;
+  const matches = new Set<string>();
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const candidate = m[1].trim().replace(/^[./]+/, '');
+    if (candidate.includes('/') || candidate.includes('.')) {
+      matches.add(candidate);
+    }
+  }
+  return Array.from(matches);
+}
+
 function collectServerApiKeys(): string[] {
   const candidates: string[] = [];
   const cfEnv = getCloudflareContextEnv();
+  // kotera8520 중심 Tier 1 선불 계정 우선 호출 및 연동 계정 순차 백업
   const names = [
+    'GEMINI_API_KEY',
+    'GEMINI_API_KEY_1',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
     'GEMINI_API_KEY',
     'GEMINI_API_KEY_2',
     'GEMINI_API_KEY_3',
@@ -122,6 +164,12 @@ function collectServerApiKeys(): string[] {
 }
 
 function pickApiKey(apiKeys: string[], attempt: number): string {
+  if (!apiKeys || apiKeys.length === 0) return '';
+  // kotera8520(1순위) 우선 확정 호출 후 순차 백업
+  return apiKeys[attempt % apiKeys.length];
+}
+
+function oldPickApiKey(apiKeys: string[], attempt: number): string {
   if (apiKeys.length === 0) return '';
   return apiKeys[attempt % apiKeys.length];
 }
@@ -253,6 +301,21 @@ export async function POST(req: NextRequest) {
     const trimmedMessages = recentRaw.slice(historyStartIdx);
     const lastIndex = trimmedMessages.length - 1;
 
+    const ghToken = readServerEnv(['GITHUB_TOKEN', 'GITHUB_PAT', 'GH_TOKEN', 'GITHUB_PERSONAL_ACCESS_TOKEN']);
+    const ghRepo = readServerEnv(['GITHUB_REPO', 'REPO_NAME', 'GITHUB_REPOSITORY', 'NEXT_PUBLIC_GITHUB_REPO']) || 'KOTERA8520/studio-v1';
+    const latestUserMsg = trimmedMessages[lastIndex];
+    const autoFetchedGitFiles: { name: string; content: string }[] = [];
+
+    if (ghToken && ghRepo && latestUserMsg?.role !== 'model' && typeof latestUserMsg?.text === 'string') {
+      const detectedPaths = extractReferencedFilePaths(latestUserMsg.text);
+      for (const fp of detectedPaths.slice(0, 3)) {
+        const fetchedContent = await fetchGitHubFile(fp, ghToken, ghRepo);
+        if (fetchedContent) {
+          autoFetchedGitFiles.push({ name: fp, content: fetchedContent });
+        }
+      }
+    }
+
     // 전체 대화에서 업로드된 최신 첨부파일들을 수집 (모드 전환이나 추가 질문 시에도 파일 기억 보장)
     const latestSessionAttachments: any[] = [];
     const seenAttNames = new Set<string>();
@@ -274,6 +337,15 @@ export async function POST(req: NextRequest) {
       const rawText = typeof m?.text === 'string' ? m.text.trim() : '';
       if (rawText) {
         parts.push({ text: rawText });
+      }
+
+      if (idx === lastIndex && autoFetchedGitFiles.length > 0) {
+        for (const gf of autoFetchedGitFiles) {
+          const ext = getExt(gf.name) || 'txt';
+          parts.push({
+            text: `\n[GitHub 실시간 동기화 파일: ${gf.name}]\n\`\`\`${ext}\n${gf.content}\n\`\`\`\n`,
+          });
+        }
       }
 
       // 메시지 자체 첨부파일이 있거나, 마지막 질문인데 첨부파일이 없더라도 직전 업로드된 파일들을 최신 턴에 연결
@@ -364,7 +436,7 @@ export async function POST(req: NextRequest) {
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
       // 울트라는 엣지 타임아웃(25초)에 걸려 죽기 전 18초 내에 응답 없으면 즉시 Pro로 우회
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : // 18_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
         const candidateRes = await fetch(currentTargetUrl, {
