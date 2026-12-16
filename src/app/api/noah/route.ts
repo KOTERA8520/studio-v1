@@ -4,8 +4,8 @@ import { cookies } from 'next/headers';
 export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
-const ULTRA_MODEL = 'gemini-4-hydrogen';
-const PRO_MODEL = 'gemini-3.8-flash';
+const ULTRA_MODEL = 'hydrogen';
+const PRO_MODEL = 'gemini-1.5-flash';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
@@ -144,7 +144,6 @@ function extractReferencedFilePaths(text: string): string[] {
 function collectServerApiKeys(): string[] {
   const candidates: string[] = [];
   const cfEnv = getCloudflareContextEnv();
-  // kotera8520 중심 Tier 1 선불 계정 우선 호출 및 연동 계정 순차 백업
   const names = [
     'GEMINI_API_KEY',
     'GEMINI_API_KEY_1',
@@ -169,7 +168,6 @@ function collectServerApiKeys(): string[] {
 
 function pickApiKey(apiKeys: string[], attempt: number): string {
   if (!apiKeys || apiKeys.length === 0) return '';
-  // kotera8520(1순위) 우선 확정 호출 후 순차 백업
   return apiKeys[attempt % apiKeys.length];
 }
 
@@ -271,8 +269,16 @@ export async function POST(req: NextRequest) {
     }
 
     const persona = String(body?.persona || 'secretary');
-    const mode = String(body?.mode || 'pro').trim().toLowerCase() === 'ultra' ? 'ultra' : 'pro';
-    const selectedModel = mode === 'pro' ? PRO_MODEL : ULTRA_MODEL;
+    const rawMode = String(body?.mode || '').trim().toLowerCase();
+    let selectedModel = PRO_MODEL; // 기본 모드: gemini-1.5-flash
+    if (rawMode === 'ultra') {
+      selectedModel = ULTRA_MODEL; // 울트라: hydrogen
+    } else if (rawMode === 'pro') {
+      selectedModel = PRO_MODEL;   // 프로: gemini-1.5-flash (3.8 플래시 엔진)
+    } else {
+      selectedModel = PRO_MODEL;
+    }
+
     const customSystemInstruction = String(body?.customSystemInstruction || '').trim();
     const finalSystemPrompt = customSystemInstruction || getDefaultPersonaPrompt(persona);
 
@@ -318,7 +324,6 @@ export async function POST(req: NextRequest) {
       );
       for (const fp of detectedPaths.slice(0, 4)) {
         const baseName = fp.split('/').pop()?.toLowerCase() || '';
-        // 이미 직접 첨부된 파일은 GitHub 중복 인출 생략 (토큰 절감)
         if (attachedNames.has(baseName) || attachedNames.has(fp.toLowerCase())) continue;
         const fetchedContent = await fetchGitHubFile(ghOwner, ghRepo, ghBranch, fp, ghToken);
         if (fetchedContent) {
@@ -343,7 +348,6 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // 중복 토큰 과금 차단: 해당 메시지에 직접 첨부된 파일만 안전하게 전송
       const targetAttachments = Array.isArray(m?.attachments) ? m.attachments : [];
 
       if (targetAttachments.length > 0) {
@@ -425,7 +429,6 @@ export async function POST(req: NextRequest) {
       const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
-      // 울트라는 엣지 타임아웃(25초)에 걸려 죽기 전 18초 내에 응답 없으면 즉시 Pro로 우회
       const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
