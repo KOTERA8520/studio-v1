@@ -1417,15 +1417,6 @@ export default function NoahCommandCenterPage() {
           >
             {isManualSaving ? '저장 중...' : '💾 대화 저장하기'}
           </button>
-          <a
-            href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Google Cloud 크레딧 잔액 새창으로 확인"
-            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 border border-amber-400/70 text-xs font-bold transition shadow inline-flex items-center gap-1"
-          >
-            💳 크레딧잔액보기
-          </a>
           <button
             type="button"
             onClick={() => setIsPatchModalOpen(true)}
@@ -1585,15 +1576,6 @@ export default function NoahCommandCenterPage() {
                 💾 대화 저장
               </button>
             </div>
-            <a
-              href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setIsMobileSidebarOpen(false)}
-              className="w-full p-1.5 rounded bg-amber-950/60 border border-amber-600/60 text-amber-300 text-[11px] font-bold text-center block"
-            >
-              💳 크레딧잔액보기
-            </a>
             <button
               type="button"
               onClick={() => {
