@@ -101,13 +101,13 @@ function collectServerApiKeys(): string[] {
   const cfEnv = getCloudflareContextEnv();
   const names = [
     'GEMINI_API_KEY',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY_4',
     'GOOGLE_GENERATIVE_AI_API_KEY',
     'GOOGLE_API_KEY',
     'GEMINI_API_KEYS',
     'GEMINI_API_KEY_1',
-    'GEMINI_API_KEY_2',
-    'GEMINI_API_KEY_3',
-    'GEMINI_API_KEY_4',
   ];
   for (const name of names) {
     for (const raw of [cfEnv[name], process.env[name]]) {
@@ -122,9 +122,8 @@ function collectServerApiKeys(): string[] {
 }
 
 function pickApiKey(apiKeys: string[], attempt: number): string {
-  if (apiKeys.length === 1) return apiKeys[0];
-  const startIdx = Math.floor(Math.random() * apiKeys.length);
-  return apiKeys[(startIdx + attempt) % apiKeys.length];
+  if (apiKeys.length === 0) return '';
+  return apiKeys[attempt % apiKeys.length];
 }
 
 function getSigningSecret(): string {
