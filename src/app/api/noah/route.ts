@@ -253,6 +253,22 @@ export async function POST(req: NextRequest) {
     const trimmedMessages = recentRaw.slice(historyStartIdx);
     const lastIndex = trimmedMessages.length - 1;
 
+    // 전체 대화에서 업로드된 최신 첨부파일들을 수집 (모드 전환이나 추가 질문 시에도 파일 기억 보장)
+    const latestSessionAttachments: any[] = [];
+    const seenAttNames = new Set<string>();
+    for (let i = trimmedMessages.length - 1; i >= 0; i--) {
+      const atts = trimmedMessages[i]?.attachments;
+      if (Array.isArray(atts)) {
+        for (const a of atts) {
+          const name = String(a?.name || '첨부파일');
+          if (!seenAttNames.has(name) && a?.data) {
+            seenAttNames.add(name);
+            latestSessionAttachments.push(a);
+          }
+        }
+      }
+    }
+
     const contents = trimmedMessages.map((m: any, idx: number) => {
       const parts: any[] = [];
       const rawText = typeof m?.text === 'string' ? m.text.trim() : '';
@@ -260,8 +276,14 @@ export async function POST(req: NextRequest) {
         parts.push({ text: rawText });
       }
 
-      if (Array.isArray(m?.attachments) && m.attachments.length > 0) {
-        for (const att of m.attachments) {
+      // 메시지 자체 첨부파일이 있거나, 마지막 질문인데 첨부파일이 없더라도 직전 업로드된 파일들을 최신 턴에 연결
+      const targetAttachments =
+        Array.isArray(m?.attachments) && m.attachments.length > 0
+          ? m.attachments
+          : (idx === lastIndex && latestSessionAttachments.length > 0 ? latestSessionAttachments : []);
+
+      if (targetAttachments.length > 0) {
+        for (const att of targetAttachments) {
           const fileName = String(att?.name || '첨부파일');
           const mime = normalizeMime(att?.mimeType || '');
           const b64 = String(att?.data || '').replace(/\s+/g, '');
@@ -341,7 +363,8 @@ export async function POST(req: NextRequest) {
       const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 45_000 : UPSTREAM_TIMEOUT_MS);
+      // 울트라는 엣지 타임아웃(25초)에 걸려 죽기 전 18초 내에 응답 없으면 즉시 Pro로 우회
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
         const candidateRes = await fetch(currentTargetUrl, {
@@ -365,9 +388,9 @@ export async function POST(req: NextRequest) {
         lastErrorMessage = `AI 엔진 오류 (HTTP ${candidateRes.status})`;
         lastErrorDetail = errText.slice(0, 1000);
 
-        if (currentModel === ULTRA_MODEL && (candidateRes.status === 504 || candidateRes.status === 503 || candidateRes.status === 502)) {
+        if (currentModel === ULTRA_MODEL) {
           currentModel = PRO_MODEL;
-          await sleep(500);
+          await sleep(300);
           continue;
         }
 
