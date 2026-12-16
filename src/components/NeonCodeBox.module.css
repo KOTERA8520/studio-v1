@@ -1,0 +1,73 @@
+/* Google AI Studio 스타일 네온박스 모듈 스타일시트 */
+
+.neon-code-container {
+  border: 1.5px solid #00f3ff;
+  box-shadow: 0 0 15px rgba(0, 243, 255, 0.4), inset 0 0 10px rgba(0, 243, 255, 0.2);
+  background-color: #0a0d14;
+  border-radius: 8px;
+  max-height: 500px; /* 협회장님 화면이 밀리지 않도록 고정 높이 적용 */
+  display: flex;
+  flex-direction: column;
+  margin: 15px 0;
+  box-sizing: border-box;
+}
+
+.neon-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 16px;
+  background: rgba(0, 243, 255, 0.1);
+  border-bottom: 1px solid rgba(0, 243, 255, 0.3);
+}
+
+.neon-title {
+  color: #00f3ff;
+  font-weight: bold;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+}
+
+.neon-copy-btn {
+  background: transparent;
+  border: 1px solid #00f3ff;
+  color: #00f3ff;
+  padding: 4px 12px;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 12px;
+  transition: all 0.2s ease-in-out;
+}
+
+.neon-copy-btn:hover {
+  background: #00f3ff;
+  color: #000000;
+  box-shadow: 0 0 8px #00f3ff;
+}
+
+.neon-body {
+  overflow-y: auto; /* 내용이 많아도 네온박스 안에서만 스크롤되도록 제어 */
+  padding: 16px;
+  color: #e0e6ed;
+  font-family: 'Fira Code', Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 네온박스 전용 스크롤바 커스텀 */
+.neon-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.neon-body::-webkit-scrollbar-thumb {
+  background: rgba(0, 243, 255, 0.3);
+  border-radius: 3px;
+}
+
+.neon-body::-webkit-scrollbar-thumb:hover {
+  background: #00f3ff;
+}
