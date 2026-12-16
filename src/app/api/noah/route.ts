@@ -4,8 +4,8 @@ import { cookies } from 'next/headers';
 export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
-const ULTRA_MODEL = 'hydrogen';
-const PRO_MODEL = 'gemini-1.5-flash';
+const ULTRA_MODEL = 'gemini-4-hydrogen';
+const PRO_MODEL = 'gemini-3.8-flash';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
