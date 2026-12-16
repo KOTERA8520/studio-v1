@@ -49,7 +49,9 @@ const INITIAL_ASSISTANTS: AssistantProfile[] = [
 - 코딩 업무 시 전체 코드를 나열하지 말고, 대상 파일 경로·커밋 메시지와 함께 [{"search": "...", "replace": "..."}] 규격의 '🔧 부분 패치 (JSON)' 블록만 대령하십시오.
 - search는 100% 일치하는 고유 블록으로 지정하고, replace에 생략(// ...)은 절대 금지합니다.
 - 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
-- 표(Table)와 구분선을 적극 활용하여 결론부터 보고하고, 답변은 중간에 끊김 없이 완결되게 작성하십시오.`,
+- 표(Table)와 구분선을 적극 활용하여 결론부터 보고하고, 표 내부를 포함해 어떤 경우에도 HTML 태그(<br> 등)를 사용하지 마십시오.
+- 공간 명칭은 반드시 '협회장 집무실'로만 표기하며 '사령부'라는 표현은 사용하지 마십시오.
+- 답변은 중간에 끊김 없이 완결되게 작성하십시오.`,
   },
   {
     id: 'lawyer',
@@ -971,7 +973,7 @@ export default function NoahCommandCenterPage() {
     const currentUrl =
       typeof window !== 'undefined' && window.location?.href
         ? window.location.href
-        : '[https://noah.kotera.or.kr/](https://noah.kotera.or.kr/)';
+        : 'https://noah.kotera.or.kr/';
     const authUrl = `/api/drive/auth?returnTo=${encodeURIComponent(
       currentUrl
     )}&login_hint=${encodeURIComponent(TARGET_GOOGLE_EMAIL)}`;
@@ -1272,7 +1274,7 @@ export default function NoahCommandCenterPage() {
             <div className="text-3xl">🏛️</div>
             <h1 className="text-xl font-bold text-emerald-400">사단법인 한국기술개발협회</h1>
             <p className="text-xs text-slate-400">
-              협회장님 전용 하이드로젠 전략 사령부 (noah.kotera.or.kr)
+              협회장님 전용 하이드로젠 협회장 집무실 (noah.kotera.or.kr)
             </p>
           </div>
           <div className="space-y-1.5 pt-2">
