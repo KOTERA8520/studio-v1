@@ -311,7 +311,15 @@ export async function POST(req: NextRequest) {
 
     if (ghToken && ghOwner && ghRepo && latestUserMsg?.role !== 'model' && typeof latestUserMsg?.text === 'string') {
       const detectedPaths = extractReferencedFilePaths(latestUserMsg.text);
+      const attachedNames = new Set(
+        (Array.isArray(latestUserMsg?.attachments) ? latestUserMsg.attachments : []).map((a: any) =>
+          String(a?.name || '').toLowerCase()
+        )
+      );
       for (const fp of detectedPaths.slice(0, 4)) {
+        const baseName = fp.split('/').pop()?.toLowerCase() || '';
+        // 이미 직접 첨부된 파일은 GitHub 중복 인출 생략 (토큰 절감)
+        if (attachedNames.has(baseName) || attachedNames.has(fp.toLowerCase())) continue;
         const fetchedContent = await fetchGitHubFile(ghOwner, ghRepo, ghBranch, fp, ghToken);
         if (fetchedContent) {
           autoFetchedGitFiles.push({ name: fp, content: fetchedContent });
