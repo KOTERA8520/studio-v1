@@ -1024,21 +1024,33 @@ export default function NoahCommandCenterPage() {
     for (const file of arr) {
       if (!file) continue;
       const mimeType = resolveFileMimeType(file);
+      const isTextType = mimeType.startsWith('text/') || mimeType === 'application/json' || /\.(ts|tsx|js|jsx|py|md|txt|json|yml|yaml|css|html|sql)$/i.test(file.name);
       const reader = new FileReader();
-      reader.onload = () => {
-        const resultStr = String(reader.result || '');
-        const base64Str = resultStr.includes(',') ? resultStr.split(',')[1] || '' : '';
-        if (!base64Str) return;
-        setAttachments((prev) => [
-          ...prev,
-          {
-            name: file.name || `첨부파일_${Date.now()}`,
-            mimeType,
-            data: base64Str,
-          },
-        ]);
-      };
-      reader.readAsDataURL(file);
+      if (isTextType) {
+        reader.onload = () => {
+          const textContent = String(reader.result || '');
+          setInputMessage((prev) => {
+            const header = `\n\n[파일 첨부: ${file.name}]\n`;
+            return prev ? `${prev}${header}${textContent}\n` : `${header}${textContent}\n`;
+          });
+        };
+        reader.readAsText(file, 'utf-8');
+      } else {
+        reader.onload = () => {
+          const resultStr = String(reader.result || '');
+          const base64Str = resultStr.includes(',') ? resultStr.split(',')[1] || '' : '';
+          if (!base64Str) return;
+          setAttachments((prev) => [
+            ...prev,
+            {
+              name: file.name || `첨부파일_${Date.now()}`,
+              mimeType,
+              data: base64Str,
+            },
+          ]);
+        };
+        reader.readAsDataURL(file);
+      }
     }
   }, []);
 
@@ -1819,7 +1831,7 @@ export default function NoahCommandCenterPage() {
                     handleSendMessage();
                   }
                 }}
-                placeholder={`${activeAssistant.name}에게 지시할 내용 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 파일 첨부 가능)`}
+                placeholder={`${activeAssistant.name}에게 지시 입력 (경로: src/... 입력 시 자동 참조 · 파일 첨부 · Enter 전송)`}
                 disabled={isStreaming}
                 className="flex-1 bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 resize-none focus:outline-none py-1.5 min-h-[44px] sm:min-h-[36px] max-h-40 leading-relaxed"
               />
