@@ -270,11 +270,11 @@ export async function POST(req: NextRequest) {
 
     const persona = String(body?.persona || 'secretary');
     const rawMode = String(body?.mode || '').trim().toLowerCase();
-    let selectedModel = PRO_MODEL; // 기본 모드: gemini-1.5-flash
+    let selectedModel = PRO_MODEL;
     if (rawMode === 'ultra') {
-      selectedModel = ULTRA_MODEL; // 울트라: hydrogen
+      selectedModel = ULTRA_MODEL; // gemini-4-hydrogen
     } else if (rawMode === 'pro') {
-      selectedModel = PRO_MODEL;   // 프로: gemini-1.5-flash (3.8 플래시 엔진)
+      selectedModel = PRO_MODEL;   // gemini-3.8-flash
     } else {
       selectedModel = PRO_MODEL;
     }
@@ -418,7 +418,7 @@ export async function POST(req: NextRequest) {
     let lastErrorMessage = '릴레이 통신 오류';
     let lastErrorDetail = '';
 
-    const maxAttempts = MAX_TRANSIENT_RETRIES + (selectedModel === ULTRA_MODEL ? 1 : 0);
+    const maxAttempts = MAX_TRANSIENT_RETRIES + (currentModel === ULTRA_MODEL ? 1 : 0);
 
     for (let attempt = 0; attempt <= maxAttempts; attempt++) {
       if (attempt > 0 && currentModel === ULTRA_MODEL) {
@@ -429,7 +429,7 @@ export async function POST(req: NextRequest) {
       const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 25_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
         const candidateRes = await fetch(currentTargetUrl, {
