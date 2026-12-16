@@ -11,8 +11,8 @@ const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
 const MAX_INLINE_BASE64_CHARS = 5_500_000;
 const MAX_TEXT_FILE_CHARS = 350_000;
-const MAX_HISTORY_MESSAGES = 16;
-const MAX_HISTORY_TEXT_CHARS = 45_000;
+const MAX_HISTORY_MESSAGES = 6;
+const MAX_HISTORY_TEXT_CHARS = 12_000;
 
 const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503]);
 
@@ -307,22 +307,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 전체 대화에서 업로드된 최신 첨부파일들을 수집 (모드 전환이나 추가 질문 시에도 파일 기억 보장)
-    const latestSessionAttachments: any[] = [];
-    const seenAttNames = new Set<string>();
-    for (let i = trimmedMessages.length - 1; i >= 0; i--) {
-      const atts = trimmedMessages[i]?.attachments;
-      if (Array.isArray(atts)) {
-        for (const a of atts) {
-          const name = String(a?.name || '첨부파일');
-          if (!seenAttNames.has(name) && a?.data) {
-            seenAttNames.add(name);
-            latestSessionAttachments.push(a);
-          }
-        }
-      }
-    }
-
     const contents = trimmedMessages.map((m: any, idx: number) => {
       const parts: any[] = [];
       const rawText = typeof m?.text === 'string' ? m.text.trim() : '';
@@ -339,11 +323,8 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // 메시지 자체 첨부파일이 있거나, 마지막 질문인데 첨부파일이 없더라도 직전 업로드된 파일들을 최신 턴에 연결
-      const targetAttachments =
-        Array.isArray(m?.attachments) && m.attachments.length > 0
-          ? m.attachments
-          : (idx === lastIndex && latestSessionAttachments.length > 0 ? latestSessionAttachments : []);
+      // 중복 토큰 과금 차단: 해당 메시지에 직접 첨부된 파일만 안전하게 전송
+      const targetAttachments = Array.isArray(m?.attachments) ? m.attachments : [];
 
       if (targetAttachments.length > 0) {
         for (const att of targetAttachments) {
