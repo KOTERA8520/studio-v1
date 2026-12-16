@@ -436,7 +436,7 @@ export async function POST(req: NextRequest) {
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
       // 울트라는 엣지 타임아웃(25초)에 걸려 죽기 전 18초 내에 응답 없으면 즉시 Pro로 우회
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : // 18_000 : UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 18_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
         const candidateRes = await fetch(currentTargetUrl, {
