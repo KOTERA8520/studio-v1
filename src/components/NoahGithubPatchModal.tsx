@@ -6,7 +6,6 @@ interface NoahGithubPatchModalProps {
   isOpen: boolean;
   onClose: () => void;
   passcode: string;
-  onSendToChat?: (filePath: string, content: string) => void;
 }
 
 const QUICK_PATHS = [
@@ -20,7 +19,6 @@ export default function NoahGithubPatchModal({
   isOpen,
   onClose,
   passcode,
-  onSendToChat,
 }: NoahGithubPatchModalProps) {
   const [filePath, setFilePath] = useState('src/app/noah/page.tsx');
   const [mode, setMode] = useState<'PATCH' | 'FULL'>('PATCH');
@@ -69,9 +67,6 @@ export default function NoahGithubPatchModal({
       setLoadedFileContent(contentStr);
       const resolvedPath = json.path || filePath.trim();
       setStatusMsg(`✓ ${resolvedPath} 불러오기 완료 (총 ${json.lineCount}줄)`);
-      if (onSendToChat && contentStr) {
-        onSendToChat(resolvedPath, contentStr);
-      }
     } catch (err: any) {
       setErrorMsg(err?.message || '파일 조회 실패');
     } finally {
@@ -227,19 +222,6 @@ export default function NoahGithubPatchModal({
               >
                 📄 현재 파일 읽기
               </button>
-              {loadedFileContent && onSendToChat && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSendToChat(filePath.trim(), loadedFileContent);
-                    onClose();
-                  }}
-                  className="px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500 font-semibold shrink-0 shadow animate-pulse"
-                  title="현재 읽어온 파일 전문을 김비서 채팅창으로 즉시 보내 분석을 시작합니다"
-                >
-                  🤖 김비서에게 즉시 분석 요청
-                </button>
-              )}
             </div>
           </div>
 
