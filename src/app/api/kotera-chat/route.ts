@@ -6,9 +6,23 @@ export const runtime = 'edge';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODEL = 'llama-3.3-70b-versatile';
-const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
-const PRIMARY_MODEL = 'gemini-3.5-flash';
-const FALLBACK_MODEL = 'gemini-3.8-flash';
+
+const RESTRICTED_RESPONSE =
+  '지금 질문에 대해서는 답변이 제한되므로 양해해 주시기 바랍니다.\n\n' +
+  '정부 R&D 정책자금 조달, 기업R&D지도사 자격증 취득, R&D 사업비 작성법 및 법령 지침 등과 관련하여 궁금하신 사항이 있으시면 언제든지 말씀해 주시기 바랍니다. 회원님의 성공적인 기술개발과 기업 성장을 위하여 친절하고 정확하게 안내해 드리겠습니다.\n\n' +
+  '오늘 어떤 도움이 필요하신가요?';
+
+function isRestrictedQuery(text: string): boolean {
+  const normalized = text.replace(/\s+/g, '').toLowerCase();
+  const patterns = [
+    /최노아/,
+    /협회장/,
+    /(챗봇|ai|도우미|모델|엔진|너|당신)(의)?(모델|버전|버젼|이름|엔진|종류|명칭|베이스|기반)/,
+    /(무슨|어떤|몇)(모델|버전|버젼)/,
+    /gpt|gemini|llama|claude|groq|제미나이|라마|챗지피티/
+  ];
+  return patterns.some((pattern) => pattern.test(normalized));
+}
 
 const ALLOWED_ORIGINS = new Set([
   'https://kotera.or.kr',
@@ -434,6 +448,13 @@ export async function POST(req: NextRequest) {
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
     const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext);
 
+    if (isRestrictedQuery(rawMessage)) {
+      return NextResponse.json(
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: RESTRICTED_RESPONSE },
+        { status: 200, headers: cors }
+      );
+    }
+
     let reply: string | null = null;
     try {
       reply = await callGroqChatSafe(systemPrompt, contents);
@@ -442,7 +463,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!reply) {
-      reply = await generateKoteraReply(systemPrompt, contents);
+      reply = '일시적인 네트워크 지연이 발생했습니다. 잠시 후 다시 질문해 주시거나, 긴급한 상담은 협회 사무국(02-572-8520 / info@kotera.or.kr)으로 문의해 주시기 바랍니다.';
     }
     return NextResponse.json(
       { success: true, persona: 'AI기업R&D지도사 도우미', reply },
