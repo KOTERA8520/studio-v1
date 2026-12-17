@@ -5,7 +5,7 @@ import { buildLawKnowledgeContext } from '../../../lib/kotera-law-knowledge';
 export const runtime = 'edge';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODEL = 'openai/gpt-oss-120b';
 
 const RESTRICTED_RESPONSE =
   '지금 질문에 대해서는 답변이 제한되므로 양해해 주시기 바랍니다.\n\n' +
