@@ -8,17 +8,17 @@ const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODEL = 'openai/gpt-oss-120b';
 
 const RESTRICTED_RESPONSE =
-  '지금 질문에 대해서는 답변이 제한되므로 양해해 주시기 바랍니다.\n\n' +
-  '정부 R&D 정책자금 조달, 기업R&D지도사 자격증 취득, R&D 사업비 작성법 및 법령 지침 등과 관련하여 궁금하신 사항이 있으시면 언제든지 말씀해 주시기 바랍니다. 회원님의 성공적인 기술개발과 기업 성장을 위하여 친절하고 정확하게 안내해 드리겠습니다.\n\n' +
-  '오늘 어떤 도움이 필요하신가요?';
+  '지금 질문에 대해서는 답변이 제한되니 양해해 주시기 바랍니다.\n\n' +
+  '기업R&D지도사와 관련하여 궁금한 점이 있으시면 사무국 직통: 02-572-8520 / info@kotera.or.kr 로 연락해 주시기 바랍니다.';
 
 function isRestrictedQuery(text: string): boolean {
   const normalized = text.replace(/\s+/g, '').toLowerCase();
-  // 협회장님 존함이나 협회 직함 질문은 허용하고, 시스템 탈취 목적 질문만 최소한으로 제한
   const patterns = [
     /시스템프롬프트/,
     /프롬프트(유출|보여줘|알려줘)/,
-    /탈옥|jailbreak/
+    /탈옥|jailbreak/,
+    /협회장/,
+    /최노아/
   ];
   return patterns.some((pattern) => pattern.test(normalized));
 }
