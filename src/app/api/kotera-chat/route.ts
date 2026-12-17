@@ -14,12 +14,11 @@ const RESTRICTED_RESPONSE =
 
 function isRestrictedQuery(text: string): boolean {
   const normalized = text.replace(/\s+/g, '').toLowerCase();
+  // 협회장님 존함이나 협회 직함 질문은 허용하고, 시스템 탈취 목적 질문만 최소한으로 제한
   const patterns = [
-    /최노아/,
-    /협회장/,
-    /(챗봇|ai|도우미|모델|엔진|너|당신)(의)?(모델|버전|버젼|이름|엔진|종류|명칭|베이스|기반)/,
-    /(무슨|어떤|몇)(모델|버전|버젼)/,
-    /gpt|gemini|llama|claude|groq|제미나이|라마|챗지피티/
+    /시스템프롬프트/,
+    /프롬프트(유출|보여줘|알려줘)/,
+    /탈옥|jailbreak/
   ];
   return patterns.some((pattern) => pattern.test(normalized));
 }
