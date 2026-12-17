@@ -116,46 +116,7 @@ async function callGroqChatSafe(
   }
 }
 
-function cleanToken(raw: unknown): string {
-  if (!raw) return '';
-  let text = String(raw).trim();
-  text = text.replace(/^(?:Bearer\s+|(?:GEMINI|GOOGLE)[A-Z0-9_]*\s*=\s*)/i, '');
-  return text.replace(/[\r\n\t\s"'`]/g, '').trim();
-}
 
-function collectApiKeys(): string[] {
-  const candidates: string[] = [];
-  const cfEnv = getCloudflareContextEnv();
-  const names = [
-    'GEMINI_API_KEY',
-    'GOOGLE_GENERATIVE_AI_API_KEY',
-    'GOOGLE_API_KEY',
-    'GEMINI_API_KEYS',
-    'GEMINI_API_KEY_1',
-    'GEMINI_API_KEY_2',
-    'GEMINI_API_KEY_3',
-    'GEMINI_API_KEY_4',
-    'GEMINI_API_KEY_5',
-    'GEMINI_API_KEY_6',
-    'GEMINI_API_KEY_7',
-    'GEMINI_API_KEY_8',
-    'GEMINI_API_KEY_9',
-    'GEMINI_API_KEY_10',
-  ];
-
-  for (const name of names) {
-    for (const raw of [cfEnv[name], process.env[name]]) {
-      if (!raw) continue;
-      for (const part of String(raw).split(/[,;\n\r]+/)) {
-        const cleaned = cleanToken(part);
-        if (cleaned && !candidates.includes(cleaned)) {
-          candidates.push(cleaned);
-        }
-      }
-    }
-  }
-  return candidates;
-}
 
 function getKstTimeContext() {
   const nowMs = Date.now();
@@ -296,91 +257,7 @@ ${lawContext}
 `.trim();
 }
 
-async function callGeminiOnce(
-  endpointUrl: string,
-  key: string,
-  systemPrompt: string,
-  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
-): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 35000);
 
-  try {
-    const res = await fetch(endpointUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': key,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.15,
-          maxOutputTokens: 4096,
-        },
-      }),
-    });
-
-    const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      throw new Error(data?.error?.message || `HTTP ${res.status}`);
-    }
-
-    const parts = data?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts)
-      ? parts
-          .map((p: any) =>
-            typeof p?.text === 'string' && p?.thought !== true ? p.text : ''
-          )
-          .join('')
-          .trim()
-      : '';
-
-    if (!text) {
-      throw new Error('응답 본문이 비어 있습니다.');
-    }
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function generateKoteraReply(
-  systemPrompt: string,
-  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
-): Promise<string> {
-  const keys = collectApiKeys();
-  if (keys.length === 0) {
-    throw new Error('서버 API 키가 설정되지 않았습니다.');
-  }
-
-  const offset = Math.floor(Math.random() * keys.length);
-  const orderedKeys = [...keys.slice(offset), ...keys.slice(0, offset)];
-  const models = [PRIMARY_MODEL, FALLBACK_MODEL];
-  let lastError: Error | null = null;
-
-  for (const model of models) {
-    const path = `v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const endpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
-    for (const key of orderedKeys) {
-      try {
-        return await callGeminiOnce(endpoint, key, systemPrompt, contents);
-      } catch (err: any) {
-        lastError = err;
-        const lower = String(err?.message || '').toLowerCase();
-        if (lower.includes('not found')) {
-          break;
-        }
-      }
-    }
-  }
-
-  throw lastError || new Error('상담 응답 생성에 실패했습니다.');
-}
 
 export async function OPTIONS(req: NextRequest) {
   const cors = buildCorsHeaders(req.headers.get('origin'));
