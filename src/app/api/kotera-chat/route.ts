@@ -120,11 +120,16 @@ async function callGroqChatSafe(
       }),
     });
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.error('[kotera-chat] Groq API 에러:', res.status, errBody);
+      return null;
+    }
     const data: any = await res.json().catch(() => null);
     const reply = data?.choices?.[0]?.message?.content?.trim();
     return reply || null;
-  } catch {
+  } catch (err: any) {
+    console.error('[kotera-chat] Groq 통신 예외:', err?.message || err);
     return null;
   } finally {
     clearTimeout(timer);
@@ -347,6 +352,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const activeApiKey = getGroqApiKey();
     let reply: string | null = null;
     try {
       reply = await callGroqChatSafe(systemPrompt, contents);
@@ -355,7 +361,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (!reply) {
-      const diag = !apiKey ? '[진단: GROQ_API_KEY 미인식됨]' : '[진단: Groq 서버 통신/모델 에러]';
+      const diag = !activeApiKey ? '[진단: GROQ_API_KEY 미인식됨]' : '[진단: Groq 서버 통신/모델 에러]';
       console.error('[kotera-chat] 폴백 전환:', diag);
       reply = `회원님, 한국기술개발협회(KOTERA) 상담 센터입니다.\n\n현재 인공지능 서버 점검 중이나, 2026년 매칭펀딩 R&D 기획지원사업 및 제109기 기업R&D지도사 과정은 정상 접수 중입니다.\n\n• 매칭펀딩 지원사업 공고: https://cafe.daum.net/policyfund/HhFz/800\n• 제109기 교육연수 공고: https://cafe.daum.net/policyfund/HhFz/801\n• 사무국 직통: 02-572-8520 / info@kotera.or.kr\n\n문의사항을 남겨주시거나 사무국으로 연락 주시면 전문위원이 즉시 안내해 드리겠습니다.\n\n(${diag})`;
     }
