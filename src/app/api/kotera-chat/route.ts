@@ -66,13 +66,24 @@ function readOptionalEnv(name: string): string {
 
 function getGroqApiKey(): string {
   const cfEnv = getCloudflareContextEnv();
-  const val =
-    cfEnv.GROQ_API_KEY ??
-    cfEnv.NEXT_PUBLIC_GROQ_API_KEY ??
-    process.env.GROQ_API_KEY ??
-    process.env.NEXT_PUBLIC_GROQ_API_KEY ??
-    (globalThis as any).GROQ_API_KEY;
-  return typeof val === 'string' ? val.trim() : '';
+  const candidates = [
+    cfEnv.GROQ_API_KEY,
+    cfEnv.NEXT_PUBLIC_GROQ_API_KEY,
+    process.env.GROQ_API_KEY,
+    process.env.NEXT_PUBLIC_GROQ_API_KEY,
+    (globalThis as any).GROQ_API_KEY,
+    (globalThis as any).process?.env?.GROQ_API_KEY,
+    (globalThis as any).__ENV__?.GROQ_API_KEY
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim().startsWith('gsk_')) {
+      return c.trim();
+    }
+    if (typeof c === 'string' && c.trim().length > 10) {
+      return c.trim();
+    }
+  }
+  return '';
 }
 
 async function callGroqChatSafe(
@@ -344,8 +355,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (!reply) {
-      console.error('[kotera-chat] Groq 응답 부재 -> 폴백 응답 전환');
-      reply = '회원님, 한국기술개발협회(KOTERA) 상담 센터입니다.\n\n현재 인공지능 서버 점검 중이나, 2026년 매칭펀딩 R&D 기획지원사업 및 제109기 기업R&D지도사 과정은 정상 접수 중입니다.\n\n• 매칭펀딩 지원사업 공고: https://cafe.daum.net/policyfund/HhFz/800\n• 제109기 교육연수 공고: https://cafe.daum.net/policyfund/HhFz/801\n• 사무국 직통: 02-572-8520 / info@kotera.or.kr\n\n문의사항을 남겨주시거나 사무국으로 연락 주시면 전문위원이 즉시 안내해 드리겠습니다.';
+      const diag = !apiKey ? '[진단: GROQ_API_KEY 미인식됨]' : '[진단: Groq 서버 통신/모델 에러]';
+      console.error('[kotera-chat] 폴백 전환:', diag);
+      reply = `회원님, 한국기술개발협회(KOTERA) 상담 센터입니다.\n\n현재 인공지능 서버 점검 중이나, 2026년 매칭펀딩 R&D 기획지원사업 및 제109기 기업R&D지도사 과정은 정상 접수 중입니다.\n\n• 매칭펀딩 지원사업 공고: https://cafe.daum.net/policyfund/HhFz/800\n• 제109기 교육연수 공고: https://cafe.daum.net/policyfund/HhFz/801\n• 사무국 직통: 02-572-8520 / info@kotera.or.kr\n\n문의사항을 남겨주시거나 사무국으로 연락 주시면 전문위원이 즉시 안내해 드리겠습니다.\n\n(${diag})`;
     }
     return NextResponse.json(
       { success: true, persona: 'AI기업R&D지도사 도우미', reply },
