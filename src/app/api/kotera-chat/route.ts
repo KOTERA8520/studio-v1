@@ -5,8 +5,8 @@ import { buildLawKnowledgeContext } from '../../../lib/kotera-law-knowledge';
 export const runtime = 'edge';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_PRIMARY_MODEL = 'llama-3.3-70b-versatile';
-const GROQ_FALLBACK_MODEL = 'llama-3.1-8b-instant';
+const GROQ_PRIMARY_MODEL = 'openai/gpt-oss-120b';
+const GROQ_FALLBACK_MODEL = 'openai/gpt-oss-20b';
 
 const RESTRICTED_RESPONSE =
   '지금 질문에 대해서는 답변이 제한되니 양해해 주시기 바랍니다.\n\n' +
@@ -138,8 +138,8 @@ async function callGroqChatSafe(
   let reply = await sendGroqRequest(apiKey, GROQ_PRIMARY_MODEL, messages);
   if (reply) return reply;
 
-  // 1차 실패 시 초고속 8B 모델로 즉시 무중단 우회 호출
-  console.warn('[kotera-chat] 주력 모델 응답 실패 -> 8B 초고속 모델로 자동 전환');
+  // 1차 실패 시 초고속 20B 모델로 즉시 무중단 우회 호출
+  console.warn('[kotera-chat] 주력 모델(120B) 응답 실패 -> 20B 초고속 모델로 자동 전환');
   reply = await sendGroqRequest(apiKey, GROQ_FALLBACK_MODEL, messages);
   return reply;
 }
