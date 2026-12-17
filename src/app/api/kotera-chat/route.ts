@@ -4,6 +4,8 @@ import { buildLawKnowledgeContext } from '../../../lib/kotera-law-knowledge';
 
 export const runtime = 'edge';
 
+const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODEL = 'llama-3.3-70b-versatile';
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const PRIMARY_MODEL = 'gemini-3.5-flash';
 const FALLBACK_MODEL = 'gemini-3.8-flash';
@@ -47,6 +49,57 @@ function readOptionalEnv(name: string): string {
   const cfEnv = getCloudflareContextEnv();
   const val = cfEnv[name] ?? process.env[name];
   return typeof val === 'string' ? val.trim() : '';
+}
+
+function getGroqApiKey(): string {
+  const cfEnv = getCloudflareContextEnv();
+  const val = cfEnv.GROQ_API_KEY ?? process.env.GROQ_API_KEY;
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+async function callGroqChatSafe(
+  systemPrompt: string,
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
+): Promise<string | null> {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+
+  try {
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...contents.map((item) => ({
+        role: item.role === 'model' ? ('assistant' as const) : ('user' as const),
+        content: item.parts.map((p) => p.text).join('\n'),
+      })),
+    ];
+
+    const res = await fetch(GROQ_API_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        temperature: 0.15,
+        max_tokens: 4096,
+        messages,
+      }),
+    });
+
+    if (!res.ok) return null;
+    const data: any = await res.json().catch(() => null);
+    const reply = data?.choices?.[0]?.message?.content?.trim();
+    return reply || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function cleanToken(raw: unknown): string {
@@ -380,7 +433,17 @@ export async function POST(req: NextRequest) {
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
     const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext);
-    const reply = await generateKoteraReply(systemPrompt, contents);
+
+    let reply: string | null = null;
+    try {
+      reply = await callGroqChatSafe(systemPrompt, contents);
+    } catch {
+      reply = null;
+    }
+
+    if (!reply) {
+      reply = await generateKoteraReply(systemPrompt, contents);
+    }
     return NextResponse.json(
       { success: true, persona: 'AI기업R&D지도사 도우미', reply },
       { status: 200, headers: cors }
