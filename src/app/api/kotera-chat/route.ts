@@ -98,44 +98,46 @@ function shouldSearchTavily(query: string): boolean {
 }
 
 async function searchTavilySafe(query: string): Promise<string> {
-  const apiKey = getTavilyApiKey();
-  if (!apiKey) return '';
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-
   try {
-    const res = await fetch('https://api.tavily.com/search', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        api_key: apiKey,
-        query,
-        search_depth: 'basic',
-        include_answer: false,
-        max_results: 3,
-      }),
-    });
-    if (!res.ok) return '';
-    const data: any = await res.json().catch(() => null);
-    const results = Array.isArray(data?.results) ? data.results : [];
-    if (results.length === 0) return '';
+    const apiKey = getTavilyApiKey();
+    if (!apiKey || apiKey.length < 15) return '';
 
-    const textBlocks = results.map((r: any, idx: number) => {
-      const title = String(r.title || '').trim();
-      const content = String(r.content || '').trim().slice(0, 300);
-      const url = String(r.url || '').trim();
-      return `[검색 ${idx + 1}] ${title}\n내용: ${content}\n출처: ${url}`;
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
 
-    return `\n### [실시간 웹 검색 최신 정보 (Tavily 연동)]\n` + textBlocks.join('\n\n') + '\n';
+    try {
+      const res = await fetch('https://api.tavily.com/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          api_key: apiKey,
+          query: query.slice(0, 100),
+          search_depth: 'basic',
+          include_answer: false,
+          max_results: 2,
+        }),
+      });
+      if (!res.ok) return '';
+      const data: any = await res.json().catch(() => null);
+      const results = Array.isArray(data?.results) ? data.results : [];
+      if (results.length === 0) return '';
+
+      const textBlocks = results.map((r: any, idx: number) => {
+        const title = String(r.title || '').trim();
+        const content = String(r.content || '').trim().slice(0, 200);
+        const url = String(r.url || '').trim();
+        return `[최신자료 ${idx + 1}] ${title}\n요약: ${content}\n출처: ${url}`;
+      });
+
+      return `\n### [실시간 최신 검색 정보 (참고용)]\n` + textBlocks.join('\n\n') + '\n';
+    } catch {
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return '';
-  } finally {
-    clearTimeout(timer);
   }
 }
 
