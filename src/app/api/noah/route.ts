@@ -5,7 +5,7 @@ export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const ULTRA_MODEL = 'gemini-4-hydrogen';
-const PRO_MODEL = 'qwen/qwen3.8-27b';
+const PRO_MODEL = 'gemini-3.8-flash';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
@@ -452,37 +452,23 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // [Tavily AI Search 실시간 외부 인터넷 검색 모듈]
+      // [외부 인터넷 실시간 검색 통신 모듈]
       let webSearchResults = '';
-      const tavilyApiKey = readServerEnv(['TAVILY_API_KEY', 'TAVILY_KEY']);
       const lastUserPartText = contents.filter((c: any) => c.role === 'user').slice(-1)[0]?.parts?.map((p: any) => p.text || '').join(' ') || '';
-      if (tavilyApiKey && lastUserPartText.trim().length > 1) {
+      if (lastUserPartText.trim().length > 1) {
         try {
-          const cleanQuery = lastUserPartText.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
-          const tavilyRes = await fetch('https://api.tavily.com/search', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              api_key: tavilyApiKey,
-              query: cleanQuery,
-              search_depth: 'basic',
-              include_answer: true,
-              max_results: 5,
-            }),
-            signal: AbortSignal.timeout(8000),
+          const searchRes = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(lastUserPartText)}&format=json&no_html=1&skip_disambig=1`, {
+            signal: AbortSignal.timeout(3000),
           });
-          if (tavilyRes.ok) {
-            const tData: any = await tavilyRes.json();
-            const answer = tData.answer ? `[AI 요약 요점]\n${tData.answer}\n\n` : '';
-            const results = tData.results?.map((r: any, idx: number) => `[출처 ${idx + 1}: ${r.title}]\n${r.content}\n(URL: ${r.url})`).join('\n\n') || '';
-            if (answer || results) {
-              webSearchResults = `\n\n[실시간 Tavily 검색 및 정책/공고 수집 데이터]\n${answer}${results}`;
+          if (searchRes.ok) {
+            const sData: any = await searchRes.json();
+            const snippet = sData.AbstractText || sData.RelatedTopics?.slice(0, 3)?.map((t: any) => t.Text).filter(Boolean).join('\n') || '';
+            if (snippet) {
+              webSearchResults = `\n\n[실시간 외부 인터넷 검색 결과]\n${snippet}`;
             }
           }
         } catch (e) {
-          console.warn('[Tavily Search Error]', e);
+          console.warn('[Pro Mode Search Error]', e);
         }
       }
 
@@ -494,15 +480,10 @@ export async function POST(req: NextRequest) {
         for (const p of c.parts) {
           if (p.text) textParts.push(p.text);
           if (p.inline_data) {
-            const mimeType = String(p.inline_data.mime_type || '').toLowerCase();
-            if (mimeType.startsWith('image/')) {
-              imageParts.push({
-                type: 'image_url',
-                image_url: { url: `data:${mimeType};base64,${p.inline_data.data}` }
-              });
-            } else {
-              textParts.push(`[Groq 미지원 첨부(${mimeType || 'unknown'}) 생략: 울트라 모드를 사용해 주십시오.]`);
-            }
+            imageParts.push({
+              type: 'image_url',
+              image_url: { url: `data:${p.inline_data.mime_type};base64,${p.inline_data.data}` }
+            });
           }
         }
         if (imageParts.length > 0) {
@@ -525,12 +506,11 @@ export async function POST(req: NextRequest) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: PRO_MODEL,
+          model: 'qwen/qwen3.8-27b',
           messages: groqMessages,
           temperature: 0.6,
           stream: true,
         }),
-        signal: AbortSignal.timeout(45_000),
       });
 
       if (!groqRes.ok) {
@@ -625,10 +605,9 @@ export async function POST(req: NextRequest) {
 
     const maxAttempts = Math.max(MAX_TRANSIENT_RETRIES, apiKeys.length - 1) + (currentModel === ULTRA_MODEL ? 1 : 0);
 
-    const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
     for (let attempt = 0; attempt <= maxAttempts; attempt++) {
       if (attempt > 0 && currentModel === ULTRA_MODEL) {
-        currentModel = GEMINI_FALLBACK_MODEL;
+        currentModel = PRO_MODEL;
       }
 
       const streamPath = `v1beta/models/${encodeURIComponent(currentModel)}:streamGenerateContent`;
@@ -660,7 +639,7 @@ export async function POST(req: NextRequest) {
         lastErrorDetail = errText.slice(0, 1000);
 
         if (currentModel === ULTRA_MODEL) {
-          currentModel = GEMINI_FALLBACK_MODEL;
+          currentModel = PRO_MODEL;
           await sleep(300);
           continue;
         }
@@ -688,7 +667,7 @@ export async function POST(req: NextRequest) {
         lastErrorDetail = '';
 
         if (currentModel === ULTRA_MODEL) {
-          currentModel = GEMINI_FALLBACK_MODEL;
+          currentModel = PRO_MODEL;
           await sleep(500);
           continue;
         }
