@@ -5,7 +5,7 @@ export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const ULTRA_MODEL = 'gemini-4-hydrogen';
-const PRO_MODEL = 'gemini-3.8-flash';
+const PRO_MODEL = 'qwen/qwen3.8-27b';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
@@ -279,7 +279,7 @@ export async function POST(req: NextRequest) {
     if (rawMode === 'ultra') {
       selectedModel = ULTRA_MODEL; // gemini-4-hydrogen
     } else if (rawMode === 'pro') {
-      selectedModel = PRO_MODEL;   // gemini-3.8-flash
+      selectedModel = PRO_MODEL;   // Groq qwen/qwen3.8-27b
     } else {
       selectedModel = PRO_MODEL;
     }
@@ -639,7 +639,7 @@ export async function POST(req: NextRequest) {
       }
 
       const selectedKey = pickApiKey(apiKeys, attempt);
-      const actualEngineModel = currentModel === ULTRA_MODEL ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
+      const actualEngineModel = currentModel === ULTRA_MODEL ? 'gemini-4-hydrogen' : 'gemini-4-hydrogen';
       const directGoogleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(actualEngineModel)}:streamGenerateContent?alt=sse&key=${selectedKey}`;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 45_000 : UPSTREAM_TIMEOUT_MS);
