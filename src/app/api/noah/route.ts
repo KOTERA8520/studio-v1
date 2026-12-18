@@ -442,6 +442,131 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    // [협회장 집무실 Pro 모드] Groq qwen/qwen3.8-27b 무료 초고속 스트리밍 직결
+    if (rawMode !== 'ultra') {
+      const groqKey = readServerEnv(['GROQ_API_KEY', 'GROQ_KEY']);
+      if (!groqKey) {
+        return NextResponse.json(
+          { success: false, error: 'GROQ_API_KEY 환경변수가 설정되어 있지 않습니다.' },
+          { status: 500, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      const groqMessages: any[] = [{ role: 'system', content: finalSystemPrompt }];
+      for (const c of contents) {
+        const role = c.role === 'model' ? 'assistant' : 'user';
+        const textParts: string[] = [];
+        const imageParts: any[] = [];
+        for (const p of c.parts) {
+          if (p.text) textParts.push(p.text);
+          if (p.inline_data) {
+            imageParts.push({
+              type: 'image_url',
+              image_url: { url: `data:${p.inline_data.mime_type};base64,${p.inline_data.data}` }
+            });
+          }
+        }
+        if (imageParts.length > 0) {
+          groqMessages.push({
+            role,
+            content: [{ type: 'text', text: textParts.join('\n\n') || '(내용 없음)' }, ...imageParts]
+          });
+        } else {
+          groqMessages.push({
+            role,
+            content: textParts.join('\n\n') || '(내용 없음)'
+          });
+        }
+      }
+
+      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'qwen/qwen3.8-27b',
+          messages: groqMessages,
+          temperature: 0.6,
+          stream: true,
+        }),
+      });
+
+      if (!groqRes.ok) {
+        const errText = await groqRes.text().catch(() => '');
+        return NextResponse.json(
+          { success: false, error: `Groq 엔진 오류 (HTTP ${groqRes.status})`, detail: errText.slice(0, 1000) },
+          { status: groqRes.status, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+      const groqReader = groqRes.body?.getReader();
+
+      const responseStream = new ReadableStream({
+        async start(controller) {
+          if (!groqReader) {
+            controller.close();
+            return;
+          }
+          let buffer = '';
+          try {
+            while (true) {
+              const { done, value } = await groqReader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed.startsWith(':')) continue;
+                if (trimmed === 'data: [DONE]') continue;
+                if (trimmed.startsWith('data: ')) {
+                  try {
+                    const json = JSON.parse(trimmed.slice(6));
+                    const delta = json.choices?.[0]?.delta?.content;
+                    if (delta) {
+                      const geminiFormatChunk = `data: ${JSON.stringify({
+                        candidates: [{ content: { parts: [{ text: delta }] } }],
+                      })}\n\n`;
+                      controller.enqueue(encoder.encode(geminiFormatChunk));
+                    }
+                  } catch {}
+                }
+              }
+            }
+          } catch (err) {
+            controller.error(err);
+          } finally {
+            groqReader.releaseLock();
+            controller.close();
+          }
+        },
+      });
+
+      const res = new NextResponse(responseStream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, no-transform',
+          Connection: 'keep-alive',
+        },
+      });
+
+      if (passcode === '1q2w3e4r**' || passcode === '1ㅂ2ㅈ3ㄷ4ㄱ**') {
+        const signedToken = await signChairmanToken(String(Date.now()), signingSecret);
+        res.cookies.set('nstudio_chairman_auth', signedToken, {
+          httpOnly: true,
+          secure: req.nextUrl.origin.startsWith('https://'),
+          sameSite: 'lax',
+          path: '/',
+        });
+      }
+
+      return res;
+    }
+
     const requestPayload = JSON.stringify({
       systemInstruction: { parts: [{ text: finalSystemPrompt }] },
       contents,
