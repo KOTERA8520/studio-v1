@@ -600,6 +600,7 @@ export default function NoahCommandCenterPage() {
 
   const handleDeleteSingleMessage = (messageId: string) => {
     if (isStreaming) return;
+    if (!window.confirm('해당 메시지를 삭제하시겠습니까?')) return;
     setMessagesByAssistant((prev) => {
       const currentList = prev[activeAssistant.id] || [];
       const filtered = currentList.filter((msg) => msg.id !== messageId);
@@ -935,6 +936,9 @@ export default function NoahCommandCenterPage() {
   };
 
   const handleStartNewSessionForCurrentAssistant = () => {
+    if (messages.length > 1 && !window.confirm(`'${activeAssistant.name}'와의 새 집무 대화를 시작하시겠습니까?\n(직전 대화 요약은 자동으로 인수인계됩니다.)`)) {
+      return;
+    }
     const currentMsgs = messagesByAssistant[activeAssistant.id] || [];
     let initialMsg = createWelcomeMessage(activeAssistant.name);
 
@@ -1692,7 +1696,7 @@ export default function NoahCommandCenterPage() {
           <div
             ref={chatScrollContainerRef}
             onScroll={handleChatScroll}
-            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 sm:p-4 space-y-3 sm:space-y-4 relative"
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 sm:p-4 space-y-3 relative w-full max-w-full"
           >
             {messages.map((m) => {
               const isModel = m.role === 'model';
@@ -1765,7 +1769,7 @@ export default function NoahCommandCenterPage() {
             )}
           </div>
 
-          <div className="shrink-0 p-3 border-t border-slate-800 bg-slate-950">
+          <div className="shrink-0 p-2 sm:p-3 border-t border-slate-800 bg-slate-950 w-full">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((att, idx) => (
