@@ -452,7 +452,27 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const groqMessages: any[] = [{ role: 'system', content: finalSystemPrompt }];
+      // [외부 인터넷 실시간 검색 통신 모듈]
+      let webSearchResults = '';
+      const lastUserPartText = contents.filter((c: any) => c.role === 'user').slice(-1)[0]?.parts?.map((p: any) => p.text || '').join(' ') || '';
+      if (lastUserPartText.trim().length > 1) {
+        try {
+          const searchRes = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(lastUserPartText)}&format=json&no_html=1&skip_disambig=1`, {
+            signal: AbortSignal.timeout(3000),
+          });
+          if (searchRes.ok) {
+            const sData: any = await searchRes.json();
+            const snippet = sData.AbstractText || sData.RelatedTopics?.slice(0, 3)?.map((t: any) => t.Text).filter(Boolean).join('\n') || '';
+            if (snippet) {
+              webSearchResults = `\n\n[실시간 외부 인터넷 검색 결과]\n${snippet}`;
+            }
+          }
+        } catch (e) {
+          console.warn('[Pro Mode Search Error]', e);
+        }
+      }
+
+      const groqMessages: any[] = [{ role: 'system', content: finalSystemPrompt + webSearchResults }];
       for (const c of contents) {
         const role = c.role === 'model' ? 'assistant' : 'user';
         const textParts: string[] = [];
