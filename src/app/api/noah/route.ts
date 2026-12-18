@@ -452,23 +452,36 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // [외부 인터넷 실시간 검색 통신 모듈]
+      // [Tavily AI Search 실시간 외부 인터넷 검색 모듈]
       let webSearchResults = '';
+      const tavilyApiKey = readServerEnv(['TAVILY_API_KEY', 'TAVILY_KEY']);
       const lastUserPartText = contents.filter((c: any) => c.role === 'user').slice(-1)[0]?.parts?.map((p: any) => p.text || '').join(' ') || '';
-      if (lastUserPartText.trim().length > 1) {
+      if (tavilyApiKey && lastUserPartText.trim().length > 1) {
         try {
-          const searchRes = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(lastUserPartText)}&format=json&no_html=1&skip_disambig=1`, {
-            signal: AbortSignal.timeout(3000),
+          const tavilyRes = await fetch('https://api.tavily.com/search', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              api_key: tavilyApiKey,
+              query: lastUserPartText,
+              search_depth: 'basic',
+              include_answer: true,
+              max_results: 5,
+            }),
+            signal: AbortSignal.timeout(5000),
           });
-          if (searchRes.ok) {
-            const sData: any = await searchRes.json();
-            const snippet = sData.AbstractText || sData.RelatedTopics?.slice(0, 3)?.map((t: any) => t.Text).filter(Boolean).join('\n') || '';
-            if (snippet) {
-              webSearchResults = `\n\n[실시간 외부 인터넷 검색 결과]\n${snippet}`;
+          if (tavilyRes.ok) {
+            const tData: any = await tavilyRes.json();
+            const answer = tData.answer ? `[AI 요약 요점]\n${tData.answer}\n\n` : '';
+            const results = tData.results?.map((r: any, idx: number) => `[출처 ${idx + 1}: ${r.title}]\n${r.content}\n(URL: ${r.url})`).join('\n\n') || '';
+            if (answer || results) {
+              webSearchResults = `\n\n[실시간 Tavily 검색 및 정책/공고 수집 데이터]\n${answer}${results}`;
             }
           }
         } catch (e) {
-          console.warn('[Pro Mode Search Error]', e);
+          console.warn('[Tavily Search Error]', e);
         }
       }
 
