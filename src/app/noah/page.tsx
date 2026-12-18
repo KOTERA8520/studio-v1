@@ -1711,9 +1711,9 @@ export default function NoahCommandCenterPage() {
                     </div>
                   )}
                   <div
-                    className={`max-w-4xl rounded-xl p-3 sm:p-3.5 text-xs sm:text-sm leading-relaxed relative min-w-0 break-words ${
+                    className={`rounded-xl p-3 sm:p-3.5 text-xs sm:text-sm leading-relaxed relative min-w-0 break-words ${
                       isModel
-                        ? 'bg-slate-950 border border-slate-800 text-slate-200 flex-1 overflow-x-hidden max-md:[&_table]:block max-md:[&_table]:max-w-full max-md:[&_table]:overflow-x-auto max-md:[&_th]:whitespace-nowrap max-md:[&_td]:min-w-[90px] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_a]:break-all'
+                        ? 'w-full max-w-full bg-slate-950 border border-slate-800 text-slate-200 flex-1 overflow-x-hidden max-md:[&_table]:block max-md:[&_table]:max-w-full max-md:[&_table]:overflow-x-auto max-md:[&_th]:whitespace-nowrap max-md:[&_td]:min-w-[90px] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_a]:break-all'
                         : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap max-w-[88%] sm:max-w-2xl'
                     }`}
                   >
