@@ -125,7 +125,7 @@ async function searchTavilySafe(query: string): Promise<string> {
 
       const textBlocks = results.map((r: any, idx: number) => {
         const title = String(r.title || '').trim();
-        const content = String(r.content || '').trim().slice(0, 200);
+        const content = String(r.content || '').trim().slice(0, 140);
         const url = String(r.url || '').trim();
         return `[최신자료 ${idx + 1}] ${title}\n요약: ${content}\n출처: ${url}`;
       });
@@ -181,7 +181,7 @@ async function sendGroqRequest(
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 2048,
+        max_tokens: 1200,
         messages,
       }),
     });
@@ -417,11 +417,11 @@ export async function POST(req: NextRequest) {
 
     const rawHistory = Array.isArray(body?.history) ? body.history : [];
     const safeHistoryForSearch = rawHistory
-      .slice(-6)
+      .slice(-2)
       .filter((item: any) => item && typeof item.text === 'string' && item.text.trim())
       .map((item: any) => ({
         role: item.role === 'model' ? ('model' as const) : ('user' as const),
-        text: String(item.text).slice(0, 1200),
+        text: String(item.text).slice(0, 400),
       }));
 
     const contents = [
