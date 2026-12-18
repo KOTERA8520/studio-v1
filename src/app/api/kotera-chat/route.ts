@@ -65,6 +65,80 @@ function readOptionalEnv(name: string): string {
   return typeof val === 'string' ? val.trim() : '';
 }
 
+function getTavilyApiKey(): string {
+  const cfEnv = getCloudflareContextEnv();
+  const candidates = [
+    cfEnv.TAVILY_API_KEY,
+    cfEnv.NEXT_PUBLIC_TAVILY_API_KEY,
+    process.env.TAVILY_API_KEY,
+    process.env.NEXT_PUBLIC_TAVILY_API_KEY,
+    (globalThis as any).TAVILY_API_KEY,
+    (globalThis as any).process?.env?.TAVILY_API_KEY,
+    (globalThis as any).__ENV__?.TAVILY_API_KEY
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim().startsWith('tvly-')) {
+      return c.trim();
+    }
+    if (typeof c === 'string' && c.trim().length > 10) {
+      return c.trim();
+    }
+  }
+  return '';
+}
+
+function shouldSearchTavily(query: string): boolean {
+  const normalized = query.toLowerCase();
+  const searchTriggers = [
+    '최신', '뉴스', '동향', '올해', '2026', '발표', '보도', '속보',
+    '공고', '신청기간', '접수일정', '부처', '중기부', '과기부', '산업부',
+    '경쟁률', '선정결과', '추경', '개정', '신설', '지원규모'
+  ];
+  return searchTriggers.some((kw) => normalized.includes(kw));
+}
+
+async function searchTavilySafe(query: string): Promise<string> {
+  const apiKey = getTavilyApiKey();
+  if (!apiKey) return '';
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const res = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        api_key: apiKey,
+        query,
+        search_depth: 'basic',
+        include_answer: false,
+        max_results: 3,
+      }),
+    });
+    if (!res.ok) return '';
+    const data: any = await res.json().catch(() => null);
+    const results = Array.isArray(data?.results) ? data.results : [];
+    if (results.length === 0) return '';
+
+    const textBlocks = results.map((r: any, idx: number) => {
+      const title = String(r.title || '').trim();
+      const content = String(r.content || '').trim().slice(0, 300);
+      const url = String(r.url || '').trim();
+      return `[검색 ${idx + 1}] ${title}\n내용: ${content}\n출처: ${url}`;
+    });
+
+    return `\n### [실시간 웹 검색 최신 정보 (Tavily 연동)]\n` + textBlocks.join('\n\n') + '\n';
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function getGroqApiKey(): string {
   const cfEnv = getCloudflareContextEnv();
   const candidates = [
@@ -177,7 +251,8 @@ function getKstTimeContext() {
 
 function buildKoteraHelperSystemPrompt(
   bookContext: string,
-  lawContext: string
+  lawContext: string,
+  webSearchContext: string = ''
 ): string {
   const kst = getKstTimeContext();
   const liveNotice = readOptionalEnv('KOTERA_LIVE_NOTICE');
@@ -282,6 +357,7 @@ ${bookContext}
 
 ### [G] R&D 3대 핵심 법령·지침 지식베이스 (KOTERA 탑재)
 ${lawContext}
+${webSearchContext}
 `.trim();
 }
 
@@ -351,7 +427,13 @@ export async function POST(req: NextRequest) {
 
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
-    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext);
+    
+    let webSearchContext = '';
+    if (shouldSearchTavily(rawMessage)) {
+      webSearchContext = await searchTavilySafe(rawMessage);
+    }
+
+    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, webSearchContext);
 
     if (isRestrictedQuery(rawMessage)) {
       return NextResponse.json(
