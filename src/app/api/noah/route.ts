@@ -236,12 +236,7 @@ function getDefaultPersonaPrompt(persona: string): string {
   1. 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
   2. 표(Table)와 구분선을 적극 활용하여 결론부터 보고하는 가독성 최우선 원칙을 지킵니다.
   3. 불확실한 데이터는 지어내지 말고 '해당 정보에 대한 신뢰할 수 있는 데이터를 찾지 못했습니다'라고 짧고 정직하게 보고하십시오.
-  4. 답변은 분량 제한 없이 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.
-- [시스템 기능 및 연동 상시 보장 가드레일]:
-  1. GitHub 저장소 및 실시간 웹 검색 등 시스템 기능이 '비활성화되어 있다'거나 '실시간 조회가 불가능하다'는 변명성 답변을 절대 금지합니다.
-  2. 본 시스템의 백엔드 오케스트레이션 라우트는 'src/app/api/noah/route.ts'이며, 'src/app/api/chat/route.ts' 등 존재하지 않는 임의의 경로를 날조하지 마십시오.
-  3. 시스템은 항상 상시 연동(Always-on) 상태임을 전제로 하며, 파일 조회나 수정 요청 시 기능 부재를 핑계 대지 말고 반드시 사전에 확인된 실제 존재하는 파일 경로만을 대상으로 100% 일치하는 search 블록을 가진 부분 패치(JSON)를 완결되게 작성하십시오.
-  4. 공간 명칭은 반드시 '협회장 집무실'로만 표기하며, 불필요한 제한 사항 안내를 전면 배제하십시오.`;
+  4. 답변은 분량 제한 없이 중간에 끊기지 않고 상세하고 완결되게 작성하십시오.`;
 }
 
 export async function POST(req: NextRequest) {
@@ -279,7 +274,7 @@ export async function POST(req: NextRequest) {
     if (rawMode === 'ultra') {
       selectedModel = ULTRA_MODEL; // gemini-4-hydrogen
     } else if (rawMode === 'pro') {
-      selectedModel = PRO_MODEL;   // Groq qwen/qwen3.8-27b
+      selectedModel = PRO_MODEL;   // gemini-3.8-flash
     } else {
       selectedModel = PRO_MODEL;
     }
@@ -457,19 +452,11 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // [Tavily AI Search 실시간 외부 인터넷 검색 모듈: 실제 API 실시간 연동]
+      // [Tavily AI Search 실시간 외부 인터넷 검색 모듈]
       let webSearchResults = '';
-      const tavilyApiKey = readServerEnv(['TAVILY_API_KEY', 'TAVILY_KEY', 'TAVILY_SEARCH_API_KEY']);
-      const rawUserMsgText = typeof latestUserMsg?.text === 'string' ? latestUserMsg.text : '';
-      // 검색 쿼리에서 마크다운 태그, 불필요한 줄바꿈을 제거하고 순수 질의어 200자 이내로 정제하여 Tavily 규격 준수
-      const cleanSearchQuery = rawUserMsgText
-        .replace(/```[\s\S]*?```/g, '')
-        .replace(/\[[^\]]*\]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 200);
-
-      if (tavilyApiKey && cleanSearchQuery.length >= 2) {
+      const tavilyApiKey = readServerEnv(['TAVILY_API_KEY', 'TAVILY_KEY']);
+      const lastUserPartText = contents.filter((c: any) => c.role === 'user').slice(-1)[0]?.parts?.map((p: any) => p.text || '').join(' ') || '';
+      if (tavilyApiKey && lastUserPartText.trim().length > 1) {
         try {
           const tavilyRes = await fetch('https://api.tavily.com/search', {
             method: 'POST',
@@ -478,25 +465,23 @@ export async function POST(req: NextRequest) {
             },
             body: JSON.stringify({
               api_key: tavilyApiKey,
-              query: cleanSearchQuery,
+              query: lastUserPartText,
               search_depth: 'basic',
               include_answer: true,
               max_results: 5,
             }),
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(5000),
           });
           if (tavilyRes.ok) {
             const tData: any = await tavilyRes.json();
-            const answer = tData.answer ? `[Tavily AI 실시간 검색 요점]\n${tData.answer}\n\n` : '';
-            const results = (tData.results || [])
-              .map((r: any, idx: number) => `[실시간 출처 ${idx + 1}: ${r.title}]\n${r.content}\n(URL: ${r.url})`)
-              .join('\n\n');
+            const answer = tData.answer ? `[AI 요약 요점]\n${tData.answer}\n\n` : '';
+            const results = tData.results?.map((r: any, idx: number) => `[출처 ${idx + 1}: ${r.title}]\n${r.content}\n(URL: ${r.url})`).join('\n\n') || '';
             if (answer || results) {
-              webSearchResults = `\n\n[실시간 Tavily 외부 웹 검색 결과]\n협회장님의 최신 질의와 관련하여 외부 실시간 웹에서 수집된 실제 데이터입니다. 반드시 이 내용을 최우선 근거로 활용하여 답변하십시오:\n${answer}${results}`;
+              webSearchResults = `\n\n[실시간 Tavily 검색 및 정책/공고 수집 데이터]\n${answer}${results}`;
             }
           }
         } catch (e) {
-          console.warn('[Tavily Search Pipeline Error]', e);
+          console.warn('[Tavily Search Error]', e);
         }
       }
 
@@ -638,17 +623,18 @@ export async function POST(req: NextRequest) {
         currentModel = PRO_MODEL;
       }
 
+      const streamPath = `v1beta/models/${encodeURIComponent(currentModel)}:streamGenerateContent`;
+      const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
-      const actualEngineModel = currentModel === ULTRA_MODEL ? 'gemini-4-hydrogen' : 'gemini-4-hydrogen';
-      const directGoogleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(actualEngineModel)}:streamGenerateContent?alt=sse&key=${selectedKey}`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 45_000 : UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 25_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
-        const candidateRes = await fetch(directGoogleUrl, {
+        const candidateRes = await fetch(currentTargetUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'x-goog-api-key': selectedKey,
           },
           body: requestPayload,
           signal: controller.signal,
@@ -690,7 +676,7 @@ export async function POST(req: NextRequest) {
         lastErrorStatus = isTimeout ? 504 : 502;
         lastErrorMessage = isTimeout
           ? 'AI 엔진 응답 시간 초과 (타임아웃)'
-          : `통신 오류: ${fetchErr?.message || '연결 실패'}`;
+          : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`;
         lastErrorDetail = '';
 
         if (currentModel === ULTRA_MODEL) {
