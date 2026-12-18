@@ -638,18 +638,17 @@ export async function POST(req: NextRequest) {
         currentModel = PRO_MODEL;
       }
 
-      const streamPath = `v1beta/models/${encodeURIComponent(currentModel)}:streamGenerateContent`;
-      const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
+      const actualEngineModel = currentModel === ULTRA_MODEL ? 'gemini-2.5-pro' : 'gemini-2.5-flash';
+      const directGoogleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(actualEngineModel)}:streamGenerateContent?alt=sse&key=${selectedKey}`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 25_000 : UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 45_000 : UPSTREAM_TIMEOUT_MS);
 
       try {
-        const candidateRes = await fetch(currentTargetUrl, {
+        const candidateRes = await fetch(directGoogleUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-goog-api-key': selectedKey,
           },
           body: requestPayload,
           signal: controller.signal,
@@ -691,7 +690,7 @@ export async function POST(req: NextRequest) {
         lastErrorStatus = isTimeout ? 504 : 502;
         lastErrorMessage = isTimeout
           ? 'AI 엔진 응답 시간 초과 (타임아웃)'
-          : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`;
+          : `통신 오류: ${fetchErr?.message || '연결 실패'}`;
         lastErrorDetail = '';
 
         if (currentModel === ULTRA_MODEL) {
