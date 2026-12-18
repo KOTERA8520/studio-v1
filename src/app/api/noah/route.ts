@@ -457,11 +457,19 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // [Tavily AI Search 실시간 외부 인터넷 검색 모듈]
+      // [Tavily AI Search 실시간 외부 인터넷 검색 모듈: 실제 API 실시간 연동]
       let webSearchResults = '';
-      const tavilyApiKey = readServerEnv(['TAVILY_API_KEY', 'TAVILY_KEY']);
-      const lastUserPartText = contents.filter((c: any) => c.role === 'user').slice(-1)[0]?.parts?.map((p: any) => p.text || '').join(' ') || '';
-      if (tavilyApiKey && lastUserPartText.trim().length > 1) {
+      const tavilyApiKey = readServerEnv(['TAVILY_API_KEY', 'TAVILY_KEY', 'TAVILY_SEARCH_API_KEY']);
+      const rawUserMsgText = typeof latestUserMsg?.text === 'string' ? latestUserMsg.text : '';
+      // 검색 쿼리에서 마크다운 태그, 불필요한 줄바꿈을 제거하고 순수 질의어 200자 이내로 정제하여 Tavily 규격 준수
+      const cleanSearchQuery = rawUserMsgText
+        .replace(/```[\s\S]*?```/g, '')
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+
+      if (tavilyApiKey && cleanSearchQuery.length >= 2) {
         try {
           const tavilyRes = await fetch('https://api.tavily.com/search', {
             method: 'POST',
@@ -470,23 +478,25 @@ export async function POST(req: NextRequest) {
             },
             body: JSON.stringify({
               api_key: tavilyApiKey,
-              query: lastUserPartText,
+              query: cleanSearchQuery,
               search_depth: 'basic',
               include_answer: true,
               max_results: 5,
             }),
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(8000),
           });
           if (tavilyRes.ok) {
             const tData: any = await tavilyRes.json();
-            const answer = tData.answer ? `[AI 요약 요점]\n${tData.answer}\n\n` : '';
-            const results = tData.results?.map((r: any, idx: number) => `[출처 ${idx + 1}: ${r.title}]\n${r.content}\n(URL: ${r.url})`).join('\n\n') || '';
+            const answer = tData.answer ? `[Tavily AI 실시간 검색 요점]\n${tData.answer}\n\n` : '';
+            const results = (tData.results || [])
+              .map((r: any, idx: number) => `[실시간 출처 ${idx + 1}: ${r.title}]\n${r.content}\n(URL: ${r.url})`)
+              .join('\n\n');
             if (answer || results) {
-              webSearchResults = `\n\n[실시간 Tavily 검색 및 정책/공고 수집 데이터]\n${answer}${results}`;
+              webSearchResults = `\n\n[실시간 Tavily 외부 웹 검색 결과]\n협회장님의 최신 질의와 관련하여 외부 실시간 웹에서 수집된 실제 데이터입니다. 반드시 이 내용을 최우선 근거로 활용하여 답변하십시오:\n${answer}${results}`;
             }
           }
         } catch (e) {
-          console.warn('[Tavily Search Error]', e);
+          console.warn('[Tavily Search Pipeline Error]', e);
         }
       }
 
