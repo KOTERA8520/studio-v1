@@ -1315,7 +1315,7 @@ export default function NoahCommandCenterPage() {
 
   return (
     <div className="h-screen overflow-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-3 py-2 md:px-4 md:py-2.5 flex items-center justify-between gap-2 z-20">
+      <header className="shrink-0 border-b border-slate-800 bg-[#121824] px-3 py-1.5 md:px-4 md:py-2 flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-2 md:gap-3 min-w-0">
           <button
             type="button"
@@ -1651,7 +1651,7 @@ export default function NoahCommandCenterPage() {
             </div>
           )}
 
-          <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-3 py-1.5 md:px-4 md:py-2 flex items-center justify-between gap-2 text-xs overflow-x-auto">
+          <div className="shrink-0 bg-slate-950/80 border-b border-slate-800 px-3 py-1 md:px-4 md:py-1.5 flex items-center justify-between gap-2 text-xs overflow-x-auto">
             <div className="flex items-center gap-1.5 md:gap-2 min-w-0 shrink-0">
               <span className="text-emerald-400 font-bold shrink-0">[{activeAssistant.name}]</span>
               <span className="text-slate-400 shrink-0">대화명:</span>
@@ -1717,7 +1717,7 @@ export default function NoahCommandCenterPage() {
                         : 'bg-emerald-700 text-white font-medium whitespace-pre-wrap max-w-[88%] sm:max-w-2xl'
                     }`}
                   >
-                    <div className="flex items-center justify-end mb-1">
+                    <div className="flex items-center justify-end mb-0.5 opacity-60 sm:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={() => handleDeleteSingleMessage(m.id)}
@@ -1799,7 +1799,7 @@ export default function NoahCommandCenterPage() {
 
             <form
               onSubmit={handleSendMessage}
-              className="flex gap-2 items-end bg-slate-900 border border-slate-800 focus-within:border-emerald-500 rounded-2xl px-3 py-2"
+              className="flex gap-2 items-end bg-slate-900 border border-slate-800 focus-within:border-emerald-500 rounded-2xl px-3 py-1.5 sm:py-2"
             >
               <input
                 type="file"
