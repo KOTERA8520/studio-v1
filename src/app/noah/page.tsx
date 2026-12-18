@@ -1346,7 +1346,7 @@ export default function NoahCommandCenterPage() {
               >
                 {engineMode === 'ultra'
                   ? 'gemini-4-hydrogen (Ultra)'
-                  : 'gemini-3.8-flash (Pro 고속)'}
+                  : 'Qwen 3.8-27B (Groq Pro 초고속)'}
               </span>
               <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
                 <button
@@ -1371,7 +1371,7 @@ export default function NoahCommandCenterPage() {
                       ? 'bg-amber-500 text-slate-950 shadow'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
-                  title="초고속 응답·504 타임아웃 회피용"
+                  title="Groq Qwen 3.8-27B 무료 초고속 스트리밍"
                 >
                   ⚡ Pro
                 </button>
