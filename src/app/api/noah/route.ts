@@ -542,10 +542,20 @@ export async function POST(req: NextRequest) {
         latestUserMsg?.role !== 'model' && typeof latestUserMsg?.text === 'string'
           ? latestUserMsg.text.trim()
           : '';
-      if (shouldSearchNoahTavily(rawLatestUserText)) {
-        const tavilyRes = await searchNoahTavilySafe(rawLatestUserText);
+      let effectiveSearchQuery = shouldSearchNoahTavily(rawLatestUserText) ? rawLatestUserText : '';
+      if (!effectiveSearchQuery && rawLatestUserText.length > 0 && rawLatestUserText.length <= 45 && /(올려|다시|해줘|보여|왜|어때|결과)/.test(rawLatestUserText)) {
+        const prevUsers = trimmedMessages
+          .slice(0, lastIndex)
+          .filter((m: any) => m?.role !== 'model' && typeof m?.text === 'string');
+        const prevUserText = prevUsers.length > 0 ? prevUsers[prevUsers.length - 1].text.trim() : '';
+        if (shouldSearchNoahTavily(prevUserText)) {
+          effectiveSearchQuery = prevUserText;
+        }
+      }
+      if (effectiveSearchQuery) {
+        const tavilyRes = await searchNoahTavilySafe(effectiveSearchQuery);
         if (tavilyRes.ok && tavilyRes.contextText) {
-          webSearchResults = `\n\n${tavilyRes.contextText}\n[실시간 검색 답변 원칙]\n- 반드시 위 검색 결과에 포함된 실제 제목·요약·URL만 인용하여 보고하십시오.\n- 위 목록에 없는 기사·날짜·URL은 절대 추측하거나 지어내지 마십시오.`;
+          webSearchResults = `\n\n${tavilyRes.contextText}\n[실시간 검색 답변 원칙]\n- 현재 Tavily 실시간 인터넷 검색이 정상 연결되어 위 최신 자료를 방금 조회했습니다. '오프라인 모드'나 '실시간 검색 불가'라고 절대 말하지 마십시오.\n- 반드시 위 검색 결과에 포함된 실제 제목·요약·URL만 인용하여 보고하십시오.\n- 위 목록에 없는 기사·날짜·URL은 절대 추측하거나 지어내지 마십시오.`;
         } else {
           webSearchResults = `\n\n[실시간 검색 실패 알림 (${tavilyRes.reason})]\n- Tavily 실시간 검색을 시도했으나 확인된 자료를 가져오지 못했습니다.\n- 절대 임의로 기사·뉴스·URL을 지어내지 말고, 검색 결과를 확인하지 못했다는 사실만 정직하게 보고하십시오.`;
         }
@@ -578,19 +588,26 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${groqKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'qwen/qwen3.8-27b',
-          messages: groqMessages,
-          temperature: 0.6,
-          stream: true,
-        }),
-      });
+      const proCandidateModels = ['qwen/qwen3.8-27b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+      let groqRes!: Response;
+      for (let gIdx = 0; gIdx < proCandidateModels.length; gIdx++) {
+        if (gIdx > 0) await sleep(1200);
+        groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${groqKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: proCandidateModels[gIdx],
+            messages: groqMessages,
+            temperature: 0.6,
+            stream: true,
+          }),
+        });
+        if (groqRes.ok) break;
+        if (![429, 500, 502, 503].includes(groqRes.status)) break;
+      }
 
       if (!groqRes.ok) {
         const errText = await groqRes.text().catch(() => '');
