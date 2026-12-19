@@ -131,7 +131,7 @@ const KOREAN_NEWS_DOMAINS = [
   'mk.co.kr',
   'chosun.com',
   'joongang.co.kr',
-  'donga.com',
+  'www.donga.com',
   'hani.co.kr',
   'khan.co.kr',
   'sedaily.com',
@@ -143,19 +143,36 @@ const KOREAN_NEWS_DOMAINS = [
 ];
 
 function cleanNoahTavilyQuery(raw: string): string {
-  const core = raw
+  const dateMatch = raw.match(/(?:(20\d{2})년\s*)?(\d{1,2})월\s*(\d{1,2})일/);
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  const targetYear = dateMatch?.[1] || String(kst.getUTCFullYear());
+  const targetMonth = dateMatch?.[2] || String(kst.getUTCMonth() + 1);
+  const targetDay = dateMatch?.[3] || String(kst.getUTCDate());
+
+  const stripped = raw
     .replace(/[~!?.·,]+/g, ' ')
     .replace(/(20\d{2}년\s*)?\d{1,2}월\s*\d{1,2}일(자)?(의|에|까지)?/g, ' ')
-    .replace(/(그러니까|내가|지시하잖아|지시하는데|지시했잖아|지금|빨리|다시|도대체|왜|허위가\s*아닌|가짜\s*기사를|가짜로|찾아\s*달라고|올려\s*달라고|찾아줘|알려줘|검색해줘|올려줘|뽑아줘|보여줘|딱\s*\d+개만|인터넷\s*기사|기사\s*\d+개를|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야|오늘자|오늘의|오늘|어제|실시간|최신|주요\s*뉴스[를은이가]?|뉴스[를은이가]?|기사[를은이가]?|헤드라인[을은이가]?|속보[를은이가]?|관련|대한|관한|\d+건|\d+개)/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!core || core.length <= 1) {
-    return '연합뉴스 오늘 주요 뉴스';
+    .replace(/(지시\S*|올려\S*|찾아\S*|알려\S*|검색\S*|보여\S*|뽑아\S*|아닌\S*|아니\S*|그러니까|내가|다시|계속|빨리|제대로|진짜|도대체|허위\S*|가짜\S*|오늘\S*|어제\S*|실시간|최신|주요\s*뉴스\S*|뉴스\S*|기사\S*|속보\S*|헤드라인\S*|인터넷|관련|대한|관한|\d+건\S*|\d+개\S*)/g, ' ');
+
+  const core = stripped
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 1)
+    .join(' ');
+
+  if (!core) {
+    return `${targetYear}년 ${targetMonth}월 ${targetDay}일 주요 뉴스`;
   }
   return isNewsTopicNoahQuery(raw) ? `${core} 뉴스`.slice(0, 120) : core.slice(0, 120);
 }
 
-async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'general', includeDomains?: string[]): Promise<{ ok: boolean; status: number; results: any[]; reason: string }> {
+async function runTavilyOnce(
+  apiKey: string,
+  query: string,
+  topic: 'news' | 'general',
+  includeDomains?: string[],
+  timeRange?: 'day' | 'week'
+): Promise<{ ok: boolean; status: number; results: any[]; reason: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
@@ -170,6 +187,9 @@ async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'gen
     if (includeDomains && includeDomains.length > 0) {
       payload.include_domains = includeDomains;
     }
+    if (timeRange) {
+      payload.time_range = timeRange;
+    }
     const res = await fetch('https://api.tavily.com/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -179,6 +199,11 @@ async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'gen
     if (!res.ok) return { ok: false, status: res.status, results: [], reason: `TAVILY_HTTP_${res.status}` };
     const data: any = await res.json().catch(() => null);
     const results = Array.isArray(data?.results) ? data.results : [];
+    results.sort((a: any, b: any) => {
+      const ta = a?.published_date ? Date.parse(String(a.published_date)) || 0 : 0;
+      const tb = b?.published_date ? Date.parse(String(b.published_date)) || 0 : 0;
+      return tb - ta;
+    });
     return { ok: results.length > 0, status: res.status, results, reason: results.length > 0 ? 'OK' : 'TAVILY_EMPTY' };
   } catch (err: any) {
     return { ok: false, status: 0, results: [], reason: err?.name === 'AbortError' ? 'TAVILY_TIMEOUT' : 'TAVILY_FETCH_ERR' };
@@ -196,8 +221,14 @@ async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; re
 
   const useNewsTopic = isNewsTopicNoahQuery(rawQuery);
   const domains = useNewsTopic ? KOREAN_NEWS_DOMAINS : undefined;
-  let attempt = await runTavilyOnce(apiKey, queryUsed, useNewsTopic ? 'news' : 'general', domains);
+  let attempt = await runTavilyOnce(apiKey, queryUsed, useNewsTopic ? 'news' : 'general', domains, useNewsTopic ? 'day' : undefined);
   if (!attempt.ok && useNewsTopic && (attempt.reason === 'TAVILY_EMPTY' || attempt.reason === 'TAVILY_HTTP_400')) {
+    attempt = await runTavilyOnce(apiKey, queryUsed, 'general', domains, 'day');
+  }
+  if (!attempt.ok && useNewsTopic && (attempt.reason === 'TAVILY_EMPTY' || attempt.reason === 'TAVILY_HTTP_400')) {
+    attempt = await runTavilyOnce(apiKey, queryUsed, 'news', domains, 'week');
+  }
+  if (!attempt.ok && useNewsTopic && attempt.reason === 'TAVILY_HTTP_400') {
     attempt = await runTavilyOnce(apiKey, queryUsed, 'general', domains);
   }
   if (!attempt.ok) {
