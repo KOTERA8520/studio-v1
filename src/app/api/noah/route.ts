@@ -298,6 +298,57 @@ async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; re
   };
 }
 
+async function extractUrlWithTavilySafe(targetUrl: string): Promise<{ ok: boolean; reason: string; title: string; content: string }> {
+  const apiKey = readServerEnv(['TAVILY_API_KEY', 'NEXT_PUBLIC_TAVILY_API_KEY']);
+  if (!apiKey || apiKey.length < 15) {
+    return { ok: false, reason: 'TAVILY_API_KEY_MISSING', title: '', content: '' };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch('https://api.tavily.com/extract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        api_key: apiKey,
+        urls: [targetUrl],
+      }),
+    });
+    if (res.ok) {
+      const data: any = await res.json().catch(() => null);
+      const first = Array.isArray(data?.results) ? data.results[0] : null;
+      const rawContent = String(first?.raw_content || first?.content || '').trim();
+      if (rawContent.length > 40) {
+        return {
+          ok: true,
+          reason: 'OK',
+          title: String(first?.title || targetUrl).trim(),
+          content: rawContent.slice(0, 6000),
+        };
+      }
+    }
+    const fallbackSearch = await runTavilyOnce(apiKey, targetUrl, 'general');
+    if (fallbackSearch.ok && fallbackSearch.results[0]) {
+      const r0 = fallbackSearch.results[0];
+      const snippet = String(r0.content || '').trim();
+      if (snippet.length > 20) {
+        return {
+          ok: true,
+          reason: 'INDEX_FALLBACK',
+          title: String(r0.title || targetUrl).trim(),
+          content: snippet.slice(0, 4000),
+        };
+      }
+    }
+    return { ok: false, reason: res.ok ? 'EXTRACT_EMPTY_OR_BLOCKED' : `EXTRACT_HTTP_${res.status}`, title: '', content: '' };
+  } catch (err: any) {
+    return { ok: false, reason: err?.name === 'AbortError' ? 'EXTRACT_TIMEOUT' : 'EXTRACT_ERR', title: '', content: '' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function cleanToken(raw: unknown): string {
   if (!raw) return '';
   let text = String(raw).trim();
@@ -682,9 +733,29 @@ export async function POST(req: NextRequest) {
           effectiveSearchQuery = prevUserText;
         }
       }
+      const urlMatch = rawLatestUserText.length <= 1500 ? rawLatestUserText.match(/https?:\/\/[^\s]+/i) : null;
+      const targetExtractUrl = urlMatch ? urlMatch[0].replace(/[),.;'"<>]+$/, '').trim() : '';
+      if (targetExtractUrl) effectiveSearchQuery = '';
       const kstToday = getNoahKstDateStr();
       let directTavilyBanner = '';
-      if (effectiveSearchQuery) {
+      if (targetExtractUrl) {
+        const extracted = await extractUrlWithTavilySafe(targetExtractUrl);
+        if (extracted.ok && extracted.content) {
+          directTavilyBanner = `🔗 **실시간 URL 본문 추출 완료** (${targetExtractUrl})\n\n---\n\n`;
+          webSearchResults = `\n\n[추출된 웹페이지 본문: ${extracted.title}]\n출처: ${targetExtractUrl}\n내용:\n${extracted.content}\n\n[답변 원칙]\n- 위 본문은 방금 서버가 해당 URL에서 직접 추출한 실제 텍스트입니다. 동적 데이터라 읽을 수 없다고 말하지 말고 위 본문을 근거로 협회장님 지시를 수행하십시오.`;
+        } else {
+          const encoder = new TextEncoder();
+          const errMsg = `⚠️ 해당 URL 본문을 서버에서 직접 읽어오지 못했습니다. (사이트 동적 프레임 또는 크롤러 차단)\n- 대상 URL: ${targetExtractUrl}\n- 진단 코드: ${extracted.reason}\n- 해결 방법: 해당 게시글 본문을 복사해서 붙여넣으시거나 화면 캡처 이미지를 첨부해 주시면 즉시 분석해 드리겠습니다.`;
+          const directChunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: errMsg }] } }] })}\n\n`;
+          return new NextResponse(encoder.encode(directChunk), {
+            headers: {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store, no-transform',
+              Connection: 'keep-alive',
+            },
+          });
+        }
+      } else if (effectiveSearchQuery) {
         const tavilyRes = await searchNoahTavilySafe(effectiveSearchQuery);
         if (tavilyRes.ok && tavilyRes.contextText) {
           const listMd = tavilyRes.results
