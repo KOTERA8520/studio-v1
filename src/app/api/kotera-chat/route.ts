@@ -96,6 +96,10 @@ interface TavilySearchOutcome {
 
 function shouldSearchTavily(query: string): boolean {
   const normalized = query.toLowerCase();
+  const isMetaComplaint = ['검증된 검색자료', '무슨 말이야', '이게 뭐야', '어떻게 바꿔', '쓰레기'].some((kw) =>
+    normalized.includes(kw)
+  );
+  if (isMetaComplaint) return false;
   const searchTriggers = [
     '최신', '뉴스', '동향', '올해', '2026', '발표', '보도', '속보',
     '공고', '신청기간', '접수일정', '부처', '중기부', '과기부', '산업부',
@@ -110,12 +114,22 @@ function isExplicitWebSearchRequest(query: string): boolean {
   return ['기사', '뉴스', '속보', '보도', '검색'].some((kw) => normalized.includes(kw));
 }
 
+function isNewsTopicQuery(query: string): boolean {
+  const normalized = query.toLowerCase();
+  return ['뉴스', '기사', '속보', '보도', '언론', '탄핵', '대통령', '국회'].some((kw) =>
+    normalized.includes(kw)
+  );
+}
+
 function cleanTavilyQuery(raw: string): string {
   const cleaned = raw
     .replace(/[~!?.]{2,}/g, ' ')
-    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|헛소리\s*하지\s*말고|만들어\s*내지\s*말고|찾아\s*달라고|찾아줘|알려줘|검색해줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|구체적인\s*키워드는)/g, ' ')
+    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|헛소리\s*하지\s*말고|만들어\s*내지\s*말고|찾아\s*달라고|찾아줘|알려줘|검색해줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|구체적인\s*키워드는|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (/^(오늘|최신)?\s*(주요\s*)?(뉴스|기사)$/.test(cleaned)) {
+    return '대한민국 오늘 주요 뉴스';
+  }
   return (cleaned || raw.trim()).slice(0, 120);
 }
 
@@ -130,6 +144,7 @@ async function searchTavilySafe(query: string): Promise<TavilySearchOutcome> {
     const timer = setTimeout(() => controller.abort(), 7000);
 
     try {
+      const useNewsTopic = isNewsTopicQuery(query);
       const res = await fetch('https://api.tavily.com/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -137,6 +152,7 @@ async function searchTavilySafe(query: string): Promise<TavilySearchOutcome> {
         body: JSON.stringify({
           api_key: apiKey,
           query: cleanTavilyQuery(query),
+          topic: useNewsTopic ? 'news' : 'general',
           search_depth: 'basic',
           include_answer: false,
           max_results: 4,
@@ -155,7 +171,7 @@ async function searchTavilySafe(query: string): Promise<TavilySearchOutcome> {
         const title = String(r.title || '').trim();
         const content = String(r.content || '').trim().slice(0, 350);
         const url = String(r.url || '').trim();
-        return `[검증된 검색자료 ${idx + 1}] ${title}\n요약: ${content}\n실제 URL: ${url}`;
+        return `[검색결과 ${idx + 1}] ${title}\n요약: ${content}\n실제 URL: ${url}`;
       });
 
       return {
@@ -398,8 +414,9 @@ ${webSearchContext}
 
 ### [H] 실시간 인터넷 검색 및 허위 기사 생성 금지 지침 (최우선)
 - 위 [실시간 최신 검색 정보] 블록에 실제 검색 결과가 포함된 경우에만 그 제목·요약·실제 URL을 그대로 인용하여 안내하십시오.
+- 내부 참조 표기('[검색결과 1]' 등)를 회원님께 그대로 말하거나 '고정된 사전 자료'라는 표현을 절대 사용하지 마십시오.
 - [실시간 최신 검색 정보]에 없는 뉴스·기사 제목·발행일·URL(yna.co.kr 등)은 어떤 경우에도 추측하거나 지어내지 마십시오.
-- 검색 결과가 비어 있거나 확인되지 않을 때는 반드시 "현재 실시간 웹 검색에서 확인된 관련 기사나 자료를 찾지 못했습니다"라고 정직하게 안내하십시오.
+- 검색 결과가 질문과 무관하거나 확인되지 않을 때는 반드시 "현재 실시간 웹 검색에서 요청하신 주제와 직접 일치하는 기사를 찾지 못했습니다"라고 정직하게 안내하십시오.
 `.trim();
 }
 
