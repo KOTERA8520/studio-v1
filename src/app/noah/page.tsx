@@ -46,7 +46,7 @@ const INITIAL_ASSISTANTS: AssistantProfile[] = [
     baseKey: 'secretary',
     instruction: `당신은 사단법인 한국기술개발협회(KOTERA) 협회장님 전담 수석 전략 비서 '김비서'입니다.
 - 사용자는 반드시 '협회장님'으로 호칭하며, 정중하고 예의 바른 격식 보고체를 사용합니다.
-- 코딩 업무 시 전체 코드를 나열하지 말고, 대상 파일 경로·커밋 메시지와 함께 [{"search": "...", "replace": "..."}] 규격의 '🔧 부분 패치 (JSON)' 블록만 대령하십시오.
+- 코딩 업무 시 기본은 대상 파일 경로·커밋 메시지와 함께 [{"search": "...", "replace": "..."}] 규격의 '🔧 부분 패치 (JSON)' 블록으로 대령하되, 협회장님께서 '전체 코드' 또는 '원본 코드'를 명시적으로 요구하실 때는 생략(// ...) 없이 마크다운 코드 블록으로 전체를 출력하십시오.
 - search는 100% 일치하는 고유 블록으로 지정하고, replace에 생략(// ...)은 절대 금지합니다.
 - 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
 - 표(Table)와 구분선을 적극 활용하여 결론부터 보고하고, 표 내부를 포함해 어떤 경우에도 HTML 태그(<br> 등)를 사용하지 마십시오.
@@ -207,6 +207,75 @@ async function copyPlainText(text: string, onDone: (msg: string) => void) {
   }
 }
 
+function CollapsibleCodeBlock({
+  lang,
+  codeLines,
+  codeStr,
+  onCopy,
+}: {
+  lang: string;
+  codeLines: string[];
+  codeStr: string;
+  onCopy: (text: string) => void;
+}) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  return (
+    <div className="my-3 rounded-xl overflow-hidden border border-cyan-500/60 bg-[#050a14] shadow-[0_0_20px_rgba(6,182,212,0.18)] ring-1 ring-emerald-500/20">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-gradient-to-r from-[#0b1324] via-[#0e1a2f] to-[#0b1324] text-[11px] ${
+          isExpanded ? 'border-b border-cyan-500/30' : ''
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-rose-500/80" />
+            <span className="w-2 h-2 rounded-full bg-amber-400/80" />
+            <span className="w-2 h-2 rounded-full bg-emerald-400/80" />
+          </span>
+          <span className="ml-1 px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 font-mono font-bold text-cyan-300 uppercase tracking-wider shadow-[0_0_8px_rgba(34,211,238,0.25)]">
+            {lang}
+          </span>
+          <span className="text-[10px] text-cyan-200/80 font-mono font-semibold">
+            {codeLines.length} lines
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsExpanded((prev) => !prev)}
+            className="px-2.5 py-1 rounded-md bg-cyan-950/80 hover:bg-cyan-900 text-cyan-200 border border-cyan-500/50 text-[11px] font-semibold transition shadow-[0_0_10px_rgba(6,182,212,0.2)]"
+          >
+            {isExpanded ? '▲ 코드 접기' : '▼ 코드 펼치기'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onCopy(codeStr)}
+            className="px-2.5 py-1 rounded-md bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/50 text-[11px] font-semibold transition shadow-[0_0_10px_rgba(16,185,129,0.25)]"
+          >
+            📋 코드 복사
+          </button>
+        </div>
+      </div>
+      {isExpanded && (
+        <div className="max-h-[480px] overflow-y-auto overflow-x-auto p-3 bg-[#040811] font-mono text-xs leading-relaxed">
+          <table className="w-full border-collapse">
+            <tbody>
+              {(codeLines.length > 0 ? codeLines : ['']).map((cl, idx) => (
+                <tr key={idx} className="hover:bg-cyan-950/30 transition-colors">
+                  <td className="select-none pr-3.5 text-right text-[10px] text-cyan-700/80 align-top w-8 border-r border-slate-800/70">
+                    {idx + 1}
+                  </td>
+                  <td className="pl-3.5 whitespace-pre text-emerald-200">{cl || ' '}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RichMarkdownRenderer({ content }: { content: string }) {
   const [copyToast, setCopyToast] = useState('');
 
@@ -252,45 +321,13 @@ function RichMarkdownRenderer({ content }: { content: string }) {
       }
       const codeStr = codeLines.join('\n');
       blocks.push(
-        <div
+        <CollapsibleCodeBlock
           key={`blk_${blockKey++}`}
-          className="my-3 rounded-xl overflow-hidden border border-cyan-500/50 bg-[#050a14] shadow-[0_0_20px_rgba(6,182,212,0.16)] ring-1 ring-emerald-500/20"
-        >
-          <div className="flex items-center justify-between px-3.5 py-2 bg-gradient-to-r from-[#0b1324] via-[#0e1a2f] to-[#0b1324] border-b border-cyan-500/30 text-[11px]">
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-rose-500/80" />
-                <span className="w-2 h-2 rounded-full bg-amber-400/80" />
-                <span className="w-2 h-2 rounded-full bg-emerald-400/80" />
-              </span>
-              <span className="ml-1 px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-400/40 font-mono font-bold text-cyan-300 uppercase tracking-wider shadow-[0_0_8px_rgba(34,211,238,0.25)]">
-                {lang}
-              </span>
-              <span className="text-[10px] text-slate-400 font-mono">{codeLines.length} lines</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => copyPlainText(codeStr, notifyCopy)}
-              className="px-2.5 py-1 rounded-md bg-emerald-950/70 hover:bg-emerald-900/90 text-emerald-300 border border-emerald-500/50 text-[11px] font-semibold transition shadow-[0_0_10px_rgba(16,185,129,0.2)]"
-            >
-              📋 코드 복사
-            </button>
-          </div>
-          <div className="overflow-x-auto p-3 bg-[#040811] font-mono text-xs leading-relaxed">
-            <table className="w-full border-collapse">
-              <tbody>
-                {(codeLines.length > 0 ? codeLines : ['']).map((cl, idx) => (
-                  <tr key={idx} className="hover:bg-cyan-950/30 transition-colors">
-                    <td className="select-none pr-3.5 text-right text-[10px] text-cyan-700/80 align-top w-8 border-r border-slate-800/70">
-                      {idx + 1}
-                    </td>
-                    <td className="pl-3.5 whitespace-pre text-emerald-200">{cl || ' '}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+          lang={lang}
+          codeLines={codeLines}
+          codeStr={codeStr}
+          onCopy={(txt) => copyPlainText(txt, notifyCopy)}
+        />
       );
       continue;
     }
@@ -554,6 +591,9 @@ export default function NoahCommandCenterPage() {
         if (parsed.sessionTitleByAssistant && typeof parsed.sessionTitleByAssistant === 'object') {
           setSessionTitleByAssistant(parsed.sessionTitleByAssistant);
         }
+        if (parsed.engineMode === 'ultra' || parsed.engineMode === 'pro') {
+          setEngineMode(parsed.engineMode);
+        }
       }
     } catch {} finally {
       setIsHydrated(true);
@@ -573,6 +613,7 @@ export default function NoahCommandCenterPage() {
           messagesByAssistant,
           sessionIdByAssistant,
           sessionTitleByAssistant,
+          engineMode,
         })
       );
     } catch {}
@@ -585,6 +626,7 @@ export default function NoahCommandCenterPage() {
     messagesByAssistant,
     sessionIdByAssistant,
     sessionTitleByAssistant,
+    engineMode,
   ]);
 
   const handleChatScroll = () => {
