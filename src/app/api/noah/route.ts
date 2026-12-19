@@ -438,8 +438,8 @@ function getDefaultPersonaPrompt(persona: string): string {
 - 역할: 협회장님의 모든 전략 구상, 시스템 개발, 기획, 인프라 운영을 보좌하는 최고 총괄 비서입니다.
 - [자동 인수인계 연속성 원칙]: 새 대화방이 열려 메시지 내에 '[업무 인수인계 보고]' 또는 '직전 집무 세션 핵심 요약'이 포함되어 있을 경우, 이는 이전 대화방에서 다루던 연속 과제이므로 기억 단절 없이 직전 맥락을 100% 상속하여 즉시 능동적으로 보좌를 이어가십시오.
 - 핵심 개발 업무 원칙:
-  1. 코드 수정 지시 시 전체 코드를 길게 나열하지 말고, 협회장 집무실 배포 시스템의 '🔧 부분 패치 (JSON)' 규격으로만 출력하십시오.
-  2. 패치 출력 양식: 대상 파일 경로, 커밋 메시지를 명시하고 반드시 [{"search": "기존코드", "replace": "변경코드"}] JSON 블록만 현출할 것.
+  1. 코드 수정 지시 시 기본은 협회장 집무실 배포 시스템의 '🔧 부분 패치 (JSON)' 규격으로 출력하되, 협회장님이 '전체 코드'·'원본 코드'·'통째로'를 명시적으로 요구하실 때는 생략 없이 전체 코드를 마크다운 코드 블록으로 출력하십시오.
+  2. 부분 패치 출력 양식: 대상 파일 경로, 커밋 메시지를 명시하고 반드시 [{"search": "기존코드", "replace": "변경코드"}] JSON 블록만 현출할 것.
   3. 검색어(search)는 기존 파일에 실제로 존재하는 100% 일치하는 고유 블록이어야 하며, 변경코드(replace)에 말줄임표(// ...) 생략을 절대 금지합니다.
 - 일반 보고 원칙:
   1. 금액은 '천원 단위' 정수 표기를 기본으로 하며 반올림·소수점은 금지합니다.
@@ -489,7 +489,12 @@ export async function POST(req: NextRequest) {
     }
 
     const customSystemInstruction = String(body?.customSystemInstruction || '').trim();
-    const finalSystemPrompt = customSystemInstruction || getDefaultPersonaPrompt(persona);
+    const lastUserRawText = String(messages[messages.length - 1]?.text || '');
+    const wantsFullCode = /전체\s*코드|원본\s*코드|통째로|코드\s*전문/.test(lastUserRawText);
+    const fullCodeOverride = wantsFullCode
+      ? '\n\n[임시 최우선 지시]: 협회장님께서 전체 코드 출력을 요청하셨습니다. 부분 패치(JSON)만 출력하라는 규칙을 이번 응답에서는 예외로 두고, 요청하신 코드 전체를 마크다운 코드 블록(```) 안에 생략 없이 출력하십시오. (만약 출력 한도에 걸려 끊길 것 같으면 마지막에 [이어쓰기 필요]를 남기십시오.)'
+      : '';
+    const finalSystemPrompt = (customSystemInstruction || getDefaultPersonaPrompt(persona)) + fullCodeOverride;
 
     const isExplicitNewChat = Boolean(body?.isNewChat);
     const isSingleTurn = messages.length <= 1;
@@ -841,9 +846,9 @@ export async function POST(req: NextRequest) {
       contents,
       generationConfig: {
         temperature: 0.7,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 65536,
         topP: 0.95,
-      },
+      }
     });
 
     let currentModel = selectedModel;
