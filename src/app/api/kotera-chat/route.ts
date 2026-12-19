@@ -87,23 +87,47 @@ function getTavilyApiKey(): string {
   return '';
 }
 
+interface TavilySearchOutcome {
+  attempted: boolean;
+  ok: boolean;
+  reason: string;
+  contextText: string;
+}
+
 function shouldSearchTavily(query: string): boolean {
   const normalized = query.toLowerCase();
   const searchTriggers = [
     '최신', '뉴스', '동향', '올해', '2026', '발표', '보도', '속보',
     '공고', '신청기간', '접수일정', '부처', '중기부', '과기부', '산업부',
-    '경쟁률', '선정결과', '추경', '개정', '신설', '지원규모', '검색', '기사', '실시간'
+    '경쟁률', '선정결과', '추경', '개정', '신설', '지원규모', '검색', '기사', '실시간',
+    '오늘', '어제', '최근', '현재', '탄핵', '국회', '대통령', '언론'
   ];
   return searchTriggers.some((kw) => normalized.includes(kw));
 }
 
-async function searchTavilySafe(query: string): Promise<string> {
+function isExplicitWebSearchRequest(query: string): boolean {
+  const normalized = query.toLowerCase();
+  return ['기사', '뉴스', '속보', '보도', '검색'].some((kw) => normalized.includes(kw));
+}
+
+function cleanTavilyQuery(raw: string): string {
+  const cleaned = raw
+    .replace(/[~!?.]{2,}/g, ' ')
+    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|헛소리\s*하지\s*말고|만들어\s*내지\s*말고|찾아\s*달라고|찾아줘|알려줘|검색해줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|구체적인\s*키워드는)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (cleaned || raw.trim()).slice(0, 120);
+}
+
+async function searchTavilySafe(query: string): Promise<TavilySearchOutcome> {
   try {
     const apiKey = getTavilyApiKey();
-    if (!apiKey || apiKey.length < 15) return '';
+    if (!apiKey || apiKey.length < 15) {
+      return { attempted: true, ok: false, reason: 'TAVILY_API_KEY_MISSING', contextText: '' };
+    }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 7000);
 
     try {
       const res = await fetch('https://api.tavily.com/search', {
@@ -112,32 +136,42 @@ async function searchTavilySafe(query: string): Promise<string> {
         signal: controller.signal,
         body: JSON.stringify({
           api_key: apiKey,
-          query: query.slice(0, 100),
+          query: cleanTavilyQuery(query),
           search_depth: 'basic',
           include_answer: false,
-          max_results: 2,
+          max_results: 4,
         }),
       });
-      if (!res.ok) return '';
+      if (!res.ok) {
+        return { attempted: true, ok: false, reason: `TAVILY_HTTP_${res.status}`, contextText: '' };
+      }
       const data: any = await res.json().catch(() => null);
       const results = Array.isArray(data?.results) ? data.results : [];
-      if (results.length === 0) return '';
+      if (results.length === 0) {
+        return { attempted: true, ok: false, reason: 'TAVILY_EMPTY', contextText: '' };
+      }
 
       const textBlocks = results.map((r: any, idx: number) => {
         const title = String(r.title || '').trim();
-        const content = String(r.content || '').trim().slice(0, 140);
+        const content = String(r.content || '').trim().slice(0, 350);
         const url = String(r.url || '').trim();
-        return `[최신자료 ${idx + 1}] ${title}\n요약: ${content}\n출처: ${url}`;
+        return `[검증된 검색자료 ${idx + 1}] ${title}\n요약: ${content}\n실제 URL: ${url}`;
       });
 
-      return `\n### [실시간 최신 검색 정보 (참고용)]\n` + textBlocks.join('\n\n') + '\n';
-    } catch {
-      return '';
+      return {
+        attempted: true,
+        ok: true,
+        reason: 'OK',
+        contextText: `\n### [실시간 최신 검색 정보 — 반드시 아래 자료와 실제 URL만 인용할 것]\n` + textBlocks.join('\n\n') + '\n',
+      };
+    } catch (err: any) {
+      const reason = err?.name === 'AbortError' ? 'TAVILY_TIMEOUT' : 'TAVILY_FETCH_ERR';
+      return { attempted: true, ok: false, reason, contextText: '' };
     } finally {
       clearTimeout(timer);
     }
   } catch {
-    return '';
+    return { attempted: true, ok: false, reason: 'TAVILY_ERROR', contextText: '' };
   }
 }
 
@@ -167,9 +201,9 @@ async function sendGroqRequest(
   apiKey: string,
   model: string,
   messages: Array<{ role: string; content: string }>
-): Promise<string | null> {
+): Promise<{ text: string | null; reason: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 20000);
   try {
     const res = await fetch(GROQ_API_ENDPOINT, {
       method: 'POST',
@@ -181,15 +215,18 @@ async function sendGroqRequest(
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 1200,
+        max_tokens: 2500,
         messages,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return { text: null, reason: `HTTP_${res.status}` };
+    }
     const data: any = await res.json().catch(() => null);
-    return data?.choices?.[0]?.message?.content?.trim() || null;
-  } catch {
-    return null;
+    const content = data?.choices?.[0]?.message?.content?.trim() || null;
+    return { text: content, reason: content ? 'OK' : 'EMPTY_CONTENT' };
+  } catch (err: any) {
+    return { text: null, reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'FETCH_ERROR' };
   } finally {
     clearTimeout(timer);
   }
@@ -198,9 +235,9 @@ async function sendGroqRequest(
 async function callGroqChatSafe(
   systemPrompt: string,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
-): Promise<string | null> {
+): Promise<{ reply: string | null; reason: string }> {
   const apiKey = getGroqApiKey();
-  if (!apiKey) return null;
+  if (!apiKey) return { reply: null, reason: 'GROQ_API_KEY_MISSING' };
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -210,14 +247,12 @@ async function callGroqChatSafe(
     })),
   ];
 
-  // 1차 주력 모델 호출
-  let reply = await sendGroqRequest(apiKey, GROQ_PRIMARY_MODEL, messages);
-  if (reply) return reply;
+  const primary = await sendGroqRequest(apiKey, GROQ_PRIMARY_MODEL, messages);
+  if (primary.text) return { reply: primary.text, reason: 'OK' };
 
-  // 1차 실패 시 초고속 20B 모델로 즉시 무중단 우회 호출
-  console.warn('[kotera-chat] 주력 모델(120B) 응답 실패 -> 20B 초고속 모델로 자동 전환');
-  reply = await sendGroqRequest(apiKey, GROQ_FALLBACK_MODEL, messages);
-  return reply;
+  console.warn('[kotera-chat] 주력 모델(120B) 응답 실패 -> 20B 초고속 모델로 자동 전환:', primary.reason);
+  const fallback = await sendGroqRequest(apiKey, GROQ_FALLBACK_MODEL, messages);
+  return { reply: fallback.text, reason: fallback.text ? 'OK' : `${primary.reason}/${fallback.reason}` };
 }
 
 
@@ -361,10 +396,10 @@ ${bookContext}
 ${lawContext}
 ${webSearchContext}
 
-### [H] 실시간 인터넷 검색 기능 안내 지침
-- 챗봇은 최신 Tavily AI 실시간 웹 검색 엔진이 연동되어 있습니다.
-- 회원님이 뉴스, 최신 정책, 최신 동향, 실시간 검색 가능 여부를 물어보시면 "네, 실시간 웹 검색이 가능하여 최신 정부 정책 및 뉴스 정보를 확인해 드릴 수 있습니다"라고 자신 있게 안내하십시오.
-- 절대로 "실시간 검색이 불가능하다"고 답변하지 마십시오.
+### [H] 실시간 인터넷 검색 및 허위 기사 생성 금지 지침 (최우선)
+- 위 [실시간 최신 검색 정보] 블록에 실제 검색 결과가 포함된 경우에만 그 제목·요약·실제 URL을 그대로 인용하여 안내하십시오.
+- [실시간 최신 검색 정보]에 없는 뉴스·기사 제목·발행일·URL(yna.co.kr 등)은 어떤 경우에도 추측하거나 지어내지 마십시오.
+- 검색 결과가 비어 있거나 확인되지 않을 때는 반드시 "현재 실시간 웹 검색에서 확인된 관련 기사나 자료를 찾지 못했습니다"라고 정직하게 안내하십시오.
 `.trim();
 }
 
@@ -435,13 +470,6 @@ export async function POST(req: NextRequest) {
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
     
-    let webSearchContext = '';
-    if (shouldSearchTavily(rawMessage)) {
-      webSearchContext = await searchTavilySafe(rawMessage);
-    }
-
-    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, webSearchContext);
-
     if (isRestrictedQuery(rawMessage)) {
       return NextResponse.json(
         { success: true, persona: 'AI기업R&D지도사 도우미', reply: RESTRICTED_RESPONSE },
@@ -449,16 +477,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let webSearchContext = '';
+    if (shouldSearchTavily(rawMessage)) {
+      const tavilyResult = await searchTavilySafe(rawMessage);
+      if (!tavilyResult.ok && isExplicitWebSearchRequest(rawMessage)) {
+        const failMsg =
+          tavilyResult.reason === 'TAVILY_EMPTY'
+            ? '회원님, 실시간 웹 검색을 수행했으나 요청하신 조건에 일치하는 검증된 기사를 찾지 못했습니다. 확인되지 않은 정보를 안내할 수 없으므로 다른 키워드로 다시 문의해 주시기 바랍니다.'
+            : `회원님, 현재 실시간 웹 검색 모듈 연동이 일시적으로 원활하지 않아 기사를 조회할 수 없습니다. 확인되지 않은 기사를 임의로 안내할 수 없는 점 양해 부탁드립니다.\n\n([검색 진단: ${tavilyResult.reason}])`;
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: failMsg },
+          { status: 200, headers: cors }
+        );
+      }
+      webSearchContext = tavilyResult.contextText;
+    }
+
+    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, webSearchContext);
+
     const activeApiKey = getGroqApiKey();
     let reply: string | null = null;
+    let groqReason = 'UNKNOWN';
     try {
-      reply = await callGroqChatSafe(systemPrompt, contents);
+      const groqRes = await callGroqChatSafe(systemPrompt, contents);
+      reply = groqRes.reply;
+      groqReason = groqRes.reason;
     } catch {
       reply = null;
     }
 
     if (!reply) {
-      const diag = !activeApiKey ? '[진단: GROQ_API_KEY 미인식됨]' : '[진단: Groq 서버 통신/모델 에러]';
+      const diag = !activeApiKey ? '[진단: GROQ_API_KEY 미인식됨]' : `[진단: Groq 오류 (${groqReason})]`;
       console.error('[kotera-chat] 폴백 전환:', diag);
       reply = `회원님, 한국기술개발협회(KOTERA) 상담 센터입니다.\n\n현재 인공지능 서버 점검 중이나, 2026년 매칭펀딩 R&D 기획지원사업 및 제109기 기업R&D지도사 과정은 정상 접수 중입니다.\n\n• 매칭펀딩 지원사업 공고: https://cafe.daum.net/policyfund/HhFz/800\n• 제109기 교육연수 공고: https://cafe.daum.net/policyfund/HhFz/801\n• 사무국 직통: 02-572-8520 / info@kotera.or.kr\n\n문의사항을 남겨주시거나 사무국으로 연락 주시면 전문위원이 즉시 안내해 드리겠습니다.\n\n(${diag})`;
     }
