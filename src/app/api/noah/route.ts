@@ -112,65 +112,84 @@ function isNewsTopicNoahQuery(raw: string): boolean {
   );
 }
 
+function getNoahKstDateStr(): string {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  const y = kst.getUTCFullYear();
+  const m = kst.getUTCMonth() + 1;
+  const d = kst.getUTCDate();
+  const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
+  return `${y}년 ${m}월 ${d}일 (${weekdays[kst.getUTCDay()]}요일)`;
+}
+
 function cleanNoahTavilyQuery(raw: string): string {
   const cleaned = raw
     .replace(/[~!?.]{2,}/g, ' ')
-    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|찾아\s*달라고|찾아줘|알려줘|검색해줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야)/g, ' ')
+    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|찾아\s*달라고|찾아줘|알려줘|검색해줘|올려줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야|오늘자|실시간|\d+건)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (/^(오늘|최신)?\s*(주요\s*)?(뉴스|기사)$/.test(cleaned)) {
-    return '대한민국 오늘 주요 뉴스';
+  if (!cleaned || /^(오늘|최신|자)?\s*(주요\s*)?(뉴스|기사|헤드라인)$/.test(cleaned) || /^20\d{2}년\s*\d{1,2}월\s*\d{1,2}일\s*(자)?\s*(주요\s*)?(뉴스|기사)?$/.test(cleaned)) {
+    return '연합뉴스 오늘 주요 뉴스';
   }
-  return (cleaned || raw.trim()).slice(0, 120);
+  return cleaned.slice(0, 120);
 }
 
-async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; reason: string; contextText: string }> {
-  const apiKey = readServerEnv(['TAVILY_API_KEY', 'NEXT_PUBLIC_TAVILY_API_KEY']);
-  if (!apiKey || apiKey.length < 15) {
-    return { ok: false, reason: 'TAVILY_API_KEY_MISSING', contextText: '' };
-  }
-
+async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'general'): Promise<{ ok: boolean; status: number; results: any[]; reason: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
-    const useNewsTopic = isNewsTopicNoahQuery(rawQuery);
     const res = await fetch('https://api.tavily.com/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
         api_key: apiKey,
-        query: cleanNoahTavilyQuery(rawQuery),
-        topic: useNewsTopic ? 'news' : 'general',
+        query,
+        topic,
         search_depth: 'basic',
         include_answer: false,
         max_results: 4,
       }),
     });
-    if (!res.ok) {
-      return { ok: false, reason: `TAVILY_HTTP_${res.status}`, contextText: '' };
-    }
+    if (!res.ok) return { ok: false, status: res.status, results: [], reason: `TAVILY_HTTP_${res.status}` };
     const data: any = await res.json().catch(() => null);
     const results = Array.isArray(data?.results) ? data.results : [];
-    if (results.length === 0) {
-      return { ok: false, reason: 'TAVILY_EMPTY', contextText: '' };
-    }
-    const blocks = results.map((r: any, idx: number) => {
-      const title = String(r.title || '').trim();
-      const content = String(r.content || '').trim().slice(0, 350);
-      const url = String(r.url || '').trim();
-      return `[검색결과 ${idx + 1}] ${title}\n요약: ${content}\n실제 URL: ${url}`;
-    });
-    return {
-      ok: true,
-      reason: 'OK',
-      contextText: `[실시간 Tavily 웹 검색 결과]\n${blocks.join('\n\n')}`,
-    };
+    return { ok: results.length > 0, status: res.status, results, reason: results.length > 0 ? 'OK' : 'TAVILY_EMPTY' };
   } catch (err: any) {
-    return { ok: false, reason: err?.name === 'AbortError' ? 'TAVILY_TIMEOUT' : 'TAVILY_FETCH_ERR', contextText: '' };
+    return { ok: false, status: 0, results: [], reason: err?.name === 'AbortError' ? 'TAVILY_TIMEOUT' : 'TAVILY_FETCH_ERR' };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; reason: string; queryUsed: string; contextText: string }> {
+  const apiKey = readServerEnv(['TAVILY_API_KEY', 'NEXT_PUBLIC_TAVILY_API_KEY']);
+  const queryUsed = cleanNoahTavilyQuery(rawQuery);
+  if (!apiKey || apiKey.length < 15) {
+    return { ok: false, reason: 'TAVILY_API_KEY_MISSING', queryUsed, contextText: '' };
+  }
+
+  const useNewsTopic = isNewsTopicNoahQuery(rawQuery);
+  let attempt = await runTavilyOnce(apiKey, queryUsed, useNewsTopic ? 'news' : 'general');
+  if (!attempt.ok && useNewsTopic && attempt.reason === 'TAVILY_EMPTY') {
+    attempt = await runTavilyOnce(apiKey, queryUsed, 'general');
+  }
+  if (!attempt.ok) {
+    return { ok: false, reason: attempt.reason, queryUsed, contextText: '' };
+  }
+
+  const blocks = attempt.results.map((r: any, idx: number) => {
+    const title = String(r.title || '').trim();
+    const content = String(r.content || '').trim().slice(0, 350);
+    const url = String(r.url || '').trim();
+    const pub = r.published_date ? ` (${String(r.published_date).trim()})` : '';
+    return `[검색결과 ${idx + 1}] ${title}${pub}\n요약: ${content}\n실제 URL: ${url}`;
+  });
+  return {
+    ok: true,
+    reason: 'OK',
+    queryUsed,
+    contextText: `[실시간 Tavily 웹 검색 결과]\n${blocks.join('\n\n')}`,
+  };
 }
 
 function cleanToken(raw: unknown): string {
@@ -552,16 +571,26 @@ export async function POST(req: NextRequest) {
           effectiveSearchQuery = prevUserText;
         }
       }
+      const kstToday = getNoahKstDateStr();
       if (effectiveSearchQuery) {
         const tavilyRes = await searchNoahTavilySafe(effectiveSearchQuery);
         if (tavilyRes.ok && tavilyRes.contextText) {
-          webSearchResults = `\n\n${tavilyRes.contextText}\n[실시간 검색 답변 원칙]\n- 현재 Tavily 실시간 인터넷 검색이 정상 연결되어 위 최신 자료를 방금 조회했습니다. '오프라인 모드'나 '실시간 검색 불가'라고 절대 말하지 마십시오.\n- 반드시 위 검색 결과에 포함된 실제 제목·요약·URL만 인용하여 보고하십시오.\n- 위 목록에 없는 기사·날짜·URL은 절대 추측하거나 지어내지 마십시오.`;
+          webSearchResults = `\n\n${tavilyRes.contextText}\n[실시간 검색 답변 원칙]\n- 오늘 기준 날짜는 ${kstToday}입니다. 2026년은 미래가 아니라 현재이므로 절대 '미래 날짜'라고 말하지 마십시오.\n- 위 자료는 방금 Tavily 실시간 검색("${tavilyRes.queryUsed}")으로 수집한 실제 기사들입니다. 스니펫 안에 날짜가 생략되어 있더라도 '찾지 못했다'고 거부하지 말고 위 기사 제목·요약·실제 URL을 그대로 정리해 보고하십시오.\n- 위 목록에 없는 기사·날짜·URL은 절대 추측하거나 지어내지 마십시오.`;
         } else {
-          webSearchResults = `\n\n[실시간 검색 실패 알림 (${tavilyRes.reason})]\n- Tavily 실시간 검색을 시도했으나 확인된 자료를 가져오지 못했습니다.\n- 절대 임의로 기사·뉴스·URL을 지어내지 말고, 검색 결과를 확인하지 못했다는 사실만 정직하게 보고하십시오.`;
+          const encoder = new TextEncoder();
+          const errMsg = `⚠️ 실시간 웹 검색에서 확인된 결과를 가져오지 못했습니다.\n- 검색어: ${tavilyRes.queryUsed}\n- 진단 코드: ${tavilyRes.reason}`;
+          const directChunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: errMsg }] } }] })}\n\n`;
+          return new NextResponse(encoder.encode(directChunk), {
+            headers: {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache, no-store, no-transform',
+              Connection: 'keep-alive',
+            },
+          });
         }
       }
 
-      const groqMessages: any[] = [{ role: 'system', content: finalSystemPrompt + webSearchResults }];
+      const groqMessages: any[] = [{ role: 'system', content: `[현재 기준 시각 (KST): ${kstToday}]\n${finalSystemPrompt}${webSearchResults}` }];
       for (const c of contents) {
         const role = c.role === 'model' ? 'assistant' : 'user';
         const textParts: string[] = [];
