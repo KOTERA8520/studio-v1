@@ -161,11 +161,11 @@ async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'gen
   }
 }
 
-async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; reason: string; queryUsed: string; contextText: string }> {
+async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; reason: string; queryUsed: string; contextText: string; results: any[] }> {
   const apiKey = readServerEnv(['TAVILY_API_KEY', 'NEXT_PUBLIC_TAVILY_API_KEY']);
   const queryUsed = cleanNoahTavilyQuery(rawQuery);
   if (!apiKey || apiKey.length < 15) {
-    return { ok: false, reason: 'TAVILY_API_KEY_MISSING', queryUsed, contextText: '' };
+    return { ok: false, reason: 'TAVILY_API_KEY_MISSING', queryUsed, contextText: '', results: [] };
   }
 
   const useNewsTopic = isNewsTopicNoahQuery(rawQuery);
@@ -174,7 +174,7 @@ async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; re
     attempt = await runTavilyOnce(apiKey, queryUsed, 'general');
   }
   if (!attempt.ok) {
-    return { ok: false, reason: attempt.reason, queryUsed, contextText: '' };
+    return { ok: false, reason: attempt.reason, queryUsed, contextText: '', results: [] };
   }
 
   const blocks = attempt.results.map((r: any, idx: number) => {
@@ -189,6 +189,7 @@ async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; re
     reason: 'OK',
     queryUsed,
     contextText: `[실시간 Tavily 웹 검색 결과]\n${blocks.join('\n\n')}`,
+    results: attempt.results,
   };
 }
 
@@ -572,10 +573,20 @@ export async function POST(req: NextRequest) {
         }
       }
       const kstToday = getNoahKstDateStr();
+      let directTavilyBanner = '';
       if (effectiveSearchQuery) {
         const tavilyRes = await searchNoahTavilySafe(effectiveSearchQuery);
         if (tavilyRes.ok && tavilyRes.contextText) {
-          webSearchResults = `\n\n${tavilyRes.contextText}\n[실시간 검색 답변 원칙]\n- 오늘 기준 날짜는 ${kstToday}입니다. 2026년은 미래가 아니라 현재이므로 절대 '미래 날짜'라고 말하지 마십시오.\n- 위 자료는 방금 Tavily 실시간 검색("${tavilyRes.queryUsed}")으로 수집한 실제 기사들입니다. 스니펫 안에 날짜가 생략되어 있더라도 '찾지 못했다'고 거부하지 말고 위 기사 제목·요약·실제 URL을 그대로 정리해 보고하십시오.\n- 위 목록에 없는 기사·날짜·URL은 절대 추측하거나 지어내지 마십시오.`;
+          const listMd = tavilyRes.results
+            .map((r: any, idx: number) => {
+              const title = String(r.title || '제목 없음').replace(/[\r\n]+/g, ' ').trim();
+              const url = String(r.url || '').trim();
+              const pub = r.published_date ? ` (${String(r.published_date).trim()})` : '';
+              return `${idx + 1}. [${title}](${url})${pub}`;
+            })
+            .join('\n');
+          directTavilyBanner = `📡 **실시간 Tavily 웹 검색 원문** (\`${tavilyRes.queryUsed}\`)\n${listMd}\n\n---\n\n`;
+          webSearchResults = `\n\n${tavilyRes.contextText}\n[실시간 검색 답변 원칙]\n- 오늘 기준 날짜는 ${kstToday}입니다. 2026년은 미래가 아니라 현재입니다.\n- 위 검색 결과 링크 목록은 이미 서버가 화면 상단에 직접 출력했습니다. 절대 '호출하지 않았다'거나 '찾지 못했다'고 사과하지 말고, 위 기사들의 핵심 내용 요약 3줄만 간결하게 보고하십시오.`;
         } else {
           const encoder = new TextEncoder();
           const errMsg = `⚠️ 실시간 웹 검색에서 확인된 결과를 가져오지 못했습니다.\n- 검색어: ${tavilyRes.queryUsed}\n- 진단 코드: ${tavilyRes.reason}`;
@@ -591,7 +602,10 @@ export async function POST(req: NextRequest) {
       }
 
       const groqMessages: any[] = [{ role: 'system', content: `[현재 기준 시각 (KST): ${kstToday}]\n${finalSystemPrompt}${webSearchResults}` }];
-      for (const c of contents) {
+      if (directTavilyBanner) {
+        groqMessages.push({ role: 'user', content: rawLatestUserText || effectiveSearchQuery });
+      }
+      for (const c of directTavilyBanner ? [] : contents) {
         const role = c.role === 'model' ? 'assistant' : 'user';
         const textParts: string[] = [];
         const imageParts: any[] = [];
@@ -652,6 +666,10 @@ export async function POST(req: NextRequest) {
 
       const responseStream = new ReadableStream({
         async start(controller) {
+          if (directTavilyBanner) {
+            const bannerChunk = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: directTavilyBanner }] } }] })}\n\n`;
+            controller.enqueue(encoder.encode(bannerChunk));
+          }
           if (!groqReader) {
             controller.close();
             return;
