@@ -121,34 +121,60 @@ function getNoahKstDateStr(): string {
   return `${y}년 ${m}월 ${d}일 (${weekdays[kst.getUTCDay()]}요일)`;
 }
 
+const KOREAN_NEWS_DOMAINS = [
+  'yna.co.kr',
+  'news.kbs.co.kr',
+  'imnews.imbc.com',
+  'news.sbs.co.kr',
+  'ytn.co.kr',
+  'hankyung.com',
+  'mk.co.kr',
+  'chosun.com',
+  'joongang.co.kr',
+  'donga.com',
+  'hani.co.kr',
+  'khan.co.kr',
+  'sedaily.com',
+  'etnews.com',
+  'zdnet.co.kr',
+  'newsis.com',
+  'news1.kr',
+  'n.news.naver.com'
+];
+
 function cleanNoahTavilyQuery(raw: string): string {
-  const cleaned = raw
-    .replace(/[~!?.]{2,}/g, ' ')
-    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|찾아\s*달라고|찾아줘|알려줘|검색해줘|올려줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야|오늘자|실시간|\d+건)/g, ' ')
+  const core = raw
+    .replace(/[~!?.·,]+/g, ' ')
+    .replace(/(20\d{2}년\s*)?\d{1,2}월\s*\d{1,2}일(자)?(의|에|까지)?/g, ' ')
+    .replace(/(그러니까|내가|지시하잖아|지시하는데|지시했잖아|지금|빨리|다시|도대체|왜|허위가\s*아닌|가짜\s*기사를|가짜로|찾아\s*달라고|올려\s*달라고|찾아줘|알려줘|검색해줘|올려줘|뽑아줘|보여줘|딱\s*\d+개만|인터넷\s*기사|기사\s*\d+개를|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야|오늘자|오늘의|오늘|어제|실시간|최신|주요\s*뉴스[를은이가]?|뉴스[를은이가]?|기사[를은이가]?|헤드라인[을은이가]?|속보[를은이가]?|관련|대한|관한|\d+건|\d+개)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!cleaned || /^(오늘|최신|자)?\s*(주요\s*)?(뉴스|기사|헤드라인)$/.test(cleaned) || /^20\d{2}년\s*\d{1,2}월\s*\d{1,2}일\s*(자)?\s*(주요\s*)?(뉴스|기사)?$/.test(cleaned)) {
+  if (!core || core.length <= 1) {
     return '연합뉴스 오늘 주요 뉴스';
   }
-  return cleaned.slice(0, 120);
+  return isNewsTopicNoahQuery(raw) ? `${core} 뉴스`.slice(0, 120) : core.slice(0, 120);
 }
 
-async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'general'): Promise<{ ok: boolean; status: number; results: any[]; reason: string }> {
+async function runTavilyOnce(apiKey: string, query: string, topic: 'news' | 'general', includeDomains?: string[]): Promise<{ ok: boolean; status: number; results: any[]; reason: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
+    const payload: Record<string, any> = {
+      api_key: apiKey,
+      query,
+      topic,
+      search_depth: 'basic',
+      include_answer: false,
+      max_results: 4,
+    };
+    if (includeDomains && includeDomains.length > 0) {
+      payload.include_domains = includeDomains;
+    }
     const res = await fetch('https://api.tavily.com/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({
-        api_key: apiKey,
-        query,
-        topic,
-        search_depth: 'basic',
-        include_answer: false,
-        max_results: 4,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) return { ok: false, status: res.status, results: [], reason: `TAVILY_HTTP_${res.status}` };
     const data: any = await res.json().catch(() => null);
@@ -169,9 +195,10 @@ async function searchNoahTavilySafe(rawQuery: string): Promise<{ ok: boolean; re
   }
 
   const useNewsTopic = isNewsTopicNoahQuery(rawQuery);
-  let attempt = await runTavilyOnce(apiKey, queryUsed, useNewsTopic ? 'news' : 'general');
-  if (!attempt.ok && useNewsTopic && attempt.reason === 'TAVILY_EMPTY') {
-    attempt = await runTavilyOnce(apiKey, queryUsed, 'general');
+  const domains = useNewsTopic ? KOREAN_NEWS_DOMAINS : undefined;
+  let attempt = await runTavilyOnce(apiKey, queryUsed, useNewsTopic ? 'news' : 'general', domains);
+  if (!attempt.ok && useNewsTopic && (attempt.reason === 'TAVILY_EMPTY' || attempt.reason === 'TAVILY_HTTP_400')) {
+    attempt = await runTavilyOnce(apiKey, queryUsed, 'general', domains);
   }
   if (!attempt.ok) {
     return { ok: false, reason: attempt.reason, queryUsed, contextText: '', results: [] };
