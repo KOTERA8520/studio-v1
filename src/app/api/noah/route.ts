@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
-const ULTRA_MODEL = 'gemini-4-hydrogen';
+const ULTRA_MODEL = 'gemini-helium';
 const PRO_MODEL = 'gemini-3.8-flash';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
@@ -532,7 +532,7 @@ export async function POST(req: NextRequest) {
     const rawMode = String(body?.mode || '').trim().toLowerCase();
     let selectedModel = PRO_MODEL;
     if (rawMode === 'ultra') {
-      selectedModel = ULTRA_MODEL; // gemini-4-hydrogen
+      selectedModel = ULTRA_MODEL; // gemini-helium
     } else if (rawMode === 'pro') {
       selectedModel = PRO_MODEL;   // gemini-3.8-flash
     } else {
