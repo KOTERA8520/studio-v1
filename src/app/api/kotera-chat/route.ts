@@ -797,7 +797,10 @@ export async function POST(req: NextRequest) {
       webSearchContext = tavilyResult.contextText;
     }
 
-    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, `${learnedKbContext}${webSearchContext}`);
+    const chairmanOverride = isChairmanAuthed
+      ? "\n\n### [최우선 모드: 협회장님 전용 인증 상태]\n- 현재 대화 상대는 '사단법인 한국기술개발협회 협회장님' 본인입니다.\n- 반드시 호칭을 '협회장님'으로만 사용하십시오. ('회원님' 호칭 금지)\n- 협회 사무국(02-572-8520 / info@kotera.or.kr)으로 문의하라는 일반 방문자용 안내 문구를 절대 출력하지 마십시오.\n"
+      : '';
+    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, `${learnedKbContext}${webSearchContext}`) + chairmanOverride;
 
     const activeApiKey = getGroqApiKey();
     let reply: string | null = null;
