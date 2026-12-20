@@ -1304,7 +1304,7 @@ export default function NoahCommandCenterPage() {
         ...prev,
         [targetAssistantId]: (prev[targetAssistantId] || []).map((msg) =>
           msg.id === modelMsgId
-            ? { ...msg, text: `⚠️ 하이드로젠 응답 오류: ${err?.message || '통신 실패'}` }
+            ? { ...msg, text: `⚠️ 헬륨 응답 오류: ${err?.message || '통신 실패'}` }
             : msg
         ),
       }));
@@ -1328,7 +1328,7 @@ export default function NoahCommandCenterPage() {
             <div className="text-3xl">🏛️</div>
             <h1 className="text-xl font-bold text-emerald-400">사단법인 한국기술개발협회</h1>
             <p className="text-xs text-slate-400">
-              협회장님 전용 하이드로젠 협회장 집무실 (noah.kotera.or.kr)
+              협회장님 전용 헬륨 협회장 집무실 (noah.kotera.or.kr)
             </p>
           </div>
           <div className="space-y-1.5 pt-2">
@@ -1391,7 +1391,7 @@ export default function NoahCommandCenterPage() {
                 }`}
               >
                 {engineMode === 'ultra'
-                  ? 'gemini-4-hydrogen (Ultra)'
+                  ? 'gemini-helium (Ultra)'
                   : 'Qwen 3.8-27B (Groq Pro 초고속)'}
               </span>
               <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
