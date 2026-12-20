@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 import DaChatWidget from '@/components/DaChatWidget';
+import { StoryboardPanel } from '@/components/StoryboardPanel';
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const TOTAL_CHAPTERS = 30;
 const HOME_URL = 'https://ai.kotera.or.kr';
@@ -4574,81 +4575,16 @@ const handleGenerateNovel = async (
               </span>
             </div>
 
-            {isSbLoading ? (
-              <div className="flex-1 flex flex-col items-center justify-center space-y-2 py-12">
-                <div className="text-2xl animate-spin">🎨</div>
-                <div className="text-xs text-blue-400">웹툰 컷 구성을 분석 중입니다...</div>
-              </div>
-            ) : storyboards.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center p-4">
-                1단계 웹소설을 생성한 뒤 [2단계: 제{currentChapter}장 웹툰 컷 생성]을 눌러 주세요.
-              </div>
-            ) : (
-              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-                {storyboards.map((sb, idx) => {
-                  const isSelected = idx === selectedSceneIdx;
-                  return (
-                    <div
-                      key={sb.sceneNumber}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedSceneIdx(idx);
-                      }}
-                      className={`p-3 rounded-lg border text-xs space-y-2 cursor-pointer transition ${
-                        isSelected
-                          ? 'bg-slate-800/90 border-blue-500'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-blue-300">
-                          컷 #{sb.sceneNumber} ({sb.cameraAngle})
-                          </span>
-                          {(sb as StoryboardItem & { estimatedSec?: number }).estimatedSec != null && (
-                          <span className="text-[11px] text-slate-400">
-                            {(sb as StoryboardItem & { estimatedSec?: number }).estimatedSec}초
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-slate-300 leading-relaxed">{(sb as StoryboardItem & { narration?: string; narrationOrDialogue?: string }).narrationOrDialogue || (sb as { narration?: string }).narration}</p>
-                      <p className="text-[11px] text-slate-400 italic">연출: {sb.visualPrompt}</p>
-
-                      {sb.referenceImageUrl ? (
-                        <img
-                          src={sb.referenceImageUrl}
-                          alt={`컷 ${sb.sceneNumber}`}
-                          className="w-full h-36 object-cover rounded border border-slate-700"
-                        />
-                      ) : (
-                        <div className="w-full h-28 bg-slate-900 rounded border border-dashed border-slate-700 flex items-center justify-center text-[11px] text-slate-500">
-                          {sb.imageStatus === 'GENERATING'
-                            ? '웹툰 컷 생성 중...'
-                            : sb.imageStatus === 'FAILED'
-                            ? '웹툰 컷 생성 실패 (재시도 가능)'
-                            : '웹툰 컷 미생성'}
-                        </div>
-                      )}
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleGenerateStoryboardImage(idx);
-                        }}
-                        disabled={sb.imageStatus === 'GENERATING'}
-                        className="w-full bg-slate-800 hover:bg-slate-700 text-blue-300 py-1.5 rounded text-[11px] font-medium transition"
-                      >
-                        {sb.imageStatus === 'GENERATING'
-                          ? '컷 생성 중...'
-                          : sb.referenceImageUrl
-                          ? '웹툰 컷 재생성'
-                          : '웹툰 컷 이미지 생성'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <StoryboardPanel
+              projectTitle={currentProjectTitle}
+              globalTier={selectedTier}
+              initialChapterNumber={currentChapter}
+              chapters={outlineList.map((o) => ({
+                chapterNumber: o.chapter,
+                title: `제${o.chapter}장 · ${o.title}`,
+                content: chapterArchive[o.chapter]?.content || o.summary || '',
+              }))}
+            />
 
             <button
               onClick={(e) => {
