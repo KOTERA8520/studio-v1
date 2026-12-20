@@ -654,10 +654,11 @@ export async function POST(req: NextRequest) {
     const authCookieMatch = cookieHeader.match(new RegExp(`${KB_COOKIE_NAME}=([^;]+)`));
     const isChairmanAuthed = await verifyKbAuthToken(authCookieMatch?.[1], kbSecret);
 
+    const bareCodeMatch = CHAIRMAN_CODES.has(rawMessage.trim()) ? rawMessage.trim() : '';
     const isExplicitAdminCommand = /^\/(?:auth|인증|learn|학습|kb)(?:\s|$)/i.test(rawMessage);
     const authMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:auth|인증)\s+(\S+)\s*$/i) : null;
-    if (authMatch) {
-      const code = authMatch[1].trim();
+    if (authMatch || bareCodeMatch) {
+      const code = bareCodeMatch || authMatch![1].trim();
       if (CHAIRMAN_CODES.has(code)) {
         const signed = await signKbAuthToken(kbSecret);
         const authRes = NextResponse.json(
