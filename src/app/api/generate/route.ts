@@ -5,9 +5,9 @@ export const runtime = 'edge';
 type TierKey = 'FLASH' | 'PRO' | 'ULTRA';
 
 const TIER_MODEL_MAP: Record<TierKey, string> = {
-  FLASH: 'gemini-3.5-flash',
+  FLASH: 'gemini-3.1-flash-lite',
   PRO: 'gemini-3.8-flash',
-  ULTRA: 'gemini-4-hydrogen',
+  ULTRA: 'gemini-4-helium',
 };
 
 const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
