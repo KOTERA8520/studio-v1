@@ -5,7 +5,6 @@ export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const ULTRA_MODEL = 'gemini-helium';
-const PRO_MODEL = 'gemini-3.8-flash';
 const UPSTREAM_TIMEOUT_MS = 90_000;
 const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 1_200;
@@ -530,14 +529,7 @@ export async function POST(req: NextRequest) {
 
     const persona = String(body?.persona || 'secretary');
     const rawMode = String(body?.mode || '').trim().toLowerCase();
-    let selectedModel = PRO_MODEL;
-    if (rawMode === 'ultra') {
-      selectedModel = ULTRA_MODEL; // gemini-helium
-    } else if (rawMode === 'pro') {
-      selectedModel = PRO_MODEL;   // gemini-3.8-flash
-    } else {
-      selectedModel = PRO_MODEL;
-    }
+    const selectedModel = ULTRA_MODEL; // gemini-helium (non-ultra는 하단 Groq qwen/qwen3.8-27b로 직결)
 
     const customSystemInstruction = String(body?.customSystemInstruction || '').trim();
     const lastUserRawText = String(messages[messages.length - 1]?.text || '');
@@ -928,18 +920,14 @@ export async function POST(req: NextRequest) {
     let lastErrorMessage = '릴레이 통신 오류';
     let lastErrorDetail = '';
 
-    const maxAttempts = Math.max(MAX_TRANSIENT_RETRIES, apiKeys.length - 1) + (currentModel === ULTRA_MODEL ? 1 : 0);
+    const maxAttempts = Math.max(MAX_TRANSIENT_RETRIES, apiKeys.length - 1);
 
     for (let attempt = 0; attempt <= maxAttempts; attempt++) {
-      if (attempt > 0 && currentModel === ULTRA_MODEL) {
-        currentModel = PRO_MODEL;
-      }
-
       const streamPath = `v1beta/models/${encodeURIComponent(currentModel)}:streamGenerateContent`;
       const currentTargetUrl = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(streamPath)}&alt=sse`;
       const selectedKey = pickApiKey(apiKeys, attempt);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), currentModel === ULTRA_MODEL ? 25_000 : UPSTREAM_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
 
       try {
         const candidateRes = await fetch(currentTargetUrl, {
@@ -963,12 +951,6 @@ export async function POST(req: NextRequest) {
         lastErrorMessage = `AI 엔진 오류 (HTTP ${candidateRes.status})`;
         lastErrorDetail = errText.slice(0, 1000);
 
-        if (currentModel === ULTRA_MODEL) {
-          currentModel = PRO_MODEL;
-          await sleep(300);
-          continue;
-        }
-
         if (RETRYABLE_HTTP_STATUSES.has(candidateRes.status) && attempt < maxAttempts) {
           await sleep(candidateRes.status === 403 ? 200 : RETRY_BASE_DELAY_MS * (attempt + 1));
           continue;
@@ -990,12 +972,6 @@ export async function POST(req: NextRequest) {
           ? 'AI 엔진 응답 시간 초과 (타임아웃)'
           : `릴레이 통신 오류: ${fetchErr?.message || '연결 실패'}`;
         lastErrorDetail = '';
-
-        if (currentModel === ULTRA_MODEL) {
-          currentModel = PRO_MODEL;
-          await sleep(500);
-          continue;
-        }
 
         if (!isTimeout && attempt < maxAttempts) {
           await sleep(RETRY_BASE_DELAY_MS * (attempt + 1));
