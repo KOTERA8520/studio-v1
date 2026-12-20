@@ -447,6 +447,27 @@ export default function StoryboardStudioPage() {
                             className="inline-block rounded px-2 py-0.5 font-bold"
                           >
                             {cut.subtitleText}
+                <div className="mt-2 grid grid-cols-1 gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-[11px] text-slate-200 sm:grid-cols-2">
+                  <div><span className="text-slate-400">대사:</span> {cut.dialogue || '-'}</div>
+                  <div><span className="text-slate-400">배우 행동:</span> {cut.actionDesc || '-'}</div>
+                  <div><span className="text-slate-400">감정·표정:</span> {cut.expressionDesc || '-'}</div>
+                  <div><span className="text-slate-400">카메라 각도:</span> {cut.cameraAngle || '-'}</div>
+                  <div><span className="text-slate-400">효과음(SFX):</span> {cut.sfx || '-'}</div>
+                  <div><span className="text-slate-400">배경음악(BGM):</span> {cut.bgmMood || '-'}</div>
+                </div>
+                {(cut.subtitles?.length ?? 0) > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {cut.subtitles!.map((sub, i) => (
+                      <div
+                        key={sub.id || i}
+                        className="rounded border border-slate-800/90 bg-slate-900/80 px-2 py-1 text-[11px] text-emerald-200"
+                      >
+                        <span className="mr-1.5 text-slate-400">컷{sub.cutIndex} 자막:</span>
+                        {sub.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
                           </span>
                         </div>
                       )}
