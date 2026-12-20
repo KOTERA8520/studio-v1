@@ -55,6 +55,8 @@ export function StoryboardPanel({
   );
   const [scenarioTierOverride, setScenarioTierOverride] =
     useState<ScenarioTierOverride>('INHERIT');
+  const [imageTierOverride, setImageTierOverride] =
+    useState<ScenarioTierOverride>('INHERIT');
   const [resolution, setResolution] = useState<ImageResolution>('720p');
   const [selectedStyleId, setSelectedStyleId] = useState<string>('manhwa');
 
@@ -82,6 +84,8 @@ export function StoryboardPanel({
   const activeCut: StoryboardCut | null = activeScenario?.cuts[activeCutIdx] ?? null;
   const effectiveScenarioTier: Tier =
     scenarioTierOverride === 'INHERIT' ? globalTier : scenarioTierOverride;
+  const effectiveImageTier: Tier =
+    imageTierOverride === 'INHERIT' ? globalTier : imageTierOverride;
 
   const handleGenerateScenarios = async () => {
     setLoadingScenarios(true);
@@ -120,7 +124,7 @@ export function StoryboardPanel({
     overrideTier?: Tier,
     overrideRes?: ImageResolution,
   ) => {
-    const targetTier = overrideTier ?? globalTier;
+    const targetTier = overrideTier ?? effectiveImageTier;
     const targetRes = overrideRes ?? resolution;
 
     const runTask = async () => {
@@ -353,6 +357,19 @@ export function StoryboardPanel({
             <option value="FLASH">시나리오: FLASH</option>
             <option value="PRO">시나리오: PRO</option>
             <option value="ULTRA">시나리오: ULTRA</option>
+          </select>
+
+          <select
+            value={imageTierOverride}
+            onChange={(e) =>
+              setImageTierOverride(e.target.value as ScenarioTierOverride)
+            }
+            className="rounded-lg border border-emerald-700/70 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-emerald-300"
+          >
+            <option value="INHERIT">이미지 품질: 상단({globalTier}) 따라감</option>
+            <option value="FLASH">이미지: FLASH</option>
+            <option value="PRO">이미지: PRO</option>
+            <option value="ULTRA">이미지: ULTRA</option>
           </select>
         </div>
 
