@@ -1622,6 +1622,15 @@ export default function NoahCommandCenterPage() {
                 💾 대화 저장
               </button>
             </div>
+            <a
+              href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="w-full p-1.5 rounded bg-emerald-900/60 border border-emerald-600/60 text-emerald-300 text-[11px] font-bold text-center"
+            >
+              💳 크레딧 잔액확인
+            </a>
             <button
               type="button"
               onClick={() => {
