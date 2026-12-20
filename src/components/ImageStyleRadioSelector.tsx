@@ -34,9 +34,9 @@ export function ImageStyleRadioSelector({ selectedStyleId, onChange }: Props) {
         <div className="flex items-center gap-2 text-xs">
           <span className="text-slate-400">화풍(단일 선택):</span>
           <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
-            {selectedOption.labelKo}
+            {selectedOption.name}
           </span>
-          <span className="hidden text-slate-500 sm:inline">{selectedOption.hint}</span>
+          <span className="hidden text-slate-500 sm:inline">{selectedOption.description}</span>
         </div>
         <button
           type="button"
