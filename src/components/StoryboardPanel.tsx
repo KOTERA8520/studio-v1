@@ -120,6 +120,7 @@ export function StoryboardPanel({
   const [scenarios, setScenarios] = useState<StoryboardScenario[]>([]);
   const [activeScenarioIdx, setActiveScenarioIdx] = useState<number>(0);
   const [activeCutIdx, setActiveCutIdx] = useState<number>(0);
+  const [activeSubtitleSlotIdx, setActiveSubtitleSlotIdx] = useState<number>(0);
   const [loadingScenarios, setLoadingScenarios] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>(
     '장을 선택하고 [시나리오 3안 생성]을 누르세요.',
@@ -276,7 +277,7 @@ export function StoryboardPanel({
   };
 
   const updateActiveCutSubtitle = (
-    patch: Partial<{ subtitleText: string; style: Partial<SubtitleStyle> }>,
+    patch: Partial<{ subtitleText: string; slotText: string; slotIdx: number; style: Partial<SubtitleStyle> }>,
   ) => {
     setScenarios((prev) =>
       prev.map((sc, sI) =>
@@ -286,19 +287,30 @@ export function StoryboardPanel({
               ...sc,
               cuts: sc.cuts.map((c, cI) => {
                 if (cI !== activeCutIdx) return c;
-                const nextSubtitleText = patch.subtitleText ?? c.subtitleText;
-                const nextSubtitles =
-                  patch.subtitleText !== undefined
-                    ? nextSubtitleText
-                        .split(/\n+|\s*\/\s*/)
-                        .map((t) => t.trim())
-                        .filter(Boolean)
-                        .map((text, idx) => ({
-                          id: `cut-${c.index}-sub-${idx + 1}`,
-                          cutIndex: c.index,
-                          text,
-                        }))
-                    : (c as StoryboardCut & { subtitles?: Array<{ id?: string; cutIndex?: number; text: string }> }).subtitles;
+                const currentLines = getCutSubtitleLines(c);
+                const targetSlot = patch.slotIdx ?? activeSubtitleSlotIdx;
+                let nextLines = currentLines;
+                let nextSubtitleText = c.subtitleText;
+
+                if (patch.slotText !== undefined) {
+                  nextLines = [...currentLines];
+                  nextLines[targetSlot] = patch.slotText;
+                  nextSubtitleText = nextLines.join('\n');
+                } else if (patch.subtitleText !== undefined) {
+                  nextSubtitleText = patch.subtitleText;
+                  const parsed = nextSubtitleText
+                    .split(/\n+|\s*\/\s*/)
+                    .map((t) => t.trim())
+                    .filter(Boolean);
+                  nextLines = parsed.length > 0 ? parsed.slice(0, 3) : currentLines;
+                }
+
+                const nextSubtitles = nextLines.map((text, idx) => ({
+                  id: `cut-${c.index}-sub-${idx + 1}`,
+                  cutIndex: c.index,
+                  text,
+                }));
+
                 return {
                   ...c,
                   subtitleText: nextSubtitleText,
@@ -594,9 +606,21 @@ export function StoryboardPanel({
                                 </div>
                               )}
                             </div>
-                            <div className="border-t border-slate-800 bg-slate-900/95 px-2 py-1.5 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveCutIdx(cIdx);
+                                setActiveSubtitleSlotIdx(slotIdx);
+                              }}
+                              className={`w-full border-t px-2 py-1.5 text-center transition ${
+                                selected && activeSubtitleSlotIdx === slotIdx
+                                  ? 'border-emerald-400 bg-emerald-950/60 ring-1 ring-inset ring-emerald-400/70'
+                                  : 'border-slate-800 bg-slate-900/95 hover:bg-slate-800/90'
+                              }`}
+                            >
                               <div className="text-[9px] font-bold text-emerald-300">
-                                {slotIdx + 1}/3 자막
+                                {slotIdx + 1}/3 자막 {selected && activeSubtitleSlotIdx === slotIdx ? '· 선택됨' : ''}
                               </div>
                               <div
                                 style={{
@@ -610,7 +634,7 @@ export function StoryboardPanel({
                               >
                                 {slotLine || '-'}
                               </div>
-                            </div>
+                            </button>
                           </div>
                         );
                       })}
@@ -685,18 +709,37 @@ export function StoryboardPanel({
         {/* 우측 캡컷식 자막 설정 패널 */}
         <aside className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
           <h3 className="text-sm font-bold text-white">
-            자막 설정 (컷 #{activeCut?.index ?? '-'})
+            자막 설정 (컷 #{activeCut?.index ?? '-'} · {activeSubtitleSlotIdx + 1}/3)
           </h3>
 
           {activeCut ? (
             <>
+              <div className="grid grid-cols-3 gap-1">
+                {[0, 1, 2].map((slotIdx) => (
+                  <button
+                    key={`slot-tab-${slotIdx}`}
+                    type="button"
+                    onClick={() => setActiveSubtitleSlotIdx(slotIdx)}
+                    className={`rounded border py-1 text-[11px] font-semibold ${
+                      activeSubtitleSlotIdx === slotIdx
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {slotIdx + 1}/3 자막
+                  </button>
+                ))}
+              </div>
               <textarea
                 rows={4}
-                value={activeCut.subtitleText}
+                value={getCutSubtitleLines(activeCut)[activeSubtitleSlotIdx] ?? ''}
                 onChange={(e) =>
-                  updateActiveCutSubtitle({ subtitleText: e.target.value })
+                  updateActiveCutSubtitle({
+                    slotIdx: activeSubtitleSlotIdx,
+                    slotText: e.target.value,
+                  })
                 }
-                placeholder="대사 또는 자막 입력 (줄바꿈 / 슬래시로 다중 자막)"
+                placeholder={`${activeSubtitleSlotIdx + 1}/3 구간 자막 입력`}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-xs text-white"
               />
 
