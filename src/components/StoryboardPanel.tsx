@@ -121,6 +121,8 @@ export function StoryboardPanel({
   const [activeScenarioIdx, setActiveScenarioIdx] = useState<number>(0);
   const [activeCutIdx, setActiveCutIdx] = useState<number>(0);
   const [activeSubtitleSlotIdx, setActiveSubtitleSlotIdx] = useState<number>(0);
+  const [slotImagesMap, setSlotImagesMap] = useState<Record<string, [string, string, string]>>({});
+  const [slotStatusMap, setSlotStatusMap] = useState<Record<string, ['IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR']>>({});
   const [loadingScenarios, setLoadingScenarios] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>(
     '장을 선택하고 [시나리오 3안 생성]을 누르세요.',
@@ -371,10 +373,36 @@ export function StoryboardPanel({
     const st = cut.subtitleStyle;
     const slotHeight = height / 3;
     const captionBarHeight = Math.max(88, Math.round(st.fontSize * 2.1));
+    const slotKey = `${activeScenarioIdx}-${cut.index}`;
+    const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
 
     for (let sIdx = 0; sIdx < 3; sIdx += 1) {
       const slotTop = offsetY + sIdx * slotHeight;
-      const splitY = slotTop + slotHeight - captionBarHeight;
+      const mediaHeight = Math.max(40, slotHeight - captionBarHeight);
+      const splitY = slotTop + mediaHeight;
+      const slotSrc = slotImgs[sIdx] || (sIdx === 0 ? cut.imageUrl : '');
+
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, slotTop, width, slotHeight);
+
+      if (slotSrc) {
+        try {
+          const slotImg = await loadCanvasImage(slotSrc);
+          const scale = Math.max(width / slotImg.width, mediaHeight / slotImg.height);
+          const dw = slotImg.width * scale;
+          const dh = slotImg.height * scale;
+          const dx = (width - dw) / 2;
+          const dy = slotTop + (mediaHeight - dh) / 2;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, slotTop, width, mediaHeight);
+          ctx.clip();
+          ctx.drawImage(slotImg, dx, dy, dw, dh);
+          ctx.restore();
+        } catch {
+          // 슬롯 이미지 로드 실패 시 배경 유지
+        }
+      }
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
       ctx.lineWidth = 2;
@@ -573,36 +601,85 @@ export function StoryboardPanel({
                     <div className="flex flex-col divide-y divide-slate-700 bg-slate-950">
                       {[0, 1, 2].map((slotIdx) => {
                         const slotLine = subtitleLines[slotIdx] || '';
+                        const slotKey = `${activeScenarioIdx}-${cut.index}`;
+                        const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
+                        const slotStatuses = slotStatusMap[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+                        const slotImgSrc = slotImgs[slotIdx] || (slotIdx === 0 ? cut.imageUrl : '');
+                        const slotStatus = slotStatuses[slotIdx] || cut.status;
+                        const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc} | 9:16 vertical frame`;
                         return (
                           <div key={`${cut.index}-slot-${slotIdx}`} className="flex flex-col">
                             <div className="relative aspect-[9/5.3] w-full overflow-hidden bg-slate-950">
-                              {cut.imageUrl ? (
+                              {slotImgSrc ? (
                                 <img
-                                  src={cut.imageUrl}
-                                  alt={`컷 ${cut.index} - ${slotIdx + 1}등분`}
-                                  style={{
-                                    objectPosition: `center ${slotIdx * 50}%`,
-                                  }}
+                                  src={slotImgSrc}
+                                  alt={`컷 ${cut.index} - ${slotIdx + 1}/3 장면`}
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
                                 <div className="flex h-full flex-col items-center justify-center gap-1.5 border border-dashed border-slate-800 p-2 text-center">
                                   <span className="text-[10px] font-semibold text-slate-400">
-                                    컷 #{cut.index} · {slotIdx + 1}/3등분 · {cut.status}
+                                    컷 #{cut.index} · {slotIdx + 1}/3컷 · {slotStatus}
                                   </span>
-                                  {slotIdx === 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        enqueueCutGeneration(activeScenarioIdx, cIdx);
-                                      }}
-                                      disabled={cut.status === 'GENERATING'}
-                                      className="whitespace-nowrap shrink-0 rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                                    >
-                                      {cut.status === 'GENERATING' ? '생성 중...' : '컷생성'}
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveCutIdx(cIdx);
+                                      setActiveSubtitleSlotIdx(slotIdx);
+                                      setSlotStatusMap((prev) => {
+                                        const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+                                        const next: ['IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR'] = [...cur] as any;
+                                        next[slotIdx] = 'GENERATING';
+                                        return { ...prev, [slotKey]: next };
+                                      });
+                                      void (async () => {
+                                        try {
+                                          const res = await fetch('/api/storyboard', {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({
+                                              mode: 'CUT_IMAGE',
+                                              prompt: slotPrompt,
+                                              visualPrompt: slotPrompt,
+                                              imageStyleId: selectedStyleId,
+                                              tier: effectiveImageTier,
+                                              resolution,
+                                            }),
+                                          });
+                                          const data = await res.json();
+                                          const url = String(data?.imageUrl ?? '');
+                                          if (!res.ok || !url) throw new Error(data?.error || '슬롯 이미지 생성 실패');
+                                          setSlotImagesMap((prev) => {
+                                            const cur = prev[slotKey] ?? ['', '', ''];
+                                            const next: [string, string, string] = [...cur] as [string, string, string];
+                                            next[slotIdx] = url;
+                                            return { ...prev, [slotKey]: next };
+                                          });
+                                          setSlotStatusMap((prev) => {
+                                            const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+                                            const next: ['IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR'] = [...cur] as any;
+                                            next[slotIdx] = 'DONE';
+                                            return { ...prev, [slotKey]: next };
+                                          });
+                                          if (slotIdx === 0) {
+                                            setScenarios((prev) => prev.map((sc, sI) => sI !== activeScenarioIdx ? sc : { ...sc, cuts: sc.cuts.map((c, i) => i !== cIdx ? c : { ...c, imageUrl: url, status: 'DONE' }) }));
+                                          }
+                                        } catch {
+                                          setSlotStatusMap((prev) => {
+                                            const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+                                            const next: ['IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR', 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR'] = [...cur] as any;
+                                            next[slotIdx] = 'ERROR';
+                                            return { ...prev, [slotKey]: next };
+                                          });
+                                        }
+                                      })();
+                                    }}
+                                    disabled={slotStatus === 'GENERATING'}
+                                    className="whitespace-nowrap shrink-0 rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                  >
+                                    {slotStatus === 'GENERATING' ? '생성 중...' : `${slotIdx + 1}/3 컷생성`}
+                                  </button>
                                 </div>
                               )}
                             </div>
@@ -683,7 +760,7 @@ export function StoryboardPanel({
                       </button>
                       <button
                         type="button"
-                        disabled={!cut.imageUrl}
+                        disabled={!cut.imageUrl && !(slotImagesMap[`${activeScenarioIdx}-${cut.index}`]?.some(Boolean))}
                         onClick={(e) => {
                           e.stopPropagation();
                           void handleDownloadComposite(cut);
