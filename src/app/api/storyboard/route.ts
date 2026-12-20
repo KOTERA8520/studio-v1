@@ -9,6 +9,48 @@ import type {
 
 export const runtime = 'edge';
 
+function buildCutSubtitles(
+  rawSubtitles: unknown,
+  dialogue: string,
+  sfx: string,
+  cutIndex: number,
+): Array<{ id: string; cutIndex: number; text: string }> {
+  if (Array.isArray(rawSubtitles) && rawSubtitles.length > 0) {
+    const cleaned = rawSubtitles
+      .map((item: any, sIdx: number) => ({
+        id: String(item?.id ?? `cut-${cutIndex}-sub-${sIdx + 1}`),
+        cutIndex: Number(item?.cutIndex ?? cutIndex),
+        text: (typeof item === 'string' ? item : String(item?.text ?? item?.subtitleText ?? '')).trim(),
+      }))
+      .filter((x) => x.text.length > 0);
+    if (cleaned.length >= 2) return cleaned.slice(0, 3);
+    if (cleaned.length === 1) {
+      const split = cleaned[0].text
+        .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (split.length >= 2) {
+        return split.slice(0, 3).map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+      }
+      const extra = sfx ? [sfx.split('/')[0].trim()].filter(Boolean) : [];
+      return [cleaned[0].text, ...extra]
+        .slice(0, 2)
+        .map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+    }
+  }
+
+  const baseLines = String(dialogue || '')
+    .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (baseLines.length >= 2) {
+    return baseLines.slice(0, 3).map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+  }
+  const sfxBeat = sfx ? sfx.split('/')[0].trim() : '';
+  const combined = [...baseLines, ...(sfxBeat && !baseLines.includes(sfxBeat) ? [sfxBeat] : [])].slice(0, 3);
+  return combined.map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+}
+
 const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   fontSize: 38,
   color: '#ffffff',
@@ -187,6 +229,7 @@ function buildFallbackScenarios(
       const expressionDesc = preset.expressions[idx];
       const cameraAngle = preset.angles[idx];
       const sfx = preset.sfxs[idx];
+      const subtitles = buildCutSubtitles(undefined, dialogue, sfx, idx + 1);
       return {
         index: idx + 1,
         visualPrompt: `${chapterTitle} scene cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, dramatic lighting, no text, no speech bubbles`,
@@ -196,7 +239,8 @@ function buildFallbackScenarios(
         cameraAngle,
         sfx,
         bgmMood: preset.bgm,
-        subtitleText: dialogue,
+        subtitles,
+        subtitleText: subtitles.map((s) => s.text).join('\n'),
         subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
         status: 'IDLE',
       } satisfies StoryboardCut;
@@ -220,9 +264,9 @@ async function generateScenariosWithGroq(
     `장 제목: ${chapterTitle}`,
     `원문 요약: ${chapterContent.slice(0, 1800)}`,
     '위 장을 바탕으로 웹툰/숏폼 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
-    '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitleText를 모두 채우세요.',
-    'visualPrompt는 영어 이미지 생성용(자막/말풍선 금지), 나머지 한국어 연출 멘트는 자연스럽고 구체적으로 작성하세요.',
-    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitleText":"..."}]}]}',
+    '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitles(2~3개의 짧은 호흡 자막 배열), subtitleText를 모두 채우세요.',
+    'visualPrompt는 영어 이미지 생성용(자막/말풍선 금지), 나머지 한국어 연출 멘트와 subtitles는 자연스럽고 긴박하게 작성하세요.',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"자막 1줄"},{"text":"자막 2줄"}],"subtitleText":"자막 1줄\n자막 2줄"}]}]}',
   ].join('\n');
 
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -275,6 +319,8 @@ async function generateScenariosWithGroq(
         const raw = rawCuts[cIdx] || {};
         const fb = fbSc.cuts[cIdx];
         const dialogue = String(raw.dialogue || raw.subtitleText || fb.dialogue).trim();
+        const sfx = String(raw.sfx || fb.sfx).trim();
+        const subtitles = buildCutSubtitles(raw.subtitles, String(raw.subtitleText || dialogue), sfx, cIdx + 1);
         return {
           index: cIdx + 1,
           visualPrompt: String(raw.visualPrompt || fb.visualPrompt).trim(),
@@ -282,9 +328,10 @@ async function generateScenariosWithGroq(
           actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
           expressionDesc: String(raw.expressionDesc || fb.expressionDesc).trim(),
           cameraAngle: String(raw.cameraAngle || fb.cameraAngle).trim(),
-          sfx: String(raw.sfx || fb.sfx).trim(),
+          sfx,
           bgmMood: String(raw.bgmMood || fb.bgmMood).trim(),
-          subtitleText: String(raw.subtitleText || dialogue).trim(),
+          subtitles,
+          subtitleText: subtitles.map((s) => s.text).join('\n'),
           subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
           status: 'IDLE',
         };
@@ -418,11 +465,21 @@ export async function POST(req: NextRequest) {
     };
 
     if (normalizedAction === 'SCENARIOS') {
+      const bodyObj = body as Record<string, unknown>;
+      const chapterObj = (bodyObj.chapter && typeof bodyObj.chapter === 'object' ? bodyObj.chapter : {}) as Record<string, unknown>;
+      const rawScenarioTier = String(bodyObj.scenarioTier ?? bodyObj.tier ?? tier).toUpperCase();
+      const effectiveTier: Tier =
+        rawScenarioTier === 'FLASH' || rawScenarioTier === 'PRO' || rawScenarioTier === 'ULTRA'
+          ? rawScenarioTier
+          : tier;
+      const chapterTitle = String(chapterObj.title ?? bodyObj.chapterTitle ?? '제1장').trim() || '제1장';
+      const chapterContent = String(chapterObj.content ?? bodyObj.chapterContent ?? '').trim();
+      const projectTitle = String(bodyObj.projectTitle ?? 'N스튜디오').trim() || 'N스튜디오';
       const scenarios = await generateScenariosWithGroq(
-        tier,
-        body.chapterTitle || '제1장',
-        body.chapterContent || '',
-        body.projectTitle || 'N스튜디오',
+        effectiveTier,
+        chapterTitle,
+        chapterContent,
+        projectTitle,
       );
       return NextResponse.json({ scenarios });
     }
