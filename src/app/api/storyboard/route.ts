@@ -364,16 +364,22 @@ export async function POST(req: NextRequest) {
         ? body.tier
         : 'PRO';
 
-    const rawAction = String((body as { action?: unknown }).action ?? '');
+    const bodyObj = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const rawCandidate = bodyObj.action ?? bodyObj.type ?? bodyObj.mode ?? bodyObj.step ?? '';
+    const rawAction = String(rawCandidate).trim().toUpperCase();
     const normalizedAction =
       rawAction === 'SCENARIOS' ||
-      rawAction === 'GENERATE_SCENARIOS' ||
       rawAction === 'SCENARIO' ||
-      rawAction === 'scenarios'
+      rawAction === 'GENERATE_SCENARIOS' ||
+      rawAction === 'GENERATE_SCENARIO' ||
+      rawAction === 'STORYBOARD' ||
+      rawAction === 'CREATE_SCENARIOS'
         ? 'SCENARIOS'
         : rawAction === 'CUT_IMAGE' ||
             rawAction === 'GENERATE_CUT' ||
-            rawAction === 'IMAGE'
+            rawAction === 'GENERATE_IMAGE' ||
+            rawAction === 'IMAGE' ||
+            rawAction === 'CUT'
           ? 'CUT_IMAGE'
           : rawAction;
 
@@ -397,7 +403,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ imageUrl, tier, resolution });
     }
 
-    return NextResponse.json({ error: '지원하지 않는 action입니다.' }, { status: 400 });
+    return NextResponse.json({ error: `지원하지 않는 action입니다. (${rawAction || 'EMPTY'})`, receivedAction: rawAction }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : '스토리보드 API 오류';
     return NextResponse.json({ error: message }, { status: 500 });
