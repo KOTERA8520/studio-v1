@@ -325,6 +325,14 @@ export function StoryboardPanel({
             <option value="720p">720p (9:16 출판용)</option>
             <option value="360p">360p (9:16 초안)</option>
           </select>
+          <button
+            type="button"
+            disabled={!activeScenario || activeScenario.cuts.every((c) => !c.imageUrl)}
+            onClick={() => activeScenario && void handleDownloadVerticalStrip(activeScenario.cuts)}
+            className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+          >
+            세로 통이미지 PNG 다운로드
+          </button>
           <span className="rounded-md bg-slate-800 px-2.5 py-1 text-xs font-semibold text-emerald-300">
             {activeScenario ? `${activeScenario.cuts.filter((c) => c.imageUrl).length}/5컷` : '0컷'}
           </span>
