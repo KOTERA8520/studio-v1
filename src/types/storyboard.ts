@@ -41,6 +41,14 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
 
 export type CutGenerationStatus = 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR';
 
+export interface CutSubtitleItem {
+  id: string;
+  cutIndex: number;
+  speaker?: string;
+  text: string;
+  tensionTag?: '긴장' | '감정' | '전개' | '나레이션';
+}
+
 export interface StoryboardCut {
   index: number;
   visualPrompt: string;
@@ -50,6 +58,7 @@ export interface StoryboardCut {
   cameraAngle: string;
   sfx: string;
   bgmMood: string;
+  subtitles?: CutSubtitleItem[];
   subtitleText: string;
   subtitleStyle: SubtitleStyle;
   status: CutGenerationStatus;
