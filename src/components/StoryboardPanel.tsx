@@ -657,7 +657,7 @@ export function StoryboardPanel({
                                               resolution,
                                             }),
                                           });
-                                          const data = await res.json();
+                                          const data = (await res.json()) as { imageUrl?: string; error?: string };
                                           const url = String(data?.imageUrl ?? '');
                                           if (!res.ok || !url) throw new Error(data?.error || '슬롯 이미지 생성 실패');
                                           setSlotImagesMap((prev) => {
