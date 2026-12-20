@@ -3153,7 +3153,7 @@ const handleGenerateNovel = async (
 
   const gridColsClass =
     viewLayout === 'SINGLE'
-      ? 'grid-cols-1 max-w-6xl mx-auto w-full'
+      ? 'grid-cols-1 w-full max-w-none'
       : viewLayout === 'SPLIT_2'
       ? 'grid-cols-1 lg:grid-cols-2'
       : 'grid-cols-1 lg:grid-cols-12';
