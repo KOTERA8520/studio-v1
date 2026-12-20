@@ -41,7 +41,7 @@ export function ImageStyleRadioSelector({ selectedStyleId, onChange }: Props) {
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-emerald-500/60"
+          className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 shadow-sm transition hover:bg-emerald-400"
         >
           {expanded ? '스타일 목록 접기' : '28종 스타일 선택'}
         </button>
