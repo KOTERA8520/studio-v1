@@ -385,7 +385,7 @@ export function StoryboardPanel({
   };
 
   return (
-    <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b101b] p-4 text-slate-100">
+    <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b101b] p-2.5 sm:p-3 text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
         <div>
           <h2 className="text-base font-bold text-white">
