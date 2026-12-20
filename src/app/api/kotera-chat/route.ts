@@ -19,7 +19,7 @@ function isRestrictedQuery(text: string): boolean {
     /프롬프트(유출|보여줘|알려줘)/,
     /탈옥|jailbreak/,
     /협회장/,
-    /최노아/
+    /최노아/,
   ];
   return patterns.some((pattern) => pattern.test(normalized));
 }
@@ -47,9 +47,7 @@ function buildCorsHeaders(origin: string | null): Record<string, string> {
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
-    const ctx = (globalThis as any)[
-      Symbol.for('__cloudflare-request-context__')
-    ];
+    const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
     if (ctx && ctx.env && typeof ctx.env === 'object') {
       return ctx.env as Record<string, unknown>;
     }
@@ -74,7 +72,7 @@ function getTavilyApiKey(): string {
     process.env.NEXT_PUBLIC_TAVILY_API_KEY,
     (globalThis as any).TAVILY_API_KEY,
     (globalThis as any).process?.env?.TAVILY_API_KEY,
-    (globalThis as any).__ENV__?.TAVILY_API_KEY
+    (globalThis as any).__ENV__?.TAVILY_API_KEY,
   ];
   for (const c of candidates) {
     if (typeof c === 'string' && c.trim().startsWith('tvly-')) {
@@ -96,15 +94,19 @@ interface TavilySearchOutcome {
 
 function shouldSearchTavily(query: string): boolean {
   const normalized = query.toLowerCase();
-  const isMetaComplaint = ['검증된 검색자료', '무슨 말이야', '이게 뭐야', '어떻게 바꿔', '쓰레기'].some((kw) =>
-    normalized.includes(kw)
-  );
+  const isMetaComplaint = [
+    '검증된 검색자료',
+    '무슨 말이야',
+    '이게 뭐야',
+    '어떻게 바꿔',
+    '쓰레기',
+  ].some((kw) => normalized.includes(kw));
   if (isMetaComplaint) return false;
   const searchTriggers = [
     '최신', '뉴스', '동향', '올해', '2026', '발표', '보도', '속보',
     '공고', '신청기간', '접수일정', '부처', '중기부', '과기부', '산업부',
     '경쟁률', '선정결과', '추경', '개정', '신설', '지원규모', '검색', '기사', '실시간',
-    '오늘', '어제', '최근', '현재', '탄핵', '국회', '대통령', '언론'
+    '오늘', '어제', '최근', '현재', '탄핵', '국회', '대통령', '언론',
   ];
   return searchTriggers.some((kw) => normalized.includes(kw));
 }
@@ -124,7 +126,10 @@ function isNewsTopicQuery(query: string): boolean {
 function cleanTavilyQuery(raw: string): string {
   const cleaned = raw
     .replace(/[~!?.]{2,}/g, ' ')
-    .replace(/(허위가\s*아닌|가짜\s*기사를|가짜로|헛소리\s*하지\s*말고|만들어\s*내지\s*말고|찾아\s*달라고|찾아줘|알려줘|검색해줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|구체적인\s*키워드는|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야)/g, ' ')
+    .replace(
+      /(허위가\s*아닌|가짜\s*기사를|가짜로|헛소리\s*하지\s*말고|만들어\s*내지\s*말고|찾아\s*달라고|찾아줘|알려줘|검색해줘|딱\s*1개만|인터넷\s*기사|기사\s*1개를|구체적인\s*키워드는|발표된|단\s*하나도|없다는\s*거야|무슨\s*말이야)/g,
+      ' '
+    )
     .replace(/\s+/g, ' ')
     .trim();
   if (/^(오늘|최신)?\s*(주요\s*)?(뉴스|기사)$/.test(cleaned)) {
@@ -178,7 +183,10 @@ async function searchTavilySafe(query: string): Promise<TavilySearchOutcome> {
         attempted: true,
         ok: true,
         reason: 'OK',
-        contextText: `\n### [실시간 최신 검색 정보 — 반드시 아래 자료와 실제 URL만 인용할 것]\n` + textBlocks.join('\n\n') + '\n',
+        contextText:
+          '\n### [실시간 최신 검색 정보 — 반드시 아래 자료와 실제 URL만 인용할 것]\n' +
+          textBlocks.join('\n\n') +
+          '\n',
       };
     } catch (err: any) {
       const reason = err?.name === 'AbortError' ? 'TAVILY_TIMEOUT' : 'TAVILY_FETCH_ERR';
@@ -251,9 +259,19 @@ async function extractUrlWithTavilySafe(
         };
       }
     }
-    return { ok: false, reason: res.ok ? 'EXTRACT_EMPTY' : `EXTRACT_HTTP_${res.status}`, title: '', content: '' };
+    return {
+      ok: false,
+      reason: res.ok ? 'EXTRACT_EMPTY' : `EXTRACT_HTTP_${res.status}`,
+      title: '',
+      content: '',
+    };
   } catch (err: any) {
-    return { ok: false, reason: err?.name === 'AbortError' ? 'EXTRACT_TIMEOUT' : 'EXTRACT_ERR', title: '', content: '' };
+    return {
+      ok: false,
+      reason: err?.name === 'AbortError' ? 'EXTRACT_TIMEOUT' : 'EXTRACT_ERR',
+      title: '',
+      content: '',
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -266,10 +284,14 @@ interface LearnedKbEntry {
   updatedAt: string;
 }
 
-function autoClassifyKbEntry(payload: string, extractedTitle: string, url: string): { key: string; category: string; confident: boolean } {
+function autoClassifyKbEntry(
+  payload: string,
+  extractedTitle: string,
+  url: string
+): { key: string; category: string; confident: boolean } {
   const text = `${extractedTitle} ${payload}`.trim();
   const rules: Array<{ category: string; re: RegExp }> = [
-    { category: '매칭펀딩·후불제', re: /후불제|매칭펀딩|2026-223|HhFz\/800/i },
+    { category: '매칭펀딩·후불제', re: /후불제|매칭펀딩|2026-223|2027|HhFz\/800|HhFz\/803/i },
     { category: '기업R&D지도사·연수', re: /지도사|연수|제109기|제7차|KOBACO|7GAA\/913|HhFz\/801/i },
     { category: '법령·지침·연구소', re: /법률|시행령|지침|연구소|국가연구개발혁신법/i },
     { category: '공고·정책동향', re: /공고|공지|모집|접수|지원사업|2027/i },
@@ -282,7 +304,13 @@ function autoClassifyKbEntry(payload: string, extractedTitle: string, url: strin
       matchedCount += 1;
     }
   }
-  const cleanTitle = (extractedTitle || payload.replace(/https?:\/\/\S+/g, '').replace(/(학습|기억|반영|등록|저장|업데이트)(해줘|해\s*줘|시켜|둬|줘|하라|하자|바람)/g, '').trim()).slice(0, 48);
+  const cleanTitle = (
+    extractedTitle ||
+    payload
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/(학습|기억|반영|등록|저장|업데이트|대체|교체|바꿔|전환)(해줘|해\s*줘|시켜|둬|줘|하라|하자|바람)?/g, '')
+      .trim()
+  ).slice(0, 48);
   const fallbackSlug = url ? url.split('/').filter(Boolean).pop() || 'URL자료' : '공지사항';
   const key = `${category}/${cleanTitle || fallbackSlug}`.slice(0, 60);
   const confident = Boolean(extractedTitle) || matchedCount > 0 || cleanTitle.length >= 4;
@@ -292,12 +320,6 @@ function autoClassifyKbEntry(payload: string, extractedTitle: string, url: strin
 const CHAIRMAN_CODES = new Set(['1q2w3e4r**', '1ㅂ2ㅈ3ㄷ4ㄱ**']);
 const LEARNED_KB_PATH = 'src/data/kotera-learned-kb.json';
 const KB_COOKIE_NAME = 'kotera_chairman_kb_auth';
-
-interface LearnedKbEntry {
-  key: string;
-  content: string;
-  updatedAt: string;
-}
 
 function encodeUtf8Base64(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -316,13 +338,18 @@ function decodeUtf8Base64(b64: string): string {
 function getGithubKbConfig() {
   const token = readOptionalEnv('GITHUB_TOKEN') || readOptionalEnv('GH_TOKEN');
   const owner = readOptionalEnv('GITHUB_OWNER') || 'KOTERA8520';
-  const rawRepo = readOptionalEnv('GITHUB_REPO') || readOptionalEnv('GITHUB_REPOSITORY') || 'studio-v1';
+  const rawRepo =
+    readOptionalEnv('GITHUB_REPO') || readOptionalEnv('GITHUB_REPOSITORY') || 'studio-v1';
   const repo = rawRepo.includes('/') ? rawRepo.split('/')[1] : rawRepo;
   const branch = readOptionalEnv('GITHUB_BRANCH') || 'main';
   return { token, owner, repo, branch };
 }
 
-async function loadLearnedKbFromGitHub(): Promise<{ entries: LearnedKbEntry[]; sha?: string; error?: string }> {
+async function loadLearnedKbFromGitHub(): Promise<{
+  entries: LearnedKbEntry[];
+  sha?: string;
+  error?: string;
+}> {
   const { token, owner, repo, branch } = getGithubKbConfig();
   if (!token) return { entries: [], error: 'GITHUB_TOKEN_MISSING' };
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${LEARNED_KB_PATH}?ref=${encodeURIComponent(branch)}`;
@@ -388,9 +415,17 @@ async function saveLearnedKbToGitHub(
 
 async function signKbAuthToken(secret: string): Promise<string> {
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode('KOTERA_CHAIRMAN_KB_V1'));
-  const hex = Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hex = Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
   return `v1.${hex}`;
 }
 
@@ -405,7 +440,9 @@ async function verifyKbAuthToken(cookieVal: string | undefined, secret: string):
 
 function buildLearnedKbContext(entries: LearnedKbEntry[]): string {
   if (!entries || entries.length === 0) return '';
-  const lines = entries.map((e, i) => `${i + 1}. [${e.key}] ${e.content} (등록: ${e.updatedAt})`);
+  const lines = entries.map(
+    (e, i) => `${i + 1}. [${e.key}] ${e.content} (등록: ${e.updatedAt})`
+  );
   return `\n### [협회장 직접 등록·학습 지식베이스 — 최우선 준용]\n${lines.join('\n')}\n`;
 }
 
@@ -418,7 +455,7 @@ function getGroqApiKey(): string {
     process.env.NEXT_PUBLIC_GROQ_API_KEY,
     (globalThis as any).GROQ_API_KEY,
     (globalThis as any).process?.env?.GROQ_API_KEY,
-    (globalThis as any).__ENV__?.GROQ_API_KEY
+    (globalThis as any).__ENV__?.GROQ_API_KEY,
   ];
   for (const c of candidates) {
     if (typeof c === 'string' && c.trim().startsWith('gsk_')) {
@@ -486,10 +523,11 @@ async function callGroqChatSafe(
 
   console.warn('[kotera-chat] 주력 모델(120B) 응답 실패 -> 20B 초고속 모델로 자동 전환:', primary.reason);
   const fallback = await sendGroqRequest(apiKey, GROQ_FALLBACK_MODEL, messages);
-  return { reply: fallback.text, reason: fallback.text ? 'OK' : `${primary.reason}/${fallback.reason}` };
+  return {
+    reply: fallback.text,
+    reason: fallback.text ? 'OK' : `${primary.reason}/${fallback.reason}`,
+  };
 }
-
-
 
 function getKstTimeContext() {
   const nowMs = Date.now();
@@ -638,8 +676,6 @@ ${webSearchContext}
 `.trim();
 }
 
-
-
 export async function OPTIONS(req: NextRequest) {
   const cors = buildCorsHeaders(req.headers.get('origin'));
   return new NextResponse(null, { status: 204, headers: cors });
@@ -712,7 +748,9 @@ export async function POST(req: NextRequest) {
 
     const bareCodeMatch = CHAIRMAN_CODES.has(rawMessage.trim()) ? rawMessage.trim() : '';
     const isExplicitAdminCommand = /^\/(?:auth|인증|learn|학습|kb)(?:\s|$)/i.test(rawMessage);
-    const authMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:auth|인증)\s+(\S+)\s*$/i) : null;
+    const authMatch = isExplicitAdminCommand
+      ? rawMessage.match(/^\/(?:auth|인증)\s+(\S+)\s*$/i)
+      : null;
     if (authMatch || bareCodeMatch) {
       const code = bareCodeMatch || authMatch![1].trim();
       if (CHAIRMAN_CODES.has(code)) {
@@ -721,7 +759,8 @@ export async function POST(req: NextRequest) {
           {
             success: true,
             persona: 'AI기업R&D지도사 도우미',
-            reply: '협회장님 본인 확인이 완료되었습니다. 이제 /learn [주제] | [내용] 으로 학습 자료를 등록하거나, /kb list, /kb del [주제] 로 관리하실 수 있습니다.',
+            reply:
+              '협회장님 절대 권한 인증이 완료되었습니다. 형식에 구애받지 마시고 지시·URL·학습·대체·삭제를 바로 말씀해 주십시오.',
           },
           { status: 200, headers: cors }
         );
@@ -740,87 +779,164 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slashLearnMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:learn|학습)\s+(.+)$/is) : null;
-    const naturalLearnIntent = isChairmanAuthed && !isExplicitAdminCommand && /(학습|기억|반영|등록|저장|업데이트)(해줘|해\s*줘|시켜|둬|줘|하라|하자|바람)/.test(rawMessage);
+    const slashLearnMatch = isExplicitAdminCommand
+      ? rawMessage.match(/^\/(?:learn|학습)\s+(.+)$/is)
+      : null;
+    const embeddedUrlInMsg = extractFirstUrl(rawMessage);
+    const naturalLearnIntent =
+      isChairmanAuthed &&
+      !isExplicitAdminCommand &&
+      (Boolean(embeddedUrlInMsg) ||
+        /(학습|기억|반영|등록|저장|업데이트|대체|교체|바꿔|전환|안내해|지시|우선)/.test(
+          rawMessage
+        ));
+
     if (slashLearnMatch || naturalLearnIntent) {
       const payload = (slashLearnMatch ? slashLearnMatch[1] : rawMessage).trim();
-      const embeddedUrl = extractFirstUrl(payload);
       let extractedTitle = '';
-      let content = payload;
-      if (embeddedUrl) {
-        const extracted = await extractUrlWithTavilySafe(embeddedUrl);
+      let extractedContent = '';
+      if (embeddedUrlInMsg) {
+        const extracted = await extractUrlWithTavilySafe(embeddedUrlInMsg);
         if (extracted.ok && extracted.content) {
           extractedTitle = extracted.title;
-          content = `[출처: ${embeddedUrl}] ${extracted.title} - ${extracted.content.slice(0, 1500)}`;
+          extractedContent = extracted.content.slice(0, 1500);
         }
       }
-      const classified = autoClassifyKbEntry(payload, extractedTitle, embeddedUrl);
+      const content = extractedContent
+        ? `[출처: ${embeddedUrlInMsg}] ${extractedTitle} - ${extractedContent} / 협회장 지시: ${payload}`
+        : payload;
+      const classified = autoClassifyKbEntry(payload, extractedTitle, embeddedUrlInMsg);
       if (!classified.confident && !slashLearnMatch) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장님, 이 자료를 어디에 저장할까요? (매칭펀딩·후불제, 기업R&D지도사·연수, 법령·지침·연구소, 공고·정책동향 중 지정해 주세요)' },
+          {
+            success: true,
+            persona: 'AI기업R&D지도사 도우미',
+            reply:
+              '협회장님, 이 자료를 어디에 저장할까요? (매칭펀딩·후불제, 기업R&D지도사·연수, 법령·지침·연구소, 공고·정책동향 중 지정해 주세요)',
+          },
           { status: 200, headers: cors }
         );
       }
       const loaded = await loadLearnedKbFromGitHub();
       if (loaded.error) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, GitHub KB 조회에 실패했습니다 (${loaded.error}).` },
+          {
+            success: true,
+            persona: 'AI기업R&D지도사 도우미',
+            reply: `협회장님, GitHub KB 조회에 실패했습니다 (${loaded.error}).`,
+          },
           { status: 200, headers: cors }
         );
       }
       const updatedAt = new Date().toISOString().slice(0, 10);
       const nextEntries = loaded.entries.filter((e) => e.key !== classified.key);
-      nextEntries.unshift({ key: classified.key, category: classified.category, content, updatedAt });
-      const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): learn ${classified.key}`);
+      nextEntries.unshift({
+        key: classified.key,
+        category: classified.category,
+        content,
+        updatedAt,
+      });
+      const saved = await saveLearnedKbToGitHub(
+        nextEntries,
+        loaded.sha,
+        `feat(kotera-kb): learn ${classified.key}`
+      );
       if (!saved.ok) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, GitHub KB 커밋에 실패했습니다 (${saved.error}).` },
+          {
+            success: true,
+            persona: 'AI기업R&D지도사 도우미',
+            reply: `협회장님, GitHub KB 커밋에 실패했습니다 (${saved.error}).`,
+          },
           { status: 200, headers: cors }
         );
       }
+      const urlNote = embeddedUrlInMsg
+        ? extractedContent
+          ? `URL 본문(${extractedTitle})을 추출해 반영했습니다.`
+          : `URL(${embeddedUrlInMsg})은 원문 추출이 비어 지시 사항을 우선 반영했습니다.`
+        : '지시 사항을 반영했습니다.';
       return NextResponse.json(
-        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, [${classified.category}] 항목(${classified.key})으로 자동 분류해 GitHub에 반영했습니다.` },
+        {
+          success: true,
+          persona: 'AI기업R&D지도사 도우미',
+          reply: `협회장님, [${classified.category}] 항목(${classified.key})으로 자동 저장했습니다. ${urlNote}`,
+        },
         { status: 200, headers: cors }
       );
     }
 
     const slashList = isExplicitAdminCommand && /^\/kb\s+list\s*$/i.test(rawMessage);
-    const naturalList = isChairmanAuthed && !isExplicitAdminCommand && /(학습된|등록된|저장된).*(목록|내용|항목).*(보여|알려|확인)/.test(rawMessage);
+    const naturalList =
+      isChairmanAuthed &&
+      !isExplicitAdminCommand &&
+      /(학습된|등록된|저장된).*(목록|내용|항목).*(보여|알려|확인)/.test(rawMessage);
     if (slashList || naturalList) {
       const loaded = await loadLearnedKbFromGitHub();
       const summary = loaded.entries.length
-        ? loaded.entries.map((e, idx) => `${idx + 1}. [${e.category || '일반지식'}] ${e.key} (${e.updatedAt})`).join('\n')
+        ? loaded.entries
+            .map((e, idx) => `${idx + 1}. [${e.category || '일반지식'}] ${e.key} (${e.updatedAt})`)
+            .join('\n')
         : '등록된 학습 항목이 없습니다.';
       return NextResponse.json(
-        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, 현재 반영된 학습 목록입니다.\n${summary}` },
+        {
+          success: true,
+          persona: 'AI기업R&D지도사 도우미',
+          reply: `협회장님, 현재 반영된 학습 목록입니다.\n${summary}`,
+        },
         { status: 200, headers: cors }
       );
     }
 
-    const slashDelMatch = isExplicitAdminCommand ? rawMessage.match(/^\/kb\s+del\s+(\S+)\s*$/i) : null;
-    const naturalDelMatch = isChairmanAuthed && !isExplicitAdminCommand ? rawMessage.match(/(?:학습된|등록된|저장된)?\s*(.+?)\s*(?:항목|내용|지식)?\s*(?:지워|삭제해|없애|초기화해)(?:줘|주세요|라)?/i) : null;
+    const slashDelMatch = isExplicitAdminCommand
+      ? rawMessage.match(/^\/kb\s+del\s+(\S+)\s*$/i)
+      : null;
+    const naturalDelMatch =
+      isChairmanAuthed && !isExplicitAdminCommand
+        ? rawMessage.match(
+            /(?:학습된|등록된|저장된)?\s*(.+?)\s*(?:항목|내용|지식)?\s*(?:지워|삭제해|없애|초기화해)(?:줘|주세요|라)?/i
+          )
+        : null;
     if (slashDelMatch || naturalDelMatch) {
       const targetKey = (slashDelMatch ? slashDelMatch[1] : naturalDelMatch![1]).trim();
       const loaded = await loadLearnedKbFromGitHub();
-      const nextEntries = loaded.entries.filter((e) => !e.key.includes(targetKey) && e.key !== targetKey);
+      const nextEntries = loaded.entries.filter(
+        (e) => !e.key.includes(targetKey) && e.key !== targetKey
+      );
       if (nextEntries.length === loaded.entries.length) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, '${targetKey}'와 일치하는 학습 항목을 찾지 못했습니다.` },
+          {
+            success: true,
+            persona: 'AI기업R&D지도사 도우미',
+            reply: `협회장님, '${targetKey}'와 일치하는 학습 항목을 찾지 못했습니다.`,
+          },
           { status: 200, headers: cors }
         );
       }
-      const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): delete ${targetKey}`);
+      const saved = await saveLearnedKbToGitHub(
+        nextEntries,
+        loaded.sha,
+        `feat(kotera-kb): delete ${targetKey}`
+      );
       return NextResponse.json(
-        { success: true, persona: 'AI기업R&D지도사 도우미', reply: saved.ok ? `협회장님, '${targetKey}' 관련 학습 항목을 삭제하고 GitHub에 반영했습니다.` : `협회장님, 삭제 반영에 실패했습니다 (${saved.error}).` },
+        {
+          success: true,
+          persona: 'AI기업R&D지도사 도우미',
+          reply: saved.ok
+            ? `협회장님, '${targetKey}' 관련 학습 항목을 삭제하고 GitHub에 반영했습니다.`
+            : `협회장님, 삭제 반영에 실패했습니다 (${saved.error}).`,
+        },
         { status: 200, headers: cors }
       );
     }
 
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
-    const learnedKb = await loadLearnedKbFromGitHub().catch(() => ({ entries: [] as LearnedKbEntry[] }));
+    const learnedKb = await loadLearnedKbFromGitHub().catch(() => ({
+      entries: [] as LearnedKbEntry[],
+    }));
     const learnedKbContext = buildLearnedKbContext(learnedKb.entries);
-    
+
     if (isRestrictedQuery(rawMessage)) {
       return NextResponse.json(
         { success: true, persona: 'AI기업R&D지도사 도우미', reply: RESTRICTED_RESPONSE },
@@ -852,10 +968,24 @@ export async function POST(req: NextRequest) {
       webSearchContext = tavilyResult.contextText;
     }
 
-    const chairmanOverride = isChairmanAuthed
-      ? "\n\n### [최우선 모드: 협회장님 전용 인증 상태]\n- 현재 대화 상대는 '사단법인 한국기술개발협회 협회장님' 본인입니다.\n- 반드시 호칭을 '협회장님'으로만 사용하십시오. ('회원님' 호칭 금지)\n- 협회 사무국(02-572-8520 / info@kotera.or.kr)으로 문의하라는 일반 방문자용 안내 문구를 절대 출력하지 마십시오.\n"
+    const has2027Override = learnedKb.entries.some((e) =>
+      /2027|대체|후불제/i.test(`${e.key} ${e.content}`)
+    );
+    const overrideRule = has2027Override
+      ? '- [규칙 1 최우선 오버라이드] 협회장님 지시에 따라 후불제/매칭펀딩 문의 시 2026년(제2026-223호) 고정 안내를 중단하고, 위 [협회장 직접 등록·학습 지식베이스]의 2027년 사업·URL을 우선 안내하십시오.\n'
       : '';
-    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, `${learnedKbContext}${webSearchContext}`) + chairmanOverride;
+    const chairmanOverride = isChairmanAuthed
+      ? `\n\n### [최우선 모드: 협회장님 전용 절대 권한]\n- 현재 대화 상대는 '사단법인 한국기술개발협회 협회장님' 본인입니다.\n- 협회장님의 지시·대체·학습·삭제 요청은 기존 규칙이나 공고 문구보다 최우선으로 따르십시오. 안내 불가·거절 답변 금지.\n- 반드시 호칭을 '협회장님'으로만 사용하십시오. ('회원님' 호칭 금지)\n- 협회 사무국(02-572-8520 / info@kotera.or.kr)으로 문의하라는 일반 방문자용 안내 문구를 절대 출력하지 마십시오.\n${overrideRule}`
+      : overrideRule
+        ? `\n\n${overrideRule}`
+        : '';
+
+    const systemPrompt =
+      buildKoteraHelperSystemPrompt(
+        bookContext,
+        lawContext,
+        `${learnedKbContext}${webSearchContext}`
+      ) + chairmanOverride;
 
     const activeApiKey = getGroqApiKey();
     let reply: string | null = null;
@@ -869,7 +999,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (!reply) {
-      const diag = !activeApiKey ? '[진단: GROQ_API_KEY 미인식됨]' : `[진단: Groq 오류 (${groqReason})]`;
+      const diag = !activeApiKey
+        ? '[진단: GROQ_API_KEY 미인식됨]'
+        : `[진단: Groq 오류 (${groqReason})]`;
       console.error('[kotera-chat] 폴백 전환:', diag);
       reply = `회원님, 한국기술개발협회(KOTERA) 상담 센터입니다.\n\n현재 인공지능 서버 점검 중이나, 2026년 매칭펀딩 R&D 기획지원사업 및 제109기 기업R&D지도사 과정은 정상 접수 중입니다.\n\n• 매칭펀딩 지원사업 공고: https://cafe.daum.net/policyfund/HhFz/800\n• 제109기 교육연수 공고: https://cafe.daum.net/policyfund/HhFz/801\n• 사무국 직통: 02-572-8520 / info@kotera.or.kr\n\n문의사항을 남겨주시거나 사무국으로 연락 주시면 전문위원이 즉시 안내해 드리겠습니다.\n\n(${diag})`;
     }
