@@ -225,12 +225,68 @@ async function extractUrlWithTavilySafe(
         };
       }
     }
+    const fallbackRes = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(7000),
+      body: JSON.stringify({
+        api_key: apiKey,
+        query: targetUrl,
+        topic: 'general',
+        search_depth: 'basic',
+        include_answer: false,
+        max_results: 3,
+      }),
+    }).catch(() => null);
+    if (fallbackRes && fallbackRes.ok) {
+      const fData: any = await fallbackRes.json().catch(() => null);
+      const r0 = Array.isArray(fData?.results) ? fData.results[0] : null;
+      const snippet = String(r0?.content || '').trim();
+      if (snippet.length > 20) {
+        return {
+          ok: true,
+          reason: 'INDEX_FALLBACK',
+          title: String(r0?.title || targetUrl).trim(),
+          content: snippet.slice(0, 4000),
+        };
+      }
+    }
     return { ok: false, reason: res.ok ? 'EXTRACT_EMPTY' : `EXTRACT_HTTP_${res.status}`, title: '', content: '' };
   } catch (err: any) {
     return { ok: false, reason: err?.name === 'AbortError' ? 'EXTRACT_TIMEOUT' : 'EXTRACT_ERR', title: '', content: '' };
   } finally {
     clearTimeout(timer);
   }
+}
+
+interface LearnedKbEntry {
+  key: string;
+  category?: string;
+  content: string;
+  updatedAt: string;
+}
+
+function autoClassifyKbEntry(payload: string, extractedTitle: string, url: string): { key: string; category: string; confident: boolean } {
+  const text = `${extractedTitle} ${payload}`.trim();
+  const rules: Array<{ category: string; re: RegExp }> = [
+    { category: '매칭펀딩·후불제', re: /후불제|매칭펀딩|2026-223|HhFz\/800/i },
+    { category: '기업R&D지도사·연수', re: /지도사|연수|제109기|제7차|KOBACO|7GAA\/913|HhFz\/801/i },
+    { category: '법령·지침·연구소', re: /법률|시행령|지침|연구소|국가연구개발혁신법/i },
+    { category: '공고·정책동향', re: /공고|공지|모집|접수|지원사업|2027/i },
+  ];
+  let category = '일반지식';
+  let matchedCount = 0;
+  for (const r of rules) {
+    if (r.re.test(text)) {
+      if (matchedCount === 0) category = r.category;
+      matchedCount += 1;
+    }
+  }
+  const cleanTitle = (extractedTitle || payload.replace(/https?:\/\/\S+/g, '').replace(/(학습|기억|반영|등록|저장|업데이트)(해줘|해\s*줘|시켜|둬|줘|하라|하자|바람)/g, '').trim()).slice(0, 48);
+  const fallbackSlug = url ? url.split('/').filter(Boolean).pop() || 'URL자료' : '공지사항';
+  const key = `${category}/${cleanTitle || fallbackSlug}`.slice(0, 60);
+  const confident = Boolean(extractedTitle) || matchedCount > 0 || cleanTitle.length >= 4;
+  return { key, category, confident };
 }
 
 const CHAIRMAN_CODES = new Set(['1q2w3e4r**', '1ㅂ2ㅈ3ㄷ4ㄱ**']);
@@ -684,79 +740,78 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const learnMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:learn|학습)\s+(.+)$/is) : null;
-    if (learnMatch) {
-      if (!isChairmanAuthed) {
-        return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장 인증 후 이용해 주시기 바랍니다. (/auth 인증코드)' },
-          { status: 200, headers: cors }
-        );
-      }
-      const payload = learnMatch[1].trim();
-      const pipeIdx = payload.indexOf('|');
-      const key = (pipeIdx > -1 ? payload.slice(0, pipeIdx) : '공지사항').trim().slice(0, 60);
-      let content = (pipeIdx > -1 ? payload.slice(pipeIdx + 1) : payload).trim();
-      const embeddedUrl = extractFirstUrl(content);
-      if (embeddedUrl && content.replace(embeddedUrl, '').trim().length < 15) {
+    const slashLearnMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:learn|학습)\s+(.+)$/is) : null;
+    const naturalLearnIntent = isChairmanAuthed && !isExplicitAdminCommand && /(학습|기억|반영|등록|저장|업데이트)(해줘|해\s*줘|시켜|둬|줘|하라|하자|바람)/.test(rawMessage);
+    if (slashLearnMatch || naturalLearnIntent) {
+      const payload = (slashLearnMatch ? slashLearnMatch[1] : rawMessage).trim();
+      const embeddedUrl = extractFirstUrl(payload);
+      let extractedTitle = '';
+      let content = payload;
+      if (embeddedUrl) {
         const extracted = await extractUrlWithTavilySafe(embeddedUrl);
         if (extracted.ok && extracted.content) {
-          content = `[출처: ${embeddedUrl}] ${extracted.title} - ${extracted.content.slice(0, 1200)}`;
+          extractedTitle = extracted.title;
+          content = `[출처: ${embeddedUrl}] ${extracted.title} - ${extracted.content.slice(0, 1500)}`;
         }
+      }
+      const classified = autoClassifyKbEntry(payload, extractedTitle, embeddedUrl);
+      if (!classified.confident && !slashLearnMatch) {
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장님, 이 자료를 어디에 저장할까요? (매칭펀딩·후불제, 기업R&D지도사·연수, 법령·지침·연구소, 공고·정책동향 중 지정해 주세요)' },
+          { status: 200, headers: cors }
+        );
       }
       const loaded = await loadLearnedKbFromGitHub();
       if (loaded.error) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `GitHub KB 조회 실패 (${loaded.error}). 환경변수를 확인해 주십시오.` },
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, GitHub KB 조회에 실패했습니다 (${loaded.error}).` },
           { status: 200, headers: cors }
         );
       }
       const updatedAt = new Date().toISOString().slice(0, 10);
-      const nextEntries = loaded.entries.filter((e) => e.key !== key);
-      nextEntries.unshift({ key, content, updatedAt });
-      const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): learn ${key}`);
+      const nextEntries = loaded.entries.filter((e) => e.key !== classified.key);
+      nextEntries.unshift({ key: classified.key, category: classified.category, content, updatedAt });
+      const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): learn ${classified.key}`);
       if (!saved.ok) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `GitHub KB 커밋 실패 (${saved.error}).` },
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, GitHub KB 커밋에 실패했습니다 (${saved.error}).` },
           { status: 200, headers: cors }
         );
       }
       return NextResponse.json(
-        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, [${key}] 항목이 GitHub에 커밋되어 전 사용자 상담에 반영되었습니다.` },
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, [${classified.category}] 항목(${classified.key})으로 자동 분류해 GitHub에 반영했습니다.` },
         { status: 200, headers: cors }
       );
     }
 
-    if (isExplicitAdminCommand && /^\/kb\s+list\s*$/i.test(rawMessage)) {
-      if (!isChairmanAuthed) {
-        return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장 인증 후 이용해 주시기 바랍니다.' },
-          { status: 200, headers: cors }
-        );
-      }
+    const slashList = isExplicitAdminCommand && /^\/kb\s+list\s*$/i.test(rawMessage);
+    const naturalList = isChairmanAuthed && !isExplicitAdminCommand && /(학습된|등록된|저장된).*(목록|내용|항목).*(보여|알려|확인)/.test(rawMessage);
+    if (slashList || naturalList) {
       const loaded = await loadLearnedKbFromGitHub();
       const summary = loaded.entries.length
-        ? loaded.entries.map((e, idx) => `${idx + 1}. ${e.key} (${e.updatedAt})`).join('\n')
+        ? loaded.entries.map((e, idx) => `${idx + 1}. [${e.category || '일반지식'}] ${e.key} (${e.updatedAt})`).join('\n')
         : '등록된 학습 항목이 없습니다.';
       return NextResponse.json(
-        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `[등록된 KB 목록]\n${summary}` },
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, 현재 반영된 학습 목록입니다.\n${summary}` },
         { status: 200, headers: cors }
       );
     }
 
-    const delMatch = isExplicitAdminCommand ? rawMessage.match(/^\/kb\s+del\s+(\S+)\s*$/i) : null;
-    if (delMatch) {
-      if (!isChairmanAuthed) {
+    const slashDelMatch = isExplicitAdminCommand ? rawMessage.match(/^\/kb\s+del\s+(\S+)\s*$/i) : null;
+    const naturalDelMatch = isChairmanAuthed && !isExplicitAdminCommand ? rawMessage.match(/(?:학습된|등록된|저장된)?\s*(.+?)\s*(?:항목|내용|지식)?\s*(?:지워|삭제해|없애|초기화해)(?:줘|주세요|라)?/i) : null;
+    if (slashDelMatch || naturalDelMatch) {
+      const targetKey = (slashDelMatch ? slashDelMatch[1] : naturalDelMatch![1]).trim();
+      const loaded = await loadLearnedKbFromGitHub();
+      const nextEntries = loaded.entries.filter((e) => !e.key.includes(targetKey) && e.key !== targetKey);
+      if (nextEntries.length === loaded.entries.length) {
         return NextResponse.json(
-          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장 인증 후 이용해 주시기 바랍니다.' },
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, '${targetKey}'와 일치하는 학습 항목을 찾지 못했습니다.` },
           { status: 200, headers: cors }
         );
       }
-      const targetKey = delMatch[1].trim();
-      const loaded = await loadLearnedKbFromGitHub();
-      const nextEntries = loaded.entries.filter((e) => e.key !== targetKey);
       const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): delete ${targetKey}`);
       return NextResponse.json(
-        { success: true, persona: 'AI기업R&D지도사 도우미', reply: saved.ok ? `[${targetKey}] 항목을 삭제하고 GitHub에 반영했습니다.` : `삭제 실패 (${saved.error}).` },
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: saved.ok ? `협회장님, '${targetKey}' 관련 학습 항목을 삭제하고 GitHub에 반영했습니다.` : `협회장님, 삭제 반영에 실패했습니다 (${saved.error}).` },
         { status: 200, headers: cors }
       );
     }
