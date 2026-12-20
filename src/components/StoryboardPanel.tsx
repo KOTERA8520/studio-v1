@@ -70,17 +70,31 @@ function getCutDirection(cut: StoryboardCut): Required<Omit<ExtendedCutFields, '
 
 function getCutSubtitleLines(cut: StoryboardCut): string[] {
   const raw = cut as StoryboardCut & ExtendedCutFields;
+  const lines: string[] = [];
   if (Array.isArray(raw.subtitles) && raw.subtitles.length > 0) {
-    const items = raw.subtitles
-      .map((s) => (typeof s === 'string' ? s : String(s?.text ?? '')).trim())
-      .filter(Boolean);
-    if (items.length > 0) return items;
+    for (const s of raw.subtitles) {
+      const t = (typeof s === 'string' ? s : String(s?.text ?? '')).trim();
+      if (t) lines.push(t);
+    }
   }
-
-  return String(cut.subtitleText || '')
-    .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
+  if (lines.length === 0) {
+    const split = String(cut.subtitleText || '')
+      .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    lines.push(...split);
+  }
+  const dir = getCutDirection(cut);
+  const fallbackPool = [dir.dialogue, dir.actionDesc, dir.sfx].filter(Boolean);
+  let fIdx = 0;
+  while (lines.length < 3 && fIdx < fallbackPool.length) {
+    const cand = fallbackPool[fIdx++];
+    if (!lines.includes(cand)) lines.push(cand);
+  }
+  while (lines.length < 3) {
+    lines.push(`컷 ${cut.index} · ${lines.length + 1}구간 자막`);
+  }
+  return lines.slice(0, 3);
 }
 
 export function StoryboardPanel({
@@ -341,42 +355,38 @@ export function StoryboardPanel({
       ctx.fillRect(0, offsetY, width, height);
     }
 
-    const lines = getCutSubtitleLines(cut);
-    if (lines.length > 0) {
-      const st = cut.subtitleStyle;
-      const centerY = offsetY + (st.yPercent / 100) * height;
-      ctx.save();
-      ctx.font = `700 ${st.fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
-      ctx.textAlign = st.align;
-      ctx.textBaseline = 'middle';
+    const lines = getCutSubtitleLines(cut).slice(0, 3);
+    const st = cut.subtitleStyle;
+    const slotHeight = height / 3;
+    const captionBarHeight = Math.max(88, Math.round(st.fontSize * 2.1));
 
-      const x = st.align === 'left' ? 48 : st.align === 'right' ? width - 48 : width / 2;
-      const maxWidth = width - 120;
-      const lineHeight = st.fontSize * 1.38;
-      const startY = centerY - ((lines.length - 1) * lineHeight) / 2;
+    for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+      const slotTop = offsetY + sIdx * slotHeight;
+      const splitY = slotTop + slotHeight - captionBarHeight;
 
-      lines.forEach((line, idx) => {
-        const ly = startY + idx * lineHeight;
-        const textWidth = Math.min(width - 96, ctx.measureText(line).width + 36);
-        const boxX =
-          st.align === 'left'
-            ? 48
-            : st.align === 'right'
-              ? width - 48 - textWidth
-              : (width - textWidth) / 2;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(0, slotTop, width, slotHeight);
 
-        ctx.fillStyle = hexToRgba(st.bgColor, st.bgOpacity);
-        ctx.fillRect(boxX, ly - st.fontSize * 0.72, textWidth, st.fontSize * 1.44);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, splitY, width, captionBarHeight);
 
+      const line = lines[sIdx] || '';
+      if (line) {
+        ctx.save();
+        ctx.font = `700 ${st.fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const ly = splitY + captionBarHeight / 2;
         if (st.strokeWidth > 0) {
           ctx.lineWidth = st.strokeWidth * 2;
           ctx.strokeStyle = st.strokeColor;
-          ctx.strokeText(line, x, ly, maxWidth);
+          ctx.strokeText(line, width / 2, ly, width - 80);
         }
         ctx.fillStyle = st.color;
-        ctx.fillText(line, x, ly, maxWidth);
-      });
-      ctx.restore();
+        ctx.fillText(line, width / 2, ly, width - 80);
+        ctx.restore();
+      }
     }
   };
 
@@ -548,67 +558,62 @@ export function StoryboardPanel({
                         : 'border-slate-800'
                     }`}
                   >
-                    <div className="relative aspect-[9/16] w-full bg-slate-950">
-                      {cut.imageUrl ? (
-                        <img
-                          src={cut.imageUrl}
-                          alt={`컷 ${cut.index}`}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full flex-col items-center justify-center gap-2 border border-dashed border-slate-700 p-3 text-center">
-                          <span className="text-xs font-semibold text-slate-400">
-                            컷 #{cut.index} · {cut.status}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              enqueueCutGeneration(activeScenarioIdx, cIdx);
-                            }}
-                            disabled={cut.status === 'GENERATING'}
-                            className="whitespace-nowrap shrink-0 rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                          >
-                            {cut.status === 'GENERATING' ? '생성 중...' : '컷생성'}
-                          </button>
-                        </div>
-                      )}
-
-                      {subtitleLines.length > 0 && (
-                        <div
-                          style={{
-                            top: `${cut.subtitleStyle.yPercent}%`,
-                            transform: 'translateY(-50%)',
-                            textAlign: cut.subtitleStyle.align,
-                          }}
-                          className="pointer-events-none absolute inset-x-2 space-y-1 px-1"
-                        >
-                          {subtitleLines.map((line, idx) => (
-                            <div key={`${cut.index}-ov-${idx}`}>
-                              <span
+                    <div className="flex flex-col divide-y divide-slate-700 bg-slate-950">
+                      {[0, 1, 2].map((slotIdx) => {
+                        const slotLine = subtitleLines[slotIdx] || '';
+                        return (
+                          <div key={`${cut.index}-slot-${slotIdx}`} className="flex flex-col">
+                            <div className="relative aspect-[9/5.3] w-full overflow-hidden bg-slate-950">
+                              {cut.imageUrl ? (
+                                <img
+                                  src={cut.imageUrl}
+                                  alt={`컷 ${cut.index} - ${slotIdx + 1}등분`}
+                                  style={{
+                                    objectPosition: `center ${slotIdx * 50}%`,
+                                  }}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full flex-col items-center justify-center gap-1.5 border border-dashed border-slate-800 p-2 text-center">
+                                  <span className="text-[10px] font-semibold text-slate-400">
+                                    컷 #{cut.index} · {slotIdx + 1}/3등분 · {cut.status}
+                                  </span>
+                                  {slotIdx === 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        enqueueCutGeneration(activeScenarioIdx, cIdx);
+                                      }}
+                                      disabled={cut.status === 'GENERATING'}
+                                      className="whitespace-nowrap shrink-0 rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                    >
+                                      {cut.status === 'GENERATING' ? '생성 중...' : '컷생성'}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="border-t border-slate-800 bg-slate-900/95 px-2 py-1.5 text-center">
+                              <div className="text-[9px] font-bold text-emerald-300">
+                                {slotIdx + 1}/3 자막
+                              </div>
+                              <div
                                 style={{
                                   color: cut.subtitleStyle.color,
                                   backgroundColor: hexToRgba(
                                     cut.subtitleStyle.bgColor,
-                                    cut.subtitleStyle.bgOpacity,
+                                    Math.max(0.45, cut.subtitleStyle.bgOpacity),
                                   ),
-                                  fontSize: `${Math.max(
-                                    10,
-                                    Math.round(cut.subtitleStyle.fontSize * 0.34),
-                                  )}px`,
-                                  textShadow:
-                                    cut.subtitleStyle.strokeWidth > 0
-                                      ? `0 0 ${cut.subtitleStyle.strokeWidth * 2}px ${cut.subtitleStyle.strokeColor}`
-                                      : 'none',
                                 }}
-                                className="inline-block max-w-full break-words rounded px-2 py-0.5 font-bold leading-tight"
+                                className="mt-0.5 break-words rounded px-1.5 py-1 text-[11px] font-bold leading-snug"
                               >
-                                {line}
-                              </span>
+                                {slotLine || '-'}
+                              </div>
                             </div>
-                          ))}
-                        </div>
-                      )}
+                          </div>
+                        );
+                      })}
                     </div>
 
                     {/* 컷별 6대 연출 멘트 + 다중 자막 */}
