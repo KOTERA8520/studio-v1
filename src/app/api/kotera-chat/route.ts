@@ -191,6 +191,168 @@ async function searchTavilySafe(query: string): Promise<TavilySearchOutcome> {
   }
 }
 
+function extractFirstUrl(text: string): string {
+  const m = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
+  return m ? m[0].replace(/[),.;]+$/, '').trim() : '';
+}
+
+async function extractUrlWithTavilySafe(
+  targetUrl: string
+): Promise<{ ok: boolean; reason: string; title: string; content: string }> {
+  const apiKey = getTavilyApiKey();
+  if (!apiKey || apiKey.length < 15) {
+    return { ok: false, reason: 'TAVILY_API_KEY_MISSING', title: '', content: '' };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch('https://api.tavily.com/extract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ api_key: apiKey, urls: [targetUrl] }),
+    });
+    if (res.ok) {
+      const data: any = await res.json().catch(() => null);
+      const first = Array.isArray(data?.results) ? data.results[0] : null;
+      const content = String(first?.raw_content || first?.content || '').trim();
+      if (content.length > 30) {
+        return {
+          ok: true,
+          reason: 'OK',
+          title: String(first?.title || targetUrl).trim(),
+          content: content.slice(0, 4000),
+        };
+      }
+    }
+    return { ok: false, reason: res.ok ? 'EXTRACT_EMPTY' : `EXTRACT_HTTP_${res.status}`, title: '', content: '' };
+  } catch (err: any) {
+    return { ok: false, reason: err?.name === 'AbortError' ? 'EXTRACT_TIMEOUT' : 'EXTRACT_ERR', title: '', content: '' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const CHAIRMAN_CODES = new Set(['1q2w3e4r**', '1ㅂ2ㅈ3ㄷ4ㄱ**']);
+const LEARNED_KB_PATH = 'src/data/kotera-learned-kb.json';
+const KB_COOKIE_NAME = 'kotera_chairman_kb_auth';
+
+interface LearnedKbEntry {
+  key: string;
+  content: string;
+  updatedAt: string;
+}
+
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function decodeUtf8Base64(b64: string): string {
+  const bin = atob(String(b64 || '').replace(/\s+/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+}
+
+function getGithubKbConfig() {
+  const token = readOptionalEnv('GITHUB_TOKEN') || readOptionalEnv('GH_TOKEN');
+  const owner = readOptionalEnv('GITHUB_OWNER') || 'KOTERA8520';
+  const rawRepo = readOptionalEnv('GITHUB_REPO') || readOptionalEnv('GITHUB_REPOSITORY') || 'studio-v1';
+  const repo = rawRepo.includes('/') ? rawRepo.split('/')[1] : rawRepo;
+  const branch = readOptionalEnv('GITHUB_BRANCH') || 'main';
+  return { token, owner, repo, branch };
+}
+
+async function loadLearnedKbFromGitHub(): Promise<{ entries: LearnedKbEntry[]; sha?: string; error?: string }> {
+  const { token, owner, repo, branch } = getGithubKbConfig();
+  if (!token) return { entries: [], error: 'GITHUB_TOKEN_MISSING' };
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${LEARNED_KB_PATH}?ref=${encodeURIComponent(branch)}`;
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'KOTERA-Chat-KB',
+    },
+  });
+  if (res.status === 404) return { entries: [], sha: undefined };
+  if (!res.ok) return { entries: [], error: `GH_GET_${res.status}` };
+  const data: any = await res.json().catch(() => null);
+  try {
+    const parsed = JSON.parse(decodeUtf8Base64(data?.content || ''));
+    const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+    return { entries, sha: typeof data?.sha === 'string' ? data.sha : undefined };
+  } catch {
+    return { entries: [], sha: typeof data?.sha === 'string' ? data.sha : undefined };
+  }
+}
+
+async function saveLearnedKbToGitHub(
+  entries: LearnedKbEntry[],
+  sha: string | undefined,
+  commitMessage: string
+): Promise<{ ok: boolean; error?: string }> {
+  const { token, owner, repo, branch } = getGithubKbConfig();
+  if (!token) return { ok: false, error: 'GITHUB_TOKEN_MISSING' };
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${LEARNED_KB_PATH}`;
+  const encodedContent = encodeUtf8Base64(
+    JSON.stringify({ updatedAt: new Date().toISOString(), entries }, null, 2)
+  );
+  let currentSha = sha;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const payload: Record<string, unknown> = {
+      message: commitMessage,
+      content: encodedContent,
+      branch,
+    };
+    if (currentSha) payload.sha = currentSha;
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'KOTERA-Chat-KB',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) return { ok: true };
+    if (res.status === 409 && attempt === 0) {
+      const refreshed = await loadLearnedKbFromGitHub();
+      currentSha = refreshed.sha;
+      continue;
+    }
+    return { ok: false, error: `GH_PUT_${res.status}` };
+  }
+  return { ok: false, error: 'GH_PUT_409_RETRY_FAILED' };
+}
+
+async function signKbAuthToken(secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode('KOTERA_CHAIRMAN_KB_V1'));
+  const hex = Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `v1.${hex}`;
+}
+
+async function verifyKbAuthToken(cookieVal: string | undefined, secret: string): Promise<boolean> {
+  if (!cookieVal) return false;
+  const expected = await signKbAuthToken(secret);
+  if (expected.length !== cookieVal.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ cookieVal.charCodeAt(i);
+  return diff === 0;
+}
+
+function buildLearnedKbContext(entries: LearnedKbEntry[]): string {
+  if (!entries || entries.length === 0) return '';
+  const lines = entries.map((e, i) => `${i + 1}. [${e.key}] ${e.content} (등록: ${e.updatedAt})`);
+  return `\n### [협회장 직접 등록·학습 지식베이스 — 최우선 준용]\n${lines.join('\n')}\n`;
+}
+
 function getGroqApiKey(): string {
   const cfEnv = getCloudflareContextEnv();
   const candidates = [
@@ -484,8 +646,124 @@ export async function POST(req: NextRequest) {
       { role: 'user' as const, parts: [{ text: rawMessage }] },
     ];
 
+    const kbSecret =
+      readOptionalEnv('CHAIRMAN_COOKIE_SECRET') ||
+      readOptionalEnv('CHAIRMAN_PASSCODE') ||
+      'KOTERA_KB_AUTH_SALT_2026';
+    const cookieHeader = req.headers.get('cookie') || '';
+    const authCookieMatch = cookieHeader.match(new RegExp(`${KB_COOKIE_NAME}=([^;]+)`));
+    const isChairmanAuthed = await verifyKbAuthToken(authCookieMatch?.[1], kbSecret);
+
+    const isExplicitAdminCommand = /^\/(?:auth|인증|learn|학습|kb)(?:\s|$)/i.test(rawMessage);
+    const authMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:auth|인증)\s+(\S+)\s*$/i) : null;
+    if (authMatch) {
+      const code = authMatch[1].trim();
+      if (CHAIRMAN_CODES.has(code)) {
+        const signed = await signKbAuthToken(kbSecret);
+        const authRes = NextResponse.json(
+          {
+            success: true,
+            persona: 'AI기업R&D지도사 도우미',
+            reply: '협회장님 본인 확인이 완료되었습니다. 이제 /learn [주제] | [내용] 으로 학습 자료를 등록하거나, /kb list, /kb del [주제] 로 관리하실 수 있습니다.',
+          },
+          { status: 200, headers: cors }
+        );
+        authRes.cookies.set(KB_COOKIE_NAME, signed, {
+          httpOnly: true,
+          secure: req.nextUrl.origin.startsWith('https://'),
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 60 * 60 * 24,
+        });
+        return authRes;
+      }
+      return NextResponse.json(
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: '인증코드가 일치하지 않습니다.' },
+        { status: 200, headers: cors }
+      );
+    }
+
+    const learnMatch = isExplicitAdminCommand ? rawMessage.match(/^\/(?:learn|학습)\s+(.+)$/is) : null;
+    if (learnMatch) {
+      if (!isChairmanAuthed) {
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장 인증 후 이용해 주시기 바랍니다. (/auth 인증코드)' },
+          { status: 200, headers: cors }
+        );
+      }
+      const payload = learnMatch[1].trim();
+      const pipeIdx = payload.indexOf('|');
+      const key = (pipeIdx > -1 ? payload.slice(0, pipeIdx) : '공지사항').trim().slice(0, 60);
+      let content = (pipeIdx > -1 ? payload.slice(pipeIdx + 1) : payload).trim();
+      const embeddedUrl = extractFirstUrl(content);
+      if (embeddedUrl && content.replace(embeddedUrl, '').trim().length < 15) {
+        const extracted = await extractUrlWithTavilySafe(embeddedUrl);
+        if (extracted.ok && extracted.content) {
+          content = `[출처: ${embeddedUrl}] ${extracted.title} - ${extracted.content.slice(0, 1200)}`;
+        }
+      }
+      const loaded = await loadLearnedKbFromGitHub();
+      if (loaded.error) {
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `GitHub KB 조회 실패 (${loaded.error}). 환경변수를 확인해 주십시오.` },
+          { status: 200, headers: cors }
+        );
+      }
+      const updatedAt = new Date().toISOString().slice(0, 10);
+      const nextEntries = loaded.entries.filter((e) => e.key !== key);
+      nextEntries.unshift({ key, content, updatedAt });
+      const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): learn ${key}`);
+      if (!saved.ok) {
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: `GitHub KB 커밋 실패 (${saved.error}).` },
+          { status: 200, headers: cors }
+        );
+      }
+      return NextResponse.json(
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `협회장님, [${key}] 항목이 GitHub에 커밋되어 전 사용자 상담에 반영되었습니다.` },
+        { status: 200, headers: cors }
+      );
+    }
+
+    if (isExplicitAdminCommand && /^\/kb\s+list\s*$/i.test(rawMessage)) {
+      if (!isChairmanAuthed) {
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장 인증 후 이용해 주시기 바랍니다.' },
+          { status: 200, headers: cors }
+        );
+      }
+      const loaded = await loadLearnedKbFromGitHub();
+      const summary = loaded.entries.length
+        ? loaded.entries.map((e, idx) => `${idx + 1}. ${e.key} (${e.updatedAt})`).join('\n')
+        : '등록된 학습 항목이 없습니다.';
+      return NextResponse.json(
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: `[등록된 KB 목록]\n${summary}` },
+        { status: 200, headers: cors }
+      );
+    }
+
+    const delMatch = isExplicitAdminCommand ? rawMessage.match(/^\/kb\s+del\s+(\S+)\s*$/i) : null;
+    if (delMatch) {
+      if (!isChairmanAuthed) {
+        return NextResponse.json(
+          { success: true, persona: 'AI기업R&D지도사 도우미', reply: '협회장 인증 후 이용해 주시기 바랍니다.' },
+          { status: 200, headers: cors }
+        );
+      }
+      const targetKey = delMatch[1].trim();
+      const loaded = await loadLearnedKbFromGitHub();
+      const nextEntries = loaded.entries.filter((e) => e.key !== targetKey);
+      const saved = await saveLearnedKbToGitHub(nextEntries, loaded.sha, `feat(kotera-kb): delete ${targetKey}`);
+      return NextResponse.json(
+        { success: true, persona: 'AI기업R&D지도사 도우미', reply: saved.ok ? `[${targetKey}] 항목을 삭제하고 GitHub에 반영했습니다.` : `삭제 실패 (${saved.error}).` },
+        { status: 200, headers: cors }
+      );
+    }
+
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
+    const learnedKb = await loadLearnedKbFromGitHub().catch(() => ({ entries: [] as LearnedKbEntry[] }));
+    const learnedKbContext = buildLearnedKbContext(learnedKb.entries);
     
     if (isRestrictedQuery(rawMessage)) {
       return NextResponse.json(
@@ -495,7 +773,15 @@ export async function POST(req: NextRequest) {
     }
 
     let webSearchContext = '';
-    if (shouldSearchTavily(rawMessage)) {
+    const targetUrl = extractFirstUrl(rawMessage);
+    if (targetUrl) {
+      const extracted = await extractUrlWithTavilySafe(targetUrl);
+      if (extracted.ok && extracted.content) {
+        webSearchContext = `\n### [실시간 URL 본문 추출 결과]\n출처: ${targetUrl}\n제목: ${extracted.title}\n본문:\n${extracted.content}\n`;
+      } else {
+        webSearchContext = `\n### [실시간 URL 본문 추출 실패]\n대상 URL: ${targetUrl} (진단: ${extracted.reason})\n`;
+      }
+    } else if (shouldSearchTavily(rawMessage)) {
       const tavilyResult = await searchTavilySafe(rawMessage);
       if (!tavilyResult.ok && isExplicitWebSearchRequest(rawMessage)) {
         const failMsg =
@@ -510,7 +796,7 @@ export async function POST(req: NextRequest) {
       webSearchContext = tavilyResult.contextText;
     }
 
-    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, webSearchContext);
+    const systemPrompt = buildKoteraHelperSystemPrompt(bookContext, lawContext, `${learnedKbContext}${webSearchContext}`);
 
     const activeApiKey = getGroqApiKey();
     let reply: string | null = null;
