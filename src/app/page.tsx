@@ -2607,7 +2607,14 @@ const handleGenerateOutline = async (
 
   const requestApi = async (step: string, payload: any, overrideTier?: ModelTier) => {
     const tierToUse = overrideTier || selectedTier;
-    const res = await fetch('/api/generate', {
+    const novelSteps = new Set([
+      'OUTLINE',
+      'WORLD_CHAR_PACKAGES',
+      'SERIES_TITLES',
+      'NOVEL',
+    ]);
+    const endpoint = novelSteps.has(step) ? '/api/novel' : '/api/generate';
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -4604,7 +4611,7 @@ const handleGenerateNovel = async (
                         )}
                       </div>
 
-                      <p className="text-slate-300 leading-relaxed">{(sb as StoryboardItem & { narration?: string }).narration}</p>
+                      <p className="text-slate-300 leading-relaxed">{(sb as StoryboardItem & { narration?: string; narrationOrDialogue?: string }).narrationOrDialogue || (sb as { narration?: string }).narration}</p>
                       <p className="text-[11px] text-slate-400 italic">연출: {sb.visualPrompt}</p>
 
                       {sb.referenceImageUrl ? (
