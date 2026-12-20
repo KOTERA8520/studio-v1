@@ -17,7 +17,7 @@ const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
 };
 
 const NOVEL_TOKEN_LIMITS: Record<TierKey, number> = {
-  FLASH: 4096,
+  FLASH: 8192,
   PRO: 6144,
   ULTRA: 6144,
 };
@@ -694,7 +694,7 @@ export async function POST(req: NextRequest) {
         maxOutputTokens: NOVEL_TOKEN_LIMITS[tier],
         jsonMode: false,
         systemPrompt:
-          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요. 분량은 반드시 공백 포함 3,100자 이내(최대 3,200자 절대 초과 금지)로 기승전결이 완결되게 작성해야 하며, 3,200자를 넘기거나 장황하게 끌지 마세요.',
+          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요. 분량은 공백 포함 3,000~3,200자 목표(최대 3,300자 이하)로 기승전결이 완결되게 작성하세요.',
         userPrompt: [
           '작품명: ' + (payload.seriesTitle || '무제'),
           '장르: ' + (payload.genre || '미지정'),
@@ -709,7 +709,7 @@ export async function POST(req: NextRequest) {
           payload.previousContent
             ? '직전 장 요약/맥락:\n' + String(payload.previousContent).slice(-1200)
             : '',
-          '공백 포함 반드시 3,100자 이내(절대 최대 3,200자 이하) 분량으로 제' +
+          '공백 포함 3,000~3,200자 목표(최대 3,300자 이하) 분량으로 제' +
             chNum +
             '장 본문의 사건과 여운이 깔끔히 완결되도록 작성해 주세요.',
         ]
