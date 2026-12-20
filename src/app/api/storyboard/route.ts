@@ -364,7 +364,19 @@ export async function POST(req: NextRequest) {
         ? body.tier
         : 'PRO';
 
-    if (body.action === 'SCENARIOS') {
+    const normalizedAction =
+      body.action === 'SCENARIOS' ||
+      body.action === 'GENERATE_SCENARIOS' ||
+      body.action === 'SCENARIO' ||
+      body.action === 'scenarios'
+        ? 'SCENARIOS'
+        : body.action === 'CUT_IMAGE' ||
+            body.action === 'GENERATE_CUT' ||
+            body.action === 'IMAGE'
+          ? 'CUT_IMAGE'
+          : body.action;
+
+    if (normalizedAction === 'SCENARIOS') {
       const scenarios = await generateScenariosWithGroq(
         tier,
         body.chapterTitle || '제1장',
@@ -374,7 +386,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ scenarios });
     }
 
-    if (body.action === 'CUT_IMAGE') {
+    if (normalizedAction === 'CUT_IMAGE') {
       const resolution: ImageResolution = body.resolution === '360p' ? '360p' : '720p';
       const prompt = String(body.prompt || '').trim();
       if (!prompt) {
