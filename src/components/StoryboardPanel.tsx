@@ -139,8 +139,12 @@ export function StoryboardPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'SCENARIOS',
+          projectTitle,
           chapter: currentChapter,
+          chapterTitle: currentChapter.title,
+          chapterContent: currentChapter.content,
           scenarioTier: effectiveScenarioTier,
+          tier: effectiveScenarioTier,
         }),
       });
       const data = (await res.json()) as {
@@ -197,6 +201,7 @@ export function StoryboardPanel({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'CUT_IMAGE',
+            prompt: cutPrompt,
             visualPrompt: cutPrompt,
             imageStyleId: selectedStyleId,
             tier: targetTier,
@@ -265,15 +270,28 @@ export function StoryboardPanel({
           ? sc
           : {
               ...sc,
-              cuts: sc.cuts.map((c, cI) =>
-                cI !== activeCutIdx
-                  ? c
-                  : {
-                      ...c,
-                      subtitleText: patch.subtitleText ?? c.subtitleText,
-                      subtitleStyle: { ...c.subtitleStyle, ...(patch.style ?? {}) },
-                    },
-              ),
+              cuts: sc.cuts.map((c, cI) => {
+                if (cI !== activeCutIdx) return c;
+                const nextSubtitleText = patch.subtitleText ?? c.subtitleText;
+                const nextSubtitles =
+                  patch.subtitleText !== undefined
+                    ? nextSubtitleText
+                        .split(/\n+|\s*\/\s*/)
+                        .map((t) => t.trim())
+                        .filter(Boolean)
+                        .map((text, idx) => ({
+                          id: `cut-${c.index}-sub-${idx + 1}`,
+                          cutIndex: c.index,
+                          text,
+                        }))
+                    : (c as StoryboardCut & { subtitles?: Array<{ id?: string; cutIndex?: number; text: string }> }).subtitles;
+                return {
+                  ...c,
+                  subtitleText: nextSubtitleText,
+                  subtitles: nextSubtitles,
+                  subtitleStyle: { ...c.subtitleStyle, ...(patch.style ?? {}) },
+                } as StoryboardCut;
+              }),
             },
       ),
     );
@@ -583,7 +601,7 @@ export function StoryboardPanel({
                                       ? `0 0 ${cut.subtitleStyle.strokeWidth * 2}px ${cut.subtitleStyle.strokeColor}`
                                       : 'none',
                                 }}
-                                className="inline-block rounded px-2 py-0.5 font-bold"
+                                className="inline-block max-w-full break-words rounded px-2 py-0.5 font-bold leading-tight"
                               >
                                 {line}
                               </span>
@@ -606,10 +624,13 @@ export function StoryboardPanel({
 
                       {subtitleLines.length > 0 && (
                         <div className="space-y-1">
+                          <div className="text-[10px] font-semibold text-emerald-400/90">
+                            적용 자막 ({subtitleLines.length}줄)
+                          </div>
                           {subtitleLines.map((line, i) => (
                             <div
                               key={`${cut.index}-sub-${i}`}
-                              className="rounded border border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-200"
+                              className="break-words rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] leading-snug text-emerald-100"
                             >
                               자막 {i + 1}: {line}
                             </div>
@@ -621,13 +642,15 @@ export function StoryboardPanel({
                     <div className="flex items-center justify-between gap-1.5 border-t border-slate-800 p-2 text-[11px]">
                       <button
                         type="button"
+                        disabled={cut.status === 'GENERATING'}
+                        title={`현재 선택 엔진(${effectiveImageTier}) / 해상도(${resolution})로 재생성`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          enqueueCutGeneration(activeScenarioIdx, cIdx, 'ULTRA', '720p');
+                          enqueueCutGeneration(activeScenarioIdx, cIdx);
                         }}
-                        className="whitespace-nowrap shrink-0 rounded bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700"
+                        className="whitespace-nowrap flex-1 rounded border border-slate-600 bg-slate-800 px-2.5 py-1.5 font-semibold text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        ULTRA 재생성
+                        재생성
                       </button>
                       <button
                         type="button"
@@ -636,7 +659,7 @@ export function StoryboardPanel({
                           e.stopPropagation();
                           void handleDownloadComposite(cut);
                         }}
-                        className="whitespace-nowrap shrink-0 rounded bg-emerald-500/20 px-2.5 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
+                        className="whitespace-nowrap flex-1 rounded border border-emerald-500/50 bg-emerald-500/20 px-2.5 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800/80 disabled:text-slate-400 disabled:opacity-100"
                       >
                         다운로드
                       </button>
@@ -705,26 +728,26 @@ export function StoryboardPanel({
               </label>
 
               <div className="grid grid-cols-2 gap-2 text-xs">
-                <label className="text-slate-300">
-                  글자색
+                <label className="text-slate-200">
+                  글자색 <span className="font-mono text-[10px] text-slate-400">({activeCut.subtitleStyle.color})</span>
                   <input
                     type="color"
                     value={activeCut.subtitleStyle.color}
                     onChange={(e) =>
                       updateActiveCutSubtitle({ style: { color: e.target.value } })
                     }
-                    className="mt-1 h-8 w-full rounded border border-slate-700 bg-slate-950"
+                    className="mt-1 h-8 w-full cursor-pointer rounded border border-slate-500 bg-slate-900 p-0.5"
                   />
                 </label>
-                <label className="text-slate-300">
-                  박스색
+                <label className="text-slate-200">
+                  박스색 <span className="font-mono text-[10px] text-slate-400">({activeCut.subtitleStyle.bgColor})</span>
                   <input
                     type="color"
                     value={activeCut.subtitleStyle.bgColor}
                     onChange={(e) =>
                       updateActiveCutSubtitle({ style: { bgColor: e.target.value } })
                     }
-                    className="mt-1 h-8 w-full rounded border border-slate-700 bg-slate-950"
+                    className="mt-1 h-8 w-full cursor-pointer rounded border border-slate-500 bg-slate-900 p-0.5"
                   />
                 </label>
               </div>
