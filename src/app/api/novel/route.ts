@@ -10,9 +10,16 @@ const NOVEL_ALLOWED_STEPS = new Set([
   'NOVEL',
 ]);
 
+interface NovelRequestBody {
+  step?: unknown;
+}
+
 export async function POST(req: NextRequest) {
-  const body = await req.clone().json().catch(() => ({}));
-  const step = String(body?.step || '');
+  const body = (await req
+    .clone()
+    .json()
+    .catch(() => ({}))) as NovelRequestBody | null;
+  const step = typeof body?.step === 'string' ? body.step : '';
   if (!NOVEL_ALLOWED_STEPS.has(step)) {
     return Response.json(
       { success: false, error: `웹소설 라우터에서 허용되지 않는 step: ${step}` },
