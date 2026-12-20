@@ -482,7 +482,7 @@ export default function StoryboardStudioPage() {
                         }}
                         className="rounded bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700"
                       >
-                        ULTRA 재생성
+                        <div className="mb-2 grid grid-cols-1 gap-1 rounded border border-slate-800 bg-slate-950/90 p-2 text-[10px] leading-tight text-slate-200"><div><span className="text-amber-300">대사:</span> {cut.dialogue || cut.subtitleText || '-'}</div><div><span className="text-sky-300">행동:</span> {cut.actionDesc || '-'}</div><div><span className="text-pink-300">감정:</span> {cut.expressionDesc || '-'}</div><div><span className="text-emerald-300">카메라:</span> {cut.cameraAngle || '-'}</div><div><span className="text-purple-300">SFX:</span> {cut.sfx || '-'}</div><div><span className="text-indigo-300">BGM:</span> {cut.bgmMood || '-'}</div></div>{(cut.subtitles?.length ? cut.subtitles.map((s) => s.text) : String(cut.subtitleText || '').split(/\n+|\s*\/\s*/).map((t) => t.trim()).filter(Boolean)).map((line, i) => (<div key={`${cut.index}-sub-${i}`} className="mb-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">자막 {i + 1}: {line}</div>))}ULTRA 재생성
                       </button>
                       <button
                         type="button"
