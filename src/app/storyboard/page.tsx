@@ -307,7 +307,7 @@ export default function StoryboardStudioPage() {
                 key={t}
                 type="button"
                 onClick={() => setGlobalTier(t)}
-                className={`rounded-md px-2.5 py-1 font-semibold ${
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold ${
                   globalTier === t
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-300 hover:text-white'
@@ -361,7 +361,7 @@ export default function StoryboardStudioPage() {
               type="button"
               disabled={loadingScenarios}
               onClick={handleGenerateScenarios}
-              className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              className="whitespace-nowrap rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
             >
               {loadingScenarios ? '생성 중...' : '시나리오 3안 생성'}
             </button>
@@ -382,7 +382,7 @@ export default function StoryboardStudioPage() {
                     setActiveScenarioIdx(idx);
                     setActiveCutIdx(0);
                   }}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                  className={`whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium ${
                     activeScenarioIdx === idx
                       ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
                       : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
@@ -426,7 +426,7 @@ export default function StoryboardStudioPage() {
                               enqueueCutGeneration(activeScenarioIdx, cIdx);
                             }}
                             disabled={cut.status === 'GENERATING'}
-                            className="rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                            className="whitespace-nowrap rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
                           >
                             {cut.status === 'GENERATING' ? '생성 중...' : '컷생성'}
                           </button>
@@ -467,7 +467,6 @@ export default function StoryboardStudioPage() {
                       )}
                     </div>
 
-                    {/* 컷별 6대 연출 멘트 + 다중 자막 */}
                     <div className="space-y-2 border-t border-slate-800 bg-slate-950/80 p-2.5 text-[11px]">
                       <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-900/90 p-2 leading-snug text-slate-200">
                         <div><span className="font-semibold text-amber-300">대사:</span> {cut.dialogue || cut.subtitleText || '-'}</div>
@@ -499,7 +498,7 @@ export default function StoryboardStudioPage() {
                           e.stopPropagation();
                           enqueueCutGeneration(activeScenarioIdx, cIdx, 'ULTRA', '720p');
                         }}
-                        className="rounded bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700"
+                        className="whitespace-nowrap rounded bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700"
                       >
                         ULTRA 재생성
                       </button>
@@ -510,7 +509,7 @@ export default function StoryboardStudioPage() {
                           e.stopPropagation();
                           void handleDownloadComposite(cut);
                         }}
-                        className="rounded bg-emerald-500/20 px-2.5 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
+                        className="whitespace-nowrap rounded bg-emerald-500/20 px-2.5 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
                       >
                         다운로드
                       </button>
