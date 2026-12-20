@@ -746,6 +746,25 @@ export async function POST(req: NextRequest) {
     const authCookieMatch = cookieHeader.match(new RegExp(`${KB_COOKIE_NAME}=([^;]+)`));
     const isChairmanAuthed = await verifyKbAuthToken(authCookieMatch?.[1], kbSecret);
 
+    if (/^(?:\/(?:logout|로그아웃)|로그아웃)$/i.test(rawMessage.trim())) {
+      const logoutRes = NextResponse.json(
+        {
+          success: true,
+          persona: 'AI기업R&D지도사 도우미',
+          reply: '인증이 해제되었습니다. 이제 일반 상담 모드로 전환됩니다.',
+        },
+        { status: 200, headers: cors }
+      );
+      logoutRes.cookies.set(KB_COOKIE_NAME, '', {
+        httpOnly: true,
+        secure: req.nextUrl.origin.startsWith('https://'),
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 0,
+      });
+      return logoutRes;
+    }
+
     const bareCodeMatch = CHAIRMAN_CODES.has(rawMessage.trim()) ? rawMessage.trim() : '';
     const isExplicitAdminCommand = /^\/(?:auth|인증|learn|학습|kb)(?:\s|$)/i.test(rawMessage);
     const authMatch = isExplicitAdminCommand
