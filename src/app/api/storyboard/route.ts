@@ -364,17 +364,18 @@ export async function POST(req: NextRequest) {
         ? body.tier
         : 'PRO';
 
+    const rawAction = String((body as { action?: unknown }).action ?? '');
     const normalizedAction =
-      body.action === 'SCENARIOS' ||
-      body.action === 'GENERATE_SCENARIOS' ||
-      body.action === 'SCENARIO' ||
-      body.action === 'scenarios'
+      rawAction === 'SCENARIOS' ||
+      rawAction === 'GENERATE_SCENARIOS' ||
+      rawAction === 'SCENARIO' ||
+      rawAction === 'scenarios'
         ? 'SCENARIOS'
-        : body.action === 'CUT_IMAGE' ||
-            body.action === 'GENERATE_CUT' ||
-            body.action === 'IMAGE'
+        : rawAction === 'CUT_IMAGE' ||
+            rawAction === 'GENERATE_CUT' ||
+            rawAction === 'IMAGE'
           ? 'CUT_IMAGE'
-          : body.action;
+          : rawAction;
 
     if (normalizedAction === 'SCENARIOS') {
       const scenarios = await generateScenariosWithGroq(
