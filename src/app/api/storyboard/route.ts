@@ -1,199 +1,392 @@
-export const runtime = 'edge';
-import { NextResponse } from 'next/server';
-import {
-  DEFAULT_SUBTITLE_STYLE,
-  IMAGE_STYLE_OPTIONS,
-  type ImageResolution,
-  type StoryboardScenario,
-  type Tier,
+import { NextRequest, NextResponse } from 'next/server';
+import type {
+  ImageResolution,
+  StoryboardCut,
+  StoryboardScenario,
+  SubtitleStyle,
+  Tier,
 } from '@/types/storyboard';
 
-const RESOLUTION_SIZE: Record<ImageResolution, { width: number; height: number }> = {
-  '360p': { width: 360, height: 640 },
-  '720p': { width: 720, height: 1280 },
+export const runtime = 'edge';
+
+const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
+  fontSize: 38,
+  color: '#ffffff',
+  bgColor: '#090d16',
+  bgOpacity: 0.72,
+  strokeColor: '#000000',
+  strokeWidth: 3,
+  yPercent: 84,
+  align: 'center',
 };
 
-const FAL_MODEL_BY_TIER: Record<Tier, string> = {
-  FLASH: 'fal-ai/flux/schnell',
-  PRO: 'fal-ai/flux-2/turbo',
-  ULTRA: 'fal-ai/flux-2-pro',
+const FAL_ENDPOINTS: Record<Tier, string> = {
+  FLASH: 'https://fal.run/fal-ai/flux/schnell',
+  PRO: 'https://fal.run/fal-ai/flux-2/turbo',
+  ULTRA: 'https://fal.run/fal-ai/flux-2-pro',
 };
 
-function buildFallbackScenarios(chapterNumber: number, title: string): StoryboardScenario[] {
-  const templates = [
-    { id: 's1', name: '시나리오 1 · 긴장형', tone: '어두운 역광과 클로즈업 중심' },
-    { id: 's2', name: '시나리오 2 · 감정형', tone: '인물 표정과 여백 중심' },
-    { id: 's3', name: '시나리오 3 · 전개형', tone: '동선과 배경 스케일 중심' },
+const GROQ_MODELS: Record<Tier, string> = {
+  FLASH: 'llama-3.1-8b-instant',
+  PRO: 'openai/gpt-oss-120b',
+  ULTRA: 'qwen/qwen3.8-27b',
+};
+
+function buildFallbackScenarios(
+  chapterTitle: string,
+  chapterContent: string,
+): StoryboardScenario[] {
+  const snippet = (chapterContent || chapterTitle || '긴박한 현장')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 90);
+
+  const presets: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    bgm: string;
+    angles: string[];
+    actions: string[];
+    expressions: string[];
+    sfxs: string[];
+    lines: string[];
+  }> = [
+    {
+      id: 'tension',
+      title: '시나리오 1 · 긴장형',
+      summary: '위기 고조와 짧은 호흡의 대사로 초반 흡입력을 끌어올리는 구성',
+      bgm: '낮은 첼로 드론 + 타이트한 심장박동 비트',
+      angles: [
+        '익스트림 로우 앵글',
+        '오버더숄더 클로즈업',
+        '핸드헬드 미디엄 샷',
+        '더치 앵글 틸트',
+        '하이앵글 부감 샷',
+      ],
+      actions: [
+        '계단 난간을 꽉 쥐며 뒤를 돌아본다',
+        '아이의 손을 당겨 벽 뒤 엄폐물로 몸을 숨긴다',
+        '손전등을 비추며 어두운 통로 끝을 확인한다',
+        '숨을 고르며 비상구의 붉은 램프를 주시한다',
+        '문을 밀어젖히며 다음 공간으로 뛰어든다',
+      ],
+      expressions: [
+        '동공이 흔들리며 숨을 삼키는 표정',
+        '이를 악물고 결의를 다진 표정',
+        '경계심이 극대화된 날카로운 눈빛',
+        '공포를 억누른 채 침착함을 유지하는 표정',
+        '희망을 붙잡은 긴장된 미소',
+      ],
+      sfxs: [
+        '끼이이익! / 웅—',
+        '쿵! 쿵! 숨소리',
+        '치직— 플래시 점등',
+        '삐— 경고음 울림',
+        '쾅! 철문 개방',
+      ],
+      lines: [
+        '소리가 멈췄어. 아직 완전히 지나간 게 아니야.',
+        '절대 떨어지면 안 돼. 내 손만 꼭 잡아.',
+        '저기 불빛 보여? 끝까지 가보자.',
+        '딱 5초만 버티면 문이 열린다.',
+        '이제부터가 진짜 시작이야.',
+      ],
+    },
+    {
+      id: 'emotion',
+      title: '시나리오 2 · 감정형',
+      summary: '인물의 표정 변화와 내면의 여운, 관계의 온도를 살리는 구성',
+      bgm: '서정적 피아노 + 잔잔한 스트링 패드',
+      angles: [
+        '바스트 클로즈업',
+        '투샷 미디엄 클로즈업',
+        '사이드 프로파일 샷',
+        '소프트 포커스 인서트',
+        '슬로우 풀백 와이드 샷',
+      ],
+      actions: [
+        '떨리는 손으로 아이의 머리카락을 감싸 안는다',
+        '서로의 눈을 맞추며 짧은 약속을 나눈다',
+        '먼지 낀 창밖을 바라보며 지난 시간을 떠올린다',
+        '가슴에 손을 얹고 북받치는 감정을 삼킨다',
+        '빛이 스며드는 복도를 향해 나란히 걷는다',
+      ],
+      expressions: [
+        '눈가가 붉어지며 애틋함을 머금은 표정',
+        '불안 속에서도 안심시키려는 부드러운 미소',
+        '체념과 그리움이 겹친 아련한 시선',
+        '작은 온기에 울컥하는 표정',
+        '담담하지만 단단해진 표정',
+      ],
+      sfxs: [
+        '스륵— 옷깃 스침',
+        '톡, 작은 물방울',
+        '후— 길게 내쉬는 한숨',
+        '잔잔한 발걸음',
+        '바람 소리 스침',
+      ],
+      lines: [
+        '무서웠지. 그래도 아빠가 여기 있잖아.',
+        '우리 꼭 다시 만날 수 있을 거야.',
+        '이 순간만큼은 잊지 않으려고.',
+        '네가 웃어 주니까 살 것 같아.',
+        '가자, 우리 이야기는 끝나지 않았어.',
+      ],
+    },
+    {
+      id: 'progression',
+      title: '시나리오 3 · 전개형',
+      summary: '공간 이동과 사건 전환, 다음 장 복선 연결에 집중한 구성',
+      bgm: '드라이브감 있는 신스 펄스 + 퍼커션',
+      angles: [
+        '와이드 롱 샷',
+        '트래킹 미디엄 샷',
+        '아이레벨 컷인',
+        '리버스 앵글',
+        '크레인 업 샷',
+      ],
+      actions: [
+        '현장 단서를 빠르게 훑으며 이동 경로를 잡는다',
+        '장비를 챙겨 출구 방향으로 보폭을 넓힌다',
+        '바닥에 떨어진 흔적을 주워 구조를 파악한다',
+        '동료와 수신호를 주고받으며 위치를 조율한다',
+        '새 국면을 알리는 실루엣을 마주한다',
+      ],
+      expressions: [
+        '상황을 빠르게 계산하는 냉철한 표정',
+        '확신을 얻은 듯 턱을 살짝 치켜든 표정',
+        '의문을 품은 집중된 시선',
+        '신호에 반응하는 기민한 표정',
+        '다음 전개를 예고하는 의미심장한 표정',
+      ],
+      sfxs: [
+        '탁! 지도 펼침',
+        '타타탁— 빠른 발소리',
+        '철컥— 장전/잠금 해제',
+        '윙— 전파 수신음',
+        '둔탁한 진동',
+      ],
+      lines: [
+        '동선이 틀어졌어. 우회 루트로 간다.',
+        '단서는 이미 이 안에 있었어.',
+        '상황이 바뀐 이상 계획도 수정해야 해.',
+        '준비됐으면 신호 맞춰 움직여.',
+        '다음 문 너머에 답이 있다.',
+      ],
+    },
   ];
 
-  return templates.map((t, sIdx) => ({
-    id: `${chapterNumber}-${t.id}`,
-    title: t.name,
-    summary: `${title} (${t.tone})`,
-    cuts: Array.from({ length: 5 }, (_, i) => ({
-      index: i + 1,
-      visualPrompt: `Chapter ${chapterNumber} scene ${i + 1}, ${t.tone}, vertical 9:16 composition, no text, no speech bubbles`,
-      subtitleText: `${chapterNumber}장 ${sIdx + 1}안 · ${i + 1}컷 대사를 입력하세요.`,
-      subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
-      status: 'IDLE' as const,
-    })),
+  return presets.map((preset) => ({
+    id: preset.id,
+    title: preset.title,
+    summary: `${preset.summary} (${snippet})`,
+    cuts: Array.from({ length: 5 }, (_, idx) => {
+      const dialogue = preset.lines[idx];
+      const actionDesc = preset.actions[idx];
+      const expressionDesc = preset.expressions[idx];
+      const cameraAngle = preset.angles[idx];
+      const sfx = preset.sfxs[idx];
+      return {
+        index: idx + 1,
+        visualPrompt: `${chapterTitle} scene cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, dramatic lighting, no text, no speech bubbles`,
+        dialogue,
+        actionDesc,
+        expressionDesc,
+        cameraAngle,
+        sfx,
+        bgmMood: preset.bgm,
+        subtitleText: dialogue,
+        subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
+        status: 'IDLE',
+      } satisfies StoryboardCut;
+    }),
   }));
 }
 
-export async function POST(req: Request) {
+async function generateScenariosWithGroq(
+  tier: Tier,
+  chapterTitle: string,
+  chapterContent: string,
+  projectTitle: string,
+): Promise<StoryboardScenario[]> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    return buildFallbackScenarios(chapterTitle, chapterContent);
+  }
+
+  const prompt = [
+    `작품명: ${projectTitle}`,
+    `장 제목: ${chapterTitle}`,
+    `원문 요약: ${chapterContent.slice(0, 1800)}`,
+    '위 장을 바탕으로 웹툰/숏폼 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
+    '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitleText를 모두 채우세요.',
+    'visualPrompt는 영어 이미지 생성용(자막/말풍선 금지), 나머지 한국어 연출 멘트는 자연스럽고 구체적으로 작성하세요.',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitleText":"..."}]}]}',
+  ].join('\n');
+
+  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: GROQ_MODELS[tier],
+      temperature: 0.7,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: 'You are a Korean webtoon director. Output valid JSON only.' },
+        { role: 'user', content: prompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    return buildFallbackScenarios(chapterTitle, chapterContent);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const rawContent = data.choices?.[0]?.message?.content;
+  if (!rawContent) {
+    return buildFallbackScenarios(chapterTitle, chapterContent);
+  }
+
   try {
-    const body = (await req.json()) as {
-      mode: 'SCENARIOS' | 'CUT_IMAGE';
-      chapter?: { chapterNumber: number; title: string; content: string };
-      scenarioTier?: Tier;
-      visualPrompt?: string;
-      imageStyleId?: string;
-      tier?: Tier;
-      resolution?: ImageResolution;
+    const parsed = JSON.parse(rawContent) as {
+      scenarios?: Array<{
+        id?: string;
+        title?: string;
+        summary?: string;
+        cuts?: Array<Partial<StoryboardCut>>;
+      }>;
     };
-
-    if (body.mode === 'SCENARIOS') {
-      const ch = body.chapter ?? { chapterNumber: 1, title: '제1장', content: '' };
-      const groqKey = process.env.GROQ_API_KEY;
-
-      if (!groqKey) {
-        return NextResponse.json({
-          scenarios: buildFallbackScenarios(ch.chapterNumber, ch.title),
-          source: 'fallback',
-        });
-      }
-
-      const modelByTier: Record<Tier, string> = {
-        FLASH: 'llama-3.1-8b-instant',
-        PRO: 'qwen/qwen3-32b',
-        ULTRA: 'openai/gpt-oss-120b',
-      };
-      const llmModel = modelByTier[body.scenarioTier ?? 'PRO'];
-
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${groqKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: llmModel,
-          temperature: 0.7,
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'system',
-              content:
-                '당신은 웹툰 콘티 감독입니다. 입력된 1개 장을 바탕으로 시나리오 3개를 JSON으로 만드세요. 각 시나리오는 id, title, summary, cuts(정확히 5개: index 1~5, visualPrompt 영문 무자막 묘사, subtitleText 한국어 짧은 자막)를 포함해야 합니다.',
-            },
-            {
-              role: 'user',
-              content: `제목: ${ch.title}\n본문:\n${ch.content.slice(0, 4000)}`,
-            },
-          ],
-        }),
-      });
-
-      if (!res.ok) {
-        return NextResponse.json({
-          scenarios: buildFallbackScenarios(ch.chapterNumber, ch.title),
-          source: 'fallback',
-        });
-      }
-
-      const data = (await res.json()) as {
-        choices?: { message?: { content?: string } }[];
-      };
-      const raw = data.choices?.[0]?.message?.content ?? '{}';
-      const parsed = JSON.parse(raw) as { scenarios?: StoryboardScenario[] };
-      const normalized = (parsed.scenarios ?? []).slice(0, 3).map((s, idx) => ({
-        id: s.id || `${ch.chapterNumber}-s${idx + 1}`,
-        title: s.title || `시나리오 ${idx + 1}`,
-        summary: s.summary || ch.title,
-        cuts: Array.from({ length: 5 }, (_, cIdx) => {
-          const c = s.cuts?.[cIdx];
-          return {
-            index: cIdx + 1,
-            visualPrompt: c?.visualPrompt || `Scene ${cIdx + 1}, vertical 9:16, no text`,
-            subtitleText: c?.subtitleText || '',
-            subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
-            status: 'IDLE' as const,
-          };
-        }),
-      }));
-
-      return NextResponse.json({
-        scenarios:
-          normalized.length === 3
-            ? normalized
-            : buildFallbackScenarios(ch.chapterNumber, ch.title),
-        source: 'groq',
-      });
+    if (!Array.isArray(parsed.scenarios) || parsed.scenarios.length < 3) {
+      return buildFallbackScenarios(chapterTitle, chapterContent);
     }
 
-    if (body.mode === 'CUT_IMAGE') {
-      const tier: Tier = body.tier ?? 'FLASH';
-      const resolution: ImageResolution = body.resolution ?? '720p';
-      const styleObj =
-        IMAGE_STYLE_OPTIONS.find((s) => s.id === body.imageStyleId) ??
-        IMAGE_STYLE_OPTIONS[11];
-
-      const finalPrompt = [
-        body.visualPrompt?.trim() || 'Vertical 9:16 webtoon scene',
-        styleObj.promptSnippet,
-        'strictly no text, no captions, no speech bubbles, no watermarks',
-      ].join(', ');
-
-      const falKey = process.env.FAL_KEY;
-      const size = RESOLUTION_SIZE[resolution];
-
-      if (!falKey) {
-        return NextResponse.json(
-          { error: 'FAL_KEY 환경변수가 설정되지 않았습니다.' },
-          { status: 400 },
-        );
-      }
-
-      const endpoint = FAL_MODEL_BY_TIER[tier];
-      const falRes = await fetch(`https://fal.run/${endpoint}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Key ${falKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          prompt: finalPrompt,
-          image_size: size,
-          num_images: 1,
-        }),
+    const fallback = buildFallbackScenarios(chapterTitle, chapterContent);
+    return parsed.scenarios.slice(0, 3).map((sc, sIdx) => {
+      const fbSc = fallback[sIdx];
+      const rawCuts = Array.isArray(sc.cuts) ? sc.cuts : [];
+      const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
+        const raw = rawCuts[cIdx] || {};
+        const fb = fbSc.cuts[cIdx];
+        const dialogue = String(raw.dialogue || raw.subtitleText || fb.dialogue).trim();
+        return {
+          index: cIdx + 1,
+          visualPrompt: String(raw.visualPrompt || fb.visualPrompt).trim(),
+          dialogue,
+          actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
+          expressionDesc: String(raw.expressionDesc || fb.expressionDesc).trim(),
+          cameraAngle: String(raw.cameraAngle || fb.cameraAngle).trim(),
+          sfx: String(raw.sfx || fb.sfx).trim(),
+          bgmMood: String(raw.bgmMood || fb.bgmMood).trim(),
+          subtitleText: String(raw.subtitleText || dialogue).trim(),
+          subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
+          status: 'IDLE',
+        };
       });
 
-      if (!falRes.ok) {
-        const errText = await falRes.text();
-        return NextResponse.json(
-          { error: `이미지 생성 실패 (${falRes.status}): ${errText.slice(0, 200)}` },
-          { status: 502 },
-        );
-      }
-
-      const falData = (await falRes.json()) as {
-        images?: { url?: string }[];
+      return {
+        id: String(sc.id || fbSc.id),
+        title: String(sc.title || fbSc.title),
+        summary: String(sc.summary || fbSc.summary),
+        cuts,
       };
-      const imageUrl = falData.images?.[0]?.url;
+    });
+  } catch {
+    return buildFallbackScenarios(chapterTitle, chapterContent);
+  }
+}
 
-      if (!imageUrl) {
-        return NextResponse.json(
-          { error: '응답에 이미지 URL이 없습니다.' },
-          { status: 502 },
-        );
+async function generateCutImageWithFal(
+  tier: Tier,
+  resolution: ImageResolution,
+  prompt: string,
+): Promise<string> {
+  const apiKey = process.env.FAL_KEY;
+  if (!apiKey) {
+    throw new Error('FAL_KEY 환경변수가 설정되지 않았습니다.');
+  }
+
+  const size =
+    resolution === '720p'
+      ? { width: 720, height: 1280 }
+      : { width: 360, height: 640 };
+
+  const res = await fetch(FAL_ENDPOINTS[tier], {
+    method: 'POST',
+    headers: {
+      Authorization: `Key ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      prompt,
+      image_size: size,
+      num_inference_steps: tier === 'FLASH' ? 4 : tier === 'PRO' ? 8 : 28,
+      enable_safety_checker: true,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`fal.ai 이미지 생성 실패 (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const json = (await res.json()) as {
+    images?: Array<{ url?: string }>;
+    image?: { url?: string };
+  };
+  const imageUrl = json.images?.[0]?.url || json.image?.url;
+  if (!imageUrl) {
+    throw new Error('fal.ai 응답에 이미지 URL이 없습니다.');
+  }
+  return imageUrl;
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as {
+      action?: 'SCENARIOS' | 'CUT_IMAGE';
+      tier?: Tier;
+      resolution?: ImageResolution;
+      projectTitle?: string;
+      chapterTitle?: string;
+      chapterContent?: string;
+      prompt?: string;
+    };
+
+    const tier: Tier =
+      body.tier === 'FLASH' || body.tier === 'PRO' || body.tier === 'ULTRA'
+        ? body.tier
+        : 'PRO';
+
+    if (body.action === 'SCENARIOS') {
+      const scenarios = await generateScenariosWithGroq(
+        tier,
+        body.chapterTitle || '제1장',
+        body.chapterContent || '',
+        body.projectTitle || 'N스튜디오',
+      );
+      return NextResponse.json({ scenarios });
+    }
+
+    if (body.action === 'CUT_IMAGE') {
+      const resolution: ImageResolution = body.resolution === '360p' ? '360p' : '720p';
+      const prompt = String(body.prompt || '').trim();
+      if (!prompt) {
+        return NextResponse.json({ error: '프롬프트가 비어 있습니다.' }, { status: 400 });
       }
-
+      const imageUrl = await generateCutImageWithFal(tier, resolution, prompt);
       return NextResponse.json({ imageUrl, tier, resolution });
     }
 
-    return NextResponse.json({ error: '지원하지 않는 mode입니다.' }, { status: 400 });
+    return NextResponse.json({ error: '지원하지 않는 action입니다.' }, { status: 400 });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '알 수 없는 오류';
-    return NextResponse.json({ error: msg }, { status: 500 });
+    const message = err instanceof Error ? err.message : '스토리보드 API 오류';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
