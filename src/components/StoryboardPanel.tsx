@@ -304,6 +304,86 @@ export function StoryboardPanel({
     link.click();
   };
 
+  const drawCutWithSubtitle = async (
+    ctx: CanvasRenderingContext2D,
+    cut: StoryboardCut,
+    offsetY: number,
+    width = 720,
+    height = 1280,
+  ) => {
+    if (cut.imageUrl) {
+      const res = await fetch(cut.imageUrl, { mode: 'cors' });
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+
+      try {
+        const img = new Image();
+        img.src = objectUrl;
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error(`컷 #${cut.index} 이미지 로드 실패`));
+        });
+        ctx.drawImage(img, 0, offsetY, width, height);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    } else {
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(0, offsetY, width, height);
+    }
+
+    if (cut.subtitleText.trim()) {
+      const st = cut.subtitleStyle;
+      const y = offsetY + (st.yPercent / 100) * height;
+      ctx.save();
+      ctx.font = `700 ${st.fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
+      ctx.textAlign = st.align;
+      ctx.textBaseline = 'middle';
+
+      const x = st.align === 'left' ? 48 : st.align === 'right' ? width - 48 : width / 2;
+      const maxWidth = width - 120;
+      const textWidth = Math.min(width - 96, ctx.measureText(cut.subtitleText).width + 36);
+      const boxX =
+        st.align === 'left'
+          ? 48
+          : st.align === 'right'
+            ? width - 48 - textWidth
+            : (width - textWidth) / 2;
+
+      ctx.fillStyle = hexToRgba(st.bgColor, st.bgOpacity);
+      ctx.fillRect(boxX, y - st.fontSize * 0.75, textWidth, st.fontSize * 1.5);
+
+      if (st.strokeWidth > 0) {
+        ctx.lineWidth = st.strokeWidth * 2;
+        ctx.strokeStyle = st.strokeColor;
+        ctx.strokeText(cut.subtitleText, x, y, maxWidth);
+      }
+      ctx.fillStyle = st.color;
+      ctx.fillText(cut.subtitleText, x, y, maxWidth);
+      ctx.restore();
+    }
+  };
+
+  const handleDownloadVerticalStrip = async (cuts: StoryboardCut[]) => {
+    if (!cuts.length) return;
+    const width = 720;
+    const cutHeight = 1280;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = cutHeight * cuts.length;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    for (let i = 0; i < cuts.length; i += 1) {
+      await drawCutWithSubtitle(ctx, cuts[i], i * cutHeight, width, cutHeight);
+    }
+
+    const link = document.createElement('a');
+    link.download = `${projectTitle}_ch${currentChapter.chapterNumber}_webtoon_strip.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
+
   return (
     <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b101b] p-4 text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
