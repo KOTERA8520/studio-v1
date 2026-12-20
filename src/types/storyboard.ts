@@ -53,6 +53,8 @@ export const IMAGE_STYLE_OPTIONS: ImageStylePreset[] = [
 export type ScenarioTierOverride = 'INHERIT' | Tier;
 export type ImageResolution = '360p' | '720p';
 
+export type ImageStyleCategoryId = ImageStyleCategory;
+
 export type ImageStyleCategory =
   | '웹툰·만화'
   | '애니메이션'
