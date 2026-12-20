@@ -14,10 +14,18 @@ interface Props {
   compact?: boolean;
 }
 
-export function ImageStyleRadioSelector({ value, selectedStyleId, onChange, compact = false }: Props) {
+export function ImageStyleRadioSelector({
+  value,
+  selectedStyleId,
+  onChange,
+  compact = false,
+}: Props) {
   const currentStyleId = selectedStyleId ?? value ?? IMAGE_STYLE_OPTIONS[0].id;
+
   const selectedOption = useMemo(
-    () => IMAGE_STYLE_OPTIONS.find((opt) => opt.id === currentStyleId) ?? IMAGE_STYLE_OPTIONS[0],
+    () =>
+      IMAGE_STYLE_OPTIONS.find((opt) => opt.id === currentStyleId) ??
+      IMAGE_STYLE_OPTIONS[0],
     [currentStyleId],
   );
 
