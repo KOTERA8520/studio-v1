@@ -383,6 +383,40 @@ export async function POST(req: NextRequest) {
           ? 'CUT_IMAGE'
           : rawAction;
 
+    const normalizeCutDirection = (raw: any, idx: number) => {
+      const dialogue = String(raw?.dialogue ?? raw?.line ?? raw?.subtitleText ?? '').trim();
+      const actionDesc = String(raw?.actionDesc ?? raw?.action ?? raw?.actorAction ?? '').trim();
+      const expressionDesc = String(raw?.expressionDesc ?? raw?.emotion ?? raw?.expression ?? '').trim();
+      const cameraAngle = String(raw?.cameraAngle ?? raw?.camera ?? raw?.shot ?? '').trim();
+      const sfx = String(raw?.sfx ?? raw?.soundEffect ?? '').trim();
+      const bgmMood = String(raw?.bgmMood ?? raw?.bgm ?? raw?.musicMood ?? '').trim();
+      const rawSubtitles = Array.isArray(raw?.subtitles) ? raw.subtitles : [];
+      const subtitles = rawSubtitles.length > 0
+        ? rawSubtitles.map((s: any, sIdx: number) => ({
+            id: String(s?.id ?? `cut-${idx + 1}-sub-${sIdx + 1}`),
+            cutIndex: Number(s?.cutIndex ?? idx + 1),
+            speaker: String(s?.speaker ?? '').trim() || undefined,
+            text: String(s?.text ?? s?.subtitleText ?? dialogue).trim(),
+            tensionTag: s?.tensionTag,
+          }))
+        : [dialogue || String(raw?.subtitleText ?? '').trim()].filter(Boolean).map((text, sIdx) => ({
+            id: `cut-${idx + 1}-sub-${sIdx + 1}`,
+            cutIndex: idx + 1,
+            text,
+          }));
+      return {
+        ...raw,
+        dialogue,
+        actionDesc,
+        expressionDesc,
+        cameraAngle,
+        sfx,
+        bgmMood,
+        subtitles,
+        subtitleText: String(raw?.subtitleText ?? subtitles.map((x: any) => x.text).join(' / ') ?? '').trim(),
+      };
+    };
+
     if (normalizedAction === 'SCENARIOS') {
       const scenarios = await generateScenariosWithGroq(
         tier,
