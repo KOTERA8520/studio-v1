@@ -3,7 +3,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ImageStyleRadioSelector } from '@/components/ImageStyleRadioSelector';
 import {
-  DEFAULT_SUBTITLE_STYLE,
   type ChapterInput,
   type ImageResolution,
   type ScenarioTierOverride,
@@ -34,6 +33,16 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
+function getCutSubtitleLines(cut: StoryboardCut): string[] {
+  if (Array.isArray(cut.subtitles) && cut.subtitles.length > 0) {
+    return cut.subtitles.map((s) => s.text.trim()).filter(Boolean);
+  }
+  return String(cut.subtitleText || '')
+    .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
 export default function StoryboardStudioPage() {
   const [globalTier, setGlobalTier] = useState<Tier>('PRO');
   const [scenarioTierOverride, setScenarioTierOverride] =
@@ -51,7 +60,6 @@ export default function StoryboardStudioPage() {
   const [loadingScenarios, setLoadingScenarios] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>('장을 선택하고 [시나리오 3안 생성]을 누르세요.');
 
-  // 동시성 2 제한 큐 ref
   const activeQueueCount = useRef<number>(0);
   const pendingQueue = useRef<(() => Promise<void>)[]>([]);
 
@@ -186,7 +194,9 @@ export default function StoryboardStudioPage() {
     }
   };
 
-  const updateActiveCutSubtitle = (patch: Partial<{ subtitleText: string; style: Partial<SubtitleStyle> }>) => {
+  const updateActiveCutSubtitle = (
+    patch: Partial<{ subtitleText: string; style: Partial<SubtitleStyle> }>,
+  ) => {
     setScenarios((prev) =>
       prev.map((sc, sI) =>
         sI !== activeScenarioIdx
@@ -241,33 +251,37 @@ export default function StoryboardStudioPage() {
 
     ctx.drawImage(img, 0, 0, 720, 1280);
 
-    if (cut.subtitleText.trim()) {
+    const lines = getCutSubtitleLines(cut);
+    const compositeText = lines.length > 0 ? lines.join('\n') : cut.subtitleText.trim();
+
+    if (compositeText) {
       const st = cut.subtitleStyle;
       const y = (st.yPercent / 100) * 1280;
       ctx.font = `700 ${st.fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
       ctx.textAlign = st.align;
       ctx.textBaseline = 'middle';
 
-      const x =
-        st.align === 'left' ? 48 : st.align === 'right' ? 672 : 360;
-      const textWidth = Math.min(624, ctx.measureText(cut.subtitleText).width + 36);
-      const boxX =
-        st.align === 'left'
-          ? 48
-          : st.align === 'right'
-            ? 672 - textWidth
-            : 360 - textWidth / 2;
+      const x = st.align === 'left' ? 48 : st.align === 'right' ? 672 : 360;
+      const lineHeight = st.fontSize * 1.35;
+      const startY = y - ((lines.length - 1) * lineHeight) / 2;
 
-      ctx.fillStyle = hexToRgba(st.bgColor, st.bgOpacity);
-      ctx.fillRect(boxX, y - st.fontSize * 0.75, textWidth, st.fontSize * 1.5);
+      lines.forEach((line, idx) => {
+        const ly = startY + idx * lineHeight;
+        const textWidth = Math.min(624, ctx.measureText(line).width + 36);
+        const boxX =
+          st.align === 'left' ? 48 : st.align === 'right' ? 672 - textWidth : 360 - textWidth / 2;
 
-      if (st.strokeWidth > 0) {
-        ctx.lineWidth = st.strokeWidth * 2;
-        ctx.strokeStyle = st.strokeColor;
-        ctx.strokeText(cut.subtitleText, x, y, 600);
-      }
-      ctx.fillStyle = st.color;
-      ctx.fillText(cut.subtitleText, x, y, 600);
+        ctx.fillStyle = hexToRgba(st.bgColor, st.bgOpacity);
+        ctx.fillRect(boxX, ly - st.fontSize * 0.72, textWidth, st.fontSize * 1.44);
+
+        if (st.strokeWidth > 0) {
+          ctx.lineWidth = st.strokeWidth * 2;
+          ctx.strokeStyle = st.strokeColor;
+          ctx.strokeText(line, x, ly, 600);
+        }
+        ctx.fillStyle = st.color;
+        ctx.fillText(line, x, ly, 600);
+      });
     }
 
     const link = document.createElement('a');
@@ -278,7 +292,6 @@ export default function StoryboardStudioPage() {
 
   return (
     <div className="min-h-screen bg-[#0b101b] text-slate-100">
-      {/* 상단 바 */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/80 px-5 py-3">
         <div className="flex items-center gap-3">
           <span className="rounded-md bg-emerald-500/20 px-2 py-1 text-xs font-bold text-emerald-300">
@@ -316,9 +329,8 @@ export default function StoryboardStudioPage() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1480px] grid-cols-1 gap-4 p-4 lg:grid-cols-[1fr_320px]">
+      <main className="mx-auto grid max-w-[1520px] grid-cols-1 gap-4 p-4 lg:grid-cols-[1fr_320px]">
         <section className="space-y-4">
-          {/* 장 선택 & 시나리오 생성 바 */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -360,7 +372,6 @@ export default function StoryboardStudioPage() {
             onChange={setSelectedStyleId}
           />
 
-          {/* 시나리오 탭 */}
           {scenarios.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {scenarios.map((sc, idx) => (
@@ -383,11 +394,11 @@ export default function StoryboardStudioPage() {
             </div>
           )}
 
-          {/* 9:16 5컷 박스 영역 */}
           {activeScenario ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
               {activeScenario.cuts.map((cut, cIdx) => {
                 const selected = activeCutIdx === cIdx;
+                const subtitleLines = getCutSubtitleLines(cut);
                 return (
                   <div
                     key={cut.index}
@@ -422,67 +433,75 @@ export default function StoryboardStudioPage() {
                         </div>
                       )}
 
-                      {cut.subtitleText && (
+                      {subtitleLines.length > 0 && (
                         <div
                           style={{
                             top: `${cut.subtitleStyle.yPercent}%`,
                             transform: 'translateY(-50%)',
                             textAlign: cut.subtitleStyle.align,
                           }}
-                          className="pointer-events-none absolute inset-x-2 px-1"
+                          className="pointer-events-none absolute inset-x-2 space-y-1 px-1"
                         >
-                          <span
-                            style={{
-                              color: cut.subtitleStyle.color,
-                              backgroundColor: hexToRgba(
-                                cut.subtitleStyle.bgColor,
-                                cut.subtitleStyle.bgOpacity,
-                              ),
-                              fontSize: `${Math.max(11, Math.round(cut.subtitleStyle.fontSize * 0.36))}px`,
-                              textShadow:
-                                cut.subtitleStyle.strokeWidth > 0
-                                  ? `0 0 ${cut.subtitleStyle.strokeWidth * 2}px ${cut.subtitleStyle.strokeColor}`
-                                  : 'none',
-                            }}
-                            className="inline-block rounded px-2 py-0.5 font-bold"
-                          >
-                            {cut.subtitleText}
-                <div className="mt-2 grid grid-cols-1 gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-[11px] text-slate-200 sm:grid-cols-2">
-                  <div><span className="text-slate-400">대사:</span> {cut.dialogue || '-'}</div>
-                  <div><span className="text-slate-400">배우 행동:</span> {cut.actionDesc || '-'}</div>
-                  <div><span className="text-slate-400">감정·표정:</span> {cut.expressionDesc || '-'}</div>
-                  <div><span className="text-slate-400">카메라 각도:</span> {cut.cameraAngle || '-'}</div>
-                  <div><span className="text-slate-400">효과음(SFX):</span> {cut.sfx || '-'}</div>
-                  <div><span className="text-slate-400">배경음악(BGM):</span> {cut.bgmMood || '-'}</div>
-                </div>
-                {(cut.subtitles?.length ?? 0) > 0 && (
-                  <div className="mt-2 space-y-1">
-                    {cut.subtitles!.map((sub, i) => (
-                      <div
-                        key={sub.id || i}
-                        className="rounded border border-slate-800/90 bg-slate-900/80 px-2 py-1 text-[11px] text-emerald-200"
-                      >
-                        <span className="mr-1.5 text-slate-400">컷{sub.cutIndex} 자막:</span>
-                        {sub.text}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                          </span>
+                          {subtitleLines.map((line, idx) => (
+                            <div key={`${cut.index}-ov-${idx}`}>
+                              <span
+                                style={{
+                                  color: cut.subtitleStyle.color,
+                                  backgroundColor: hexToRgba(
+                                    cut.subtitleStyle.bgColor,
+                                    cut.subtitleStyle.bgOpacity,
+                                  ),
+                                  fontSize: `${Math.max(10, Math.round(cut.subtitleStyle.fontSize * 0.34))}px`,
+                                  textShadow:
+                                    cut.subtitleStyle.strokeWidth > 0
+                                      ? `0 0 ${cut.subtitleStyle.strokeWidth * 2}px ${cut.subtitleStyle.strokeColor}`
+                                      : 'none',
+                                }}
+                                className="inline-block rounded px-2 py-0.5 font-bold"
+                              >
+                                {line}
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-1 border-t border-slate-800 p-2 text-[11px]">
+                    {/* 컷별 6대 연출 멘트 + 다중 자막 */}
+                    <div className="space-y-2 border-t border-slate-800 bg-slate-950/80 p-2.5 text-[11px]">
+                      <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-900/90 p-2 leading-snug text-slate-200">
+                        <div><span className="font-semibold text-amber-300">대사:</span> {cut.dialogue || cut.subtitleText || '-'}</div>
+                        <div><span className="font-semibold text-sky-300">행동:</span> {cut.actionDesc || '-'}</div>
+                        <div><span className="font-semibold text-pink-300">감정:</span> {cut.expressionDesc || '-'}</div>
+                        <div><span className="font-semibold text-emerald-300">카메라:</span> {cut.cameraAngle || '-'}</div>
+                        <div><span className="font-semibold text-purple-300">SFX:</span> {cut.sfx || '-'}</div>
+                        <div><span className="font-semibold text-indigo-300">BGM:</span> {cut.bgmMood || '-'}</div>
+                      </div>
+
+                      {subtitleLines.length > 0 && (
+                        <div className="space-y-1">
+                          {subtitleLines.map((line, i) => (
+                            <div
+                              key={`${cut.index}-sub-${i}`}
+                              className="rounded border border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-[10px] text-emerald-200"
+                            >
+                              자막 {i + 1}: {line}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5 border-t border-slate-800 p-2 text-[11px]">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           enqueueCutGeneration(activeScenarioIdx, cIdx, 'ULTRA', '720p');
                         }}
-                        className="rounded bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700"
+                        className="rounded bg-slate-800 px-2.5 py-1.5 text-slate-200 hover:bg-slate-700"
                       >
-                        <div className="mb-2 grid grid-cols-1 gap-1 rounded border border-slate-800 bg-slate-950/90 p-2 text-[10px] leading-tight text-slate-200"><div><span className="text-amber-300">대사:</span> {cut.dialogue || cut.subtitleText || '-'}</div><div><span className="text-sky-300">행동:</span> {cut.actionDesc || '-'}</div><div><span className="text-pink-300">감정:</span> {cut.expressionDesc || '-'}</div><div><span className="text-emerald-300">카메라:</span> {cut.cameraAngle || '-'}</div><div><span className="text-purple-300">SFX:</span> {cut.sfx || '-'}</div><div><span className="text-indigo-300">BGM:</span> {cut.bgmMood || '-'}</div></div>{(cut.subtitles?.length ? cut.subtitles.map((s) => s.text) : String(cut.subtitleText || '').split(/\n+|\s*\/\s*/).map((t) => t.trim()).filter(Boolean)).map((line, i) => (<div key={`${cut.index}-sub-${i}`} className="mb-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200">자막 {i + 1}: {line}</div>))}ULTRA 재생성
+                        ULTRA 재생성
                       </button>
                       <button
                         type="button"
@@ -491,7 +510,7 @@ export default function StoryboardStudioPage() {
                           e.stopPropagation();
                           void handleDownloadComposite(cut);
                         }}
-                        className="rounded bg-emerald-500/20 px-2 py-1 font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
+                        className="rounded bg-emerald-500/20 px-2.5 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
                       >
                         다운로드
                       </button>
@@ -509,17 +528,16 @@ export default function StoryboardStudioPage() {
           <p className="text-xs text-slate-400">{statusNote}</p>
         </section>
 
-        {/* 우측 캡컷 스타일 자막 패널 */}
         <aside className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
           <h2 className="text-sm font-bold text-white">자막 설정 (컷 #{activeCut?.index ?? '-'})</h2>
 
           {activeCut ? (
             <>
               <textarea
-                rows={3}
+                rows={4}
                 value={activeCut.subtitleText}
                 onChange={(e) => updateActiveCutSubtitle({ subtitleText: e.target.value })}
-                placeholder="대사 또는 자막 입력"
+                placeholder="대사 또는 자막 입력 (줄바꿈 / 슬래시로 다중 자막)"
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-xs text-white"
               />
 
