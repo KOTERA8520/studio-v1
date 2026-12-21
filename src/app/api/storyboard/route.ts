@@ -404,16 +404,17 @@ async function generateCutImageWithBfl(
       ? { width: 736, height: 1312 }
       : { width: 352, height: 640 };
 
+  const cleanPrompt = `${prompt}, clean editorial illustration, strictly NO text, NO speech bubbles, NO comic captions, NO watermarks`;
   const payload =
     tier === 'ULTRA'
       ? {
-          prompt,
+          prompt: cleanPrompt,
           aspect_ratio: '9:16',
           safety_tolerance: 2,
           output_format: 'jpeg',
         }
       : {
-          prompt,
+          prompt: cleanPrompt,
           width: size.width,
           height: size.height,
           safety_tolerance: 2,
@@ -451,13 +452,20 @@ async function generateCutImageWithBfl(
     throw new Error('BFL 응답에 polling_url이 없습니다.');
   }
 
-  const deadline = Date.now() + 55000;
+  const deadline = Date.now() + 65000;
+  let transientRetries = 0;
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 1500));
     const pollRes = await fetch(pollingUrl, {
       headers: { 'x-key': apiKey },
     });
-    if (!pollRes.ok) continue;
+    if (!pollRes.ok) {
+      transientRetries += 1;
+      if (pollRes.status === 429 && transientRetries <= 4) {
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+      continue;
+    }
 
     const pollJson = (await pollRes.json()) as {
       status?: string;
