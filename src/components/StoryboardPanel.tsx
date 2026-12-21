@@ -376,6 +376,7 @@ export function StoryboardPanel({
   const [chapterWardrobeMap, setChapterWardrobeMap] = useState<Record<number, Record<string, string>>>({});
   const [charSnapshotsMap, setCharSnapshotsMap] = useState<Record<string, Record<string, string>>>({});
   const [charGeneratingKey, setCharGeneratingKey] = useState<string>('');
+  const [charErrorMap, setCharErrorMap] = useState<Record<string, string>>({});
   const [charHydrated, setCharHydrated] = useState<boolean>(false);
   const [scenarioSource, setScenarioSource] = useState<'groq' | 'fallback' | ''>('');
   const [scenarioSourceDetail, setScenarioSourceDetail] = useState<string>('');
@@ -495,7 +496,9 @@ export function StoryboardPanel({
       }
       setStatusNote(`[${char.name}] ${sheetType} 시트 생성 완료. 검수 후 [확정]을 누르세요.`);
     } catch (err) {
-      setStatusNote(err instanceof Error ? `시트 오류: ${err.message}` : '시트 생성 실패');
+      const msg = err instanceof Error ? err.message : '시트 생성 실패';
+      setCharErrorMap((prev) => ({ ...prev, [busyKey]: msg }));
+      setStatusNote(`시트 오류: ${msg}`);
     } finally {
       setCharGeneratingKey('');
     }
@@ -1577,7 +1580,7 @@ export function StoryboardPanel({
                             <div className="text-[9px] text-slate-400">{sheet.hint}</div>
                           </div>
                           <div className="relative aspect-[3/4] w-full bg-slate-900">
-                            {src ? <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-[10px] text-slate-500">미생성</div>}
+                            {src ? <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" /> : <div className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center text-[10px] text-slate-400"><span>{busy ? '생성 중...' : '미생성'}</span>{charErrorMap[`${ch.id}:${sheet.key}`] && <span className="text-[9px] text-rose-400">{charErrorMap[`${ch.id}:${sheet.key}`]}</span>}</div>}
                           </div>
                           <div className="grid grid-cols-2 gap-1 p-1 text-[10px]">
                             <button
