@@ -9,40 +9,81 @@ import type {
 
 export const runtime = 'edge';
 
+function stripStageDirections(text: string): string {
+  return String(text || '')
+    .replace(/^\s*(대사|행동|감정|카메라|SFX|BGM|자막\s*\d*)\s*[:：]\s*/i, '')
+    .replace(/\([^)]*(속삭임|한숨|울먹|미소|정적|침묵|경고음|효과음)[^)]*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitChapterIntoSegments(chapterContent: string, cutCount = 5): string[][] {
+  const rawSentences = String(chapterContent || '')
+    .replace(/[\r\n]+/g, ' ')
+    .split(/(?<=[.!?…"”])\s+/)
+    .map((s) => stripStageDirections(s))
+    .filter((s) => s.length >= 10);
+
+  if (rawSentences.length === 0) {
+    return Array.from({ length: cutCount }, () => []);
+  }
+  const buckets: string[][] = Array.from({ length: cutCount }, () => []);
+  rawSentences.forEach((sentence, idx) => {
+    const bucketIdx = Math.min(cutCount - 1, Math.floor((idx * cutCount) / rawSentences.length));
+    const clipped = sentence.length > 44 ? `${sentence.slice(0, 42).trim()}…` : sentence;
+    buckets[bucketIdx].push(clipped);
+  });
+  return buckets;
+}
+
+function isMergedLine(candidate: string, existing: string[]): boolean {
+  if (existing.length < 2) return false;
+  const a = existing[0].replace(/\s+/g, '');
+  const b = existing[1].replace(/\s+/g, '');
+  const c = candidate.replace(/\s+/g, '');
+  if (a.length < 5 || b.length < 5) return false;
+  const hitA = c.includes(a.slice(0, 5)) || c.includes(a.slice(-5));
+  const hitB = c.includes(b.slice(0, 5)) || c.includes(b.slice(-5));
+  return hitA && hitB;
+}
+
 function normalizeIndependentSubtitleLines(
   rawLines: string[],
   sfx: string,
   cutIndex: number,
+  chapterSegmentLines: string[] = [],
 ): string[] {
   const cleaned = rawLines
-    .map((t) => String(t || '').trim())
-    .filter(Boolean);
+    .map((t) => stripStageDirections(t))
+    .filter((t) => t.length >= 6);
 
   const deduped: string[] = [];
   for (const line of cleaned) {
-    const isMergedOfPrev =
-      deduped.length >= 2 &&
-      deduped[0].length >= 4 &&
-      deduped[1].length >= 4 &&
-      line.includes(deduped[0].slice(0, 4)) &&
-      line.includes(deduped[1].slice(0, 4));
-    if (!isMergedOfPrev && !deduped.includes(line)) {
+    if (!isMergedLine(line, deduped) && !deduped.includes(line)) {
       deduped.push(line);
     }
   }
 
+  for (const seg of chapterSegmentLines) {
+    if (deduped.length >= 3) break;
+    const cleanSeg = stripStageDirections(seg);
+    if (cleanSeg && !isMergedLine(cleanSeg, deduped) && !deduped.includes(cleanSeg)) {
+      deduped.push(cleanSeg);
+    }
+  }
+
   const sfxHook = sfx
-    ? `${sfx.split('/')[0].trim()} — 다음 기척.`
-    : `컷 ${cutIndex} · 다음 국면 전환.`;
+    ? `${sfx.split('/')[0].trim()} — 다음 국면으로 시선이 옮겨간다.`
+    : `컷 ${cutIndex}의 긴장이 다음 국면으로 이어진다.`;
   const fallbackHooks = [
-    `${cutIndex}장면의 숨결이 멈춘다.`,
+    `컷 ${cutIndex}에서 감춰졌던 위협이 수면 위로 드러난다.`,
     sfxHook,
-    '시선이 어둠 끝을 향한다.',
+    `다음 선택이 남은 이들의 생존 방향을 결정짓는다.`,
   ];
 
   let hIdx = 0;
   while (deduped.length < 3) {
-    const cand = fallbackHooks[hIdx++] || `컷 ${cutIndex} · 여운`;
+    const cand = fallbackHooks[hIdx++] || `컷 ${cutIndex} · 다음 전환이 시작된다.`;
     if (!deduped.includes(cand)) deduped.push(cand);
   }
   return deduped.slice(0, 3);
@@ -53,6 +94,7 @@ function buildCutSubtitles(
   dialogue: string,
   sfx: string,
   cutIndex: number,
+  chapterSegmentLines: string[] = [],
 ): Array<{ id: string; cutIndex: number; text: string }> {
   const rawExtracted = Array.isArray(rawSubtitles)
     ? rawSubtitles.map((item: any) =>
@@ -62,12 +104,31 @@ function buildCutSubtitles(
       )
     : String(dialogue || '').split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/);
 
-  const lines = normalizeIndependentSubtitleLines(rawExtracted, sfx, cutIndex);
+  const lines = normalizeIndependentSubtitleLines(
+    rawExtracted,
+    sfx,
+    cutIndex,
+    chapterSegmentLines,
+  );
   return lines.map((text, sIdx) => ({
     id: `cut-${cutIndex}-sub-${sIdx + 1}`,
     cutIndex,
     text,
   }));
+}
+
+function getGroqApiKey(): string {
+  try {
+    const ctx = (globalThis as any)[
+      Symbol.for('__cloudflare-request-context__')
+    ];
+    const cfKey = ctx?.env?.GROQ_API_KEY ?? ctx?.env?.GROQ_KEY;
+    if (typeof cfKey === 'string' && cfKey.trim()) return cfKey.trim();
+  } catch {
+    // ignore
+  }
+  const envKey = process.env.GROQ_API_KEY ?? process.env.GROQ_KEY;
+  return typeof envKey === 'string' ? envKey.trim() : '';
 }
 
 const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
@@ -407,18 +468,26 @@ function buildFallbackScenarios(
     },
   ];
 
+  const chapterSegments = splitChapterIntoSegments(chapterContent, 5);
   return presets.map((preset) => ({
     id: preset.id,
     title: preset.title,
     summary: `${preset.summary} (${snippet})`,
     cuts: Array.from({ length: 5 }, (_, idx) => {
-      const slotTuple = preset.slotLines[idx];
-      const dialogue = slotTuple[0];
+      const segLines = chapterSegments[idx] || [];
+      const presetTuple = preset.slotLines[idx];
+      const mergedSource =
+        segLines.length >= 2
+          ? [segLines[0], segLines[1], segLines[2] || presetTuple[2]]
+          : segLines.length === 1
+            ? [segLines[0], presetTuple[1], presetTuple[2]]
+            : presetTuple;
       const actionDesc = preset.actions[idx];
       const expressionDesc = preset.expressions[idx];
       const cameraAngle = preset.angles[idx];
       const sfx = preset.sfxs[idx];
-      const subtitles = buildCutSubtitles(slotTuple, dialogue, sfx, idx + 1);
+      const subtitles = buildCutSubtitles(mergedSource, mergedSource[0], sfx, idx + 1, segLines);
+      const dialogue = subtitles[1]?.text || subtitles[0]?.text || presetTuple[0];
       const palette = CUT_PALETTE_ROTATION[idx % CUT_PALETTE_ROTATION.length];
       return {
         index: idx + 1,
@@ -447,8 +516,9 @@ async function generateScenariosWithGroq(
   scenarios: StoryboardScenario[];
   source: 'groq' | 'fallback';
   reason?: string;
+  modelUsed?: string;
 }> {
-  const apiKey = process.env.GROQ_API_KEY;
+  const apiKey = getGroqApiKey();
   if (!apiKey) {
     return {
       scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
@@ -463,13 +533,15 @@ async function generateScenariosWithGroq(
     `장 제목: ${chapterTitle}`,
     `약한 배경 힌트(영어): ${sceneAnchor}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
-    '위 장 원문을 바탕으로 웹툰 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
-    '단순 감탄사나 5단어 내외의 맹탕 대사를 금지합니다. 원문의 사건 인과, 인물 관계, 위협 요소, 선택지가 드러나도록 5컷(기-승-전-위기-반전)을 구성하세요.',
-    '각 컷의 subtitles는 정확히 3개의 독립된 자막 배열로 작성하세요: [1/3 사건·위협 제시(14~32자)], [2/3 갈등·판단·관계 대사(16~36자)], [3/3 반전·복선·다음 컷 훅(14~32자)]. 1+2 합본이나 무의미한 행동 지문은 금지합니다.',
-    'visualPrompt는 연속 컷이 같은 계단실로 복붙되지 않도록 컷마다 다른 피사체·앵글·색온도를 지정하세요(자막/말풍선/분할컷 금지).',
-    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"1/3 서사 자막"},{"text":"2/3 갈등 자막"},{"text":"3/3 반전 훅"}],"subtitleText":"1/3 서사 자막\\n2/3 갈등 자막\\n3/3 반전 훅"}]}]}',
+    '위 장 원문을 시간순 5등분(컷1=기/0~20%, 컷2=승/20~40%, 컷3=전/40~60%, 컷4=위기/60~80%, 컷5=반전/80~100%)하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
+    '원문의 실제 인물명·고유명사·사건 인과·위협·선택지를 반드시 반영하고, 14자 미만 초단문 감탄사("멈춰!", "소리가 멈췄어.") 단독 출력을 금지합니다.',
+    '각 컷의 subtitles는 반드시 서로 다른 3개의 완결 문장으로 작성하세요: [1/3 상황·위협 제시(20~36자)], [2/3 갈등·판단·관계 대사(22~40자)], [3/3 전환·복선·다음 컷 훅(20~36자)].',
+    '1/3+2/3 합본 문장, (속삭임) 같은 행동 지문, "대사:"·"SFX:" 접두어를 subtitles 안에 절대 넣지 마세요.',
+    'visualPrompt는 연속 컷이 같은 배경으로 복붙되지 않도록 컷마다 다른 피사체·구도·색온도를 지정하세요(자막/말풍선/분할컷 금지).',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"1/3 완결 서사"},{"text":"2/3 완결 갈등 대사"},{"text":"3/3 완결 반전 훅"}],"subtitleText":"1/3 완결 서사\\n2/3 완결 갈등 대사\\n3/3 완결 반전 훅"}]}]}',
   ].join('\n');
 
+  const modelUsed = GROQ_MODELS[tier];
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -477,14 +549,14 @@ async function generateScenariosWithGroq(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: GROQ_MODELS[tier],
-      max_tokens: 4096,
-      temperature: 0.75,
+      model: modelUsed,
+      max_tokens: 8192,
+      temperature: 0.7,
       response_format: { type: 'json_object' },
       messages: [
         {
           role: 'system',
-          content: 'You are a Korean webtoon director. Output valid JSON only.',
+          content: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
         },
         { role: 'user', content: prompt },
       ],
@@ -512,7 +584,12 @@ async function generateScenariosWithGroq(
   }
 
   try {
-    const parsed = JSON.parse(rawContent) as {
+    const cleanedJsonText = rawContent
+      .replace(/<think>[\s\S]*?<\/think>/g, '')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const parsed = JSON.parse(cleanedJsonText) as {
       scenarios?: Array<{
         id?: string;
         title?: string;
@@ -528,6 +605,7 @@ async function generateScenariosWithGroq(
       };
     }
 
+    const chapterSegments = splitChapterIntoSegments(chapterContent, 5);
     const fallback = buildFallbackScenarios(chapterTitle, chapterContent);
     const scenarios = parsed.scenarios.slice(0, 3).map((sc, sIdx) => {
       const fbSc = fallback[sIdx];
@@ -535,13 +613,14 @@ async function generateScenariosWithGroq(
       const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
         const raw = rawCuts[cIdx] || {};
         const fb = fbSc.cuts[cIdx];
-        const dialogue = String(raw.dialogue || fb.dialogue).trim();
+        const dialogue = stripStageDirections(String(raw.dialogue || fb.dialogue));
         const sfx = String(raw.sfx || fb.sfx).trim();
         const subtitles = buildCutSubtitles(
           raw.subtitles,
           dialogue,
           sfx,
           cIdx + 1,
+          chapterSegments[cIdx] || [],
         );
         const palette = CUT_PALETTE_ROTATION[cIdx % CUT_PALETTE_ROTATION.length];
         const rawPrompt = String(raw.visualPrompt || '').trim();
@@ -575,7 +654,7 @@ async function generateScenariosWithGroq(
       };
     });
 
-    return { scenarios, source: 'groq' };
+    return { scenarios, source: 'groq', modelUsed };
   } catch {
     return {
       scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
