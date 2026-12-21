@@ -25,6 +25,39 @@ interface CutSubtitleEntry {
   text: string;
 }
 
+type CharSheetType = 'bodyFront' | 'bodyBack' | 'faceFront' | 'faceSide';
+
+interface CharSheetMeta {
+  imageUrl?: string;
+  confirmed: boolean;
+  confirmedAt?: string;
+}
+
+interface CharacterBibleItem {
+  id: string;
+  name: string;
+  role: string;
+  identityPrompt: string;
+  defaultWardrobe: string;
+  sheets: Record<CharSheetType, CharSheetMeta>;
+}
+
+const CHAR_SHEET_LABELS: Array<{ key: CharSheetType; label: string; hint: string }> = [
+  { key: 'bodyFront', label: '1. 전신 앞면(무안면)', hint: '체형·비율·의상 전용' },
+  { key: 'bodyBack', label: '2. 전신 뒷모습', hint: '뒤태·헤어·의상 전용' },
+  { key: 'faceFront', label: '3. 얼굴 정면', hint: '본편 얼굴 고정 참조' },
+  { key: 'faceSide', label: '4. 얼굴 측면', hint: '옆선·코·턱선 고정' },
+];
+
+function makeEmptySheets(): Record<CharSheetType, CharSheetMeta> {
+  return {
+    bodyFront: { confirmed: false },
+    bodyBack: { confirmed: false },
+    faceFront: { confirmed: false },
+    faceSide: { confirmed: false },
+  };
+}
+
 interface ExtendedCutFields {
   dialogue?: string;
   actionDesc?: string;
@@ -321,12 +354,189 @@ export function StoryboardPanel({
   const [previewTitle, setPreviewTitle] = useState<string>('');
   const [previewOpen, setPreviewOpen] = useState<boolean>(false);
   const [loadingScenarios, setLoadingScenarios] = useState<boolean>(false);
+  const charStorageKey = useMemo(
+    () => `nstudio_characters_v1_${encodeURIComponent(projectTitle)}`,
+    [projectTitle],
+  );
+  const charSnapshotKey = useMemo(
+    () => `nstudio_char_snapshots_v1_${encodeURIComponent(projectTitle)}`,
+    [projectTitle],
+  );
+  const [charPanelOpen, setCharPanelOpen] = useState<boolean>(false);
+  const [characters, setCharacters] = useState<CharacterBibleItem[]>([
+    {
+      id: 'char_main_1',
+      name: '동식',
+      role: '주인공(아버지)',
+      identityPrompt: 'Korean man in his late 30s, lean resilient build, tired sharp eyes, short dark tousled hair, slight stubble, determined jaw',
+      defaultWardrobe: 'dark worn utility jacket over cotton t-shirt, cargo pants, worn sneakers',
+      sheets: makeEmptySheets(),
+    },
+  ]);
+  const [chapterWardrobeMap, setChapterWardrobeMap] = useState<Record<number, Record<string, string>>>({});
+  const [charSnapshotsMap, setCharSnapshotsMap] = useState<Record<string, Record<string, string>>>({});
+  const [charGeneratingKey, setCharGeneratingKey] = useState<string>('');
+  const [charHydrated, setCharHydrated] = useState<boolean>(false);
   const [scenarioSource, setScenarioSource] = useState<'groq' | 'fallback' | ''>('');
   const [scenarioSourceDetail, setScenarioSourceDetail] = useState<string>('');
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>(
     '장을 선택하고 [시나리오 3안 생성]을 누르세요.',
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const restoreChars = async () => {
+      try {
+        const snaps = await idbGet<Record<string, Record<string, string>>>(charSnapshotKey);
+        if (!cancelled && snaps) setCharSnapshotsMap(snaps);
+        const raw = window.localStorage.getItem(charStorageKey);
+        if (!cancelled && raw) {
+          const parsed = JSON.parse(raw) as {
+            characters?: CharacterBibleItem[];
+            chapterWardrobeMap?: Record<number, Record<string, string>>;
+          };
+          if (Array.isArray(parsed.characters) && parsed.characters.length > 0) {
+            setCharacters(parsed.characters);
+          }
+          if (parsed.chapterWardrobeMap && typeof parsed.chapterWardrobeMap === 'object') {
+            setChapterWardrobeMap(parsed.chapterWardrobeMap);
+          }
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (!cancelled) setCharHydrated(true);
+      }
+    };
+    void restoreChars();
+    return () => {
+      cancelled = true;
+    };
+  }, [charStorageKey, charSnapshotKey]);
+
+  useEffect(() => {
+    if (!charHydrated) return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          charStorageKey,
+          JSON.stringify({ characters, chapterWardrobeMap }),
+        );
+      } catch {
+        // ignore
+      }
+      void idbSet(charSnapshotKey, charSnapshotsMap);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [charHydrated, charStorageKey, charSnapshotKey, characters, chapterWardrobeMap, charSnapshotsMap]);
+
+  const handleAddCharacter = () => {
+    const id = `char_${Date.now()}`;
+    setCharacters((prev) => [
+      ...prev,
+      {
+        id,
+        name: `인물 ${prev.length + 1}`,
+        role: '조연/상대역',
+        identityPrompt: '',
+        defaultWardrobe: '',
+        sheets: makeEmptySheets(),
+      },
+    ]);
+  };
+
+  const handleGenerateCharacterSheet = async (char: CharacterBibleItem, sheetType: CharSheetType) => {
+    const busyKey = `${char.id}:${sheetType}`;
+    setCharGeneratingKey(busyKey);
+    const chapterOutfit = chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
+    setStatusNote(`[${char.name}] ${sheetType} 시트 생성 중...`);
+    try {
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'CHARACTER_SHEET',
+          sheetType,
+          characterName: char.name,
+          identityPrompt: char.identityPrompt,
+          wardrobePrompt: chapterOutfit,
+          imageStyleId: selectedStyleId,
+          tier: effectiveImageTier,
+          resolution,
+        }),
+      });
+      const data = (await res.json()) as { imageUrl?: string; error?: string };
+      if (!res.ok || !data.imageUrl) throw new Error(data.error || `HTTP ${res.status}`);
+      const url = data.imageUrl;
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                sheets: {
+                  ...item.sheets,
+                  [sheetType]: { ...item.sheets[sheetType], imageUrl: url, confirmed: false },
+                },
+              },
+        ),
+      );
+      try {
+        const snap = await fetchUrlToDataUrl(url);
+        if (snap) {
+          setCharSnapshotsMap((prev) => ({
+            ...prev,
+            [char.id]: { ...(prev[char.id] ?? {}), [sheetType]: snap },
+          }));
+        }
+      } catch {
+        // ignore
+      }
+      setStatusNote(`[${char.name}] ${sheetType} 시트 생성 완료. 검수 후 [확정]을 누르세요.`);
+    } catch (err) {
+      setStatusNote(err instanceof Error ? `시트 오류: ${err.message}` : '시트 생성 실패');
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
+  const handleConfirmCharacterSheet = async (char: CharacterBibleItem, sheetType: CharSheetType) => {
+    const url = char.sheets[sheetType]?.imageUrl || '';
+    let snap = charSnapshotsMap[char.id]?.[sheetType] || '';
+    if (!snap && url) {
+      try {
+        snap = await fetchUrlToDataUrl(url);
+        if (snap) {
+          setCharSnapshotsMap((prev) => ({
+            ...prev,
+            [char.id]: { ...(prev[char.id] ?? {}), [sheetType]: snap },
+          }));
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (!url && !snap) return;
+    setCharacters((prev) =>
+      prev.map((item) =>
+        item.id !== char.id
+          ? item
+          : {
+              ...item,
+              sheets: {
+                ...item.sheets,
+                [sheetType]: {
+                  ...item.sheets[sheetType],
+                  confirmed: true,
+                  confirmedAt: new Date().toISOString(),
+                },
+              },
+            },
+      ),
+    );
+    setStatusNote(`[${char.name}] ${sheetType} 시트 확정 잠금 완료 (1~30장 공통 유지).`);
+  };
 
   const activeQueueCount = useRef<number>(0);
   const pendingQueue = useRef<(() => Promise<void>)[]>([]);
@@ -601,7 +811,18 @@ export function StoryboardPanel({
 
     const slotKey = `${scenarioIdx}-${cut.index}`;
     const slotLine = getCutSubtitleLines(cut)[slotIdx] || '';
-    const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
+    const lockedCharacterTokens = characters
+      .filter((ch) => ch.identityPrompt.trim())
+      .map((ch) => {
+        const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe;
+        return `${ch.name} (FIXED identity: ${ch.identityPrompt.trim()}${outfit ? `; Ch.${selectedChapterNum} outfit: ${outfit.trim()}` : ''})`;
+      })
+      .join(' | ');
+    const faceRefCandidate = characters.find(
+      (ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || ''),
+    );
+    const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
+    const slotPrompt = `${lockedCharacterTokens ? `[CHARACTER LOCK: ${lockedCharacterTokens}] ` : ''}${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
 
     setSlotStatusMap((prev) => {
       const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
@@ -648,6 +869,7 @@ export function StoryboardPanel({
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
+          referenceImageBase64: faceFrontRefB64 || undefined,
         }),
       });
       const data = (await res.json()) as { imageUrl?: string; usedPrompt?: string; error?: string };
@@ -1278,6 +1500,112 @@ export function StoryboardPanel({
         >
           {loadingScenarios ? '생성 중...' : '시나리오 3안 생성'}
         </button>
+      </div>
+
+      <div className="rounded-xl border border-indigo-500/40 bg-slate-950/90 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setCharPanelOpen((prev) => !prev)}
+            className="text-left text-xs font-bold text-indigo-200 hover:text-white"
+          >
+            {charPanelOpen ? '▼' : '▶'} 프로젝트 캐릭터 레지스트리 (1장~30장 공통 · {characters.length}명 · 4종 시트 선행 확정)
+          </button>
+          <button
+            type="button"
+            onClick={handleAddCharacter}
+            className="rounded-md border border-indigo-500/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/30"
+          >
+            + 인물 추가
+          </button>
+        </div>
+        {charPanelOpen && (
+          <div className="mt-3 space-y-3">
+            {characters.map((ch) => {
+              const confirmedCount = CHAR_SHEET_LABELS.filter((s) => ch.sheets[s.key]?.confirmed).length;
+              const chOutfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] ?? '';
+              return (
+                <div key={ch.id} className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/90 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        value={ch.name}
+                        onChange={(e) => setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, name: e.target.value } : it)))}
+                        className="w-28 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-white"
+                        placeholder="이름"
+                      />
+                      <input
+                        value={ch.role}
+                        onChange={(e) => setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, role: e.target.value } : it)))}
+                        className="w-32 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
+                        placeholder="역할"
+                      />
+                    </div>
+                    <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${confirmedCount === 4 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
+                      시트 확정 {confirmedCount}/4
+                    </span>
+                  </div>
+                  <input
+                    value={ch.identityPrompt}
+                    onChange={(e) => setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, identityPrompt: e.target.value } : it)))}
+                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
+                    placeholder="[고정 정체성 영문] 얼굴·체형·헤어·연령대 (1장~30장 불변)"
+                  />
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      value={ch.defaultWardrobe}
+                      onChange={(e) => setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, defaultWardrobe: e.target.value } : it)))}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300"
+                      placeholder="기본 복장 (영문)"
+                    />
+                    <input
+                      value={chOutfit}
+                      onChange={(e) => setChapterWardrobeMap((prev) => ({ ...prev, [selectedChapterNum]: { ...(prev[selectedChapterNum] ?? {}), [ch.id]: e.target.value } }))}
+                      className="w-full rounded border border-amber-500/40 bg-slate-950 px-2 py-1 text-[11px] text-amber-200"
+                      placeholder={`제${selectedChapterNum}장 가변 복장·오염·소품 (비우면 기본 복장)`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                    {CHAR_SHEET_LABELS.map((sheet) => {
+                      const meta = ch.sheets[sheet.key] || { confirmed: false };
+                      const src = charSnapshotsMap[ch.id]?.[sheet.key] || meta.imageUrl || '';
+                      const busy = charGeneratingKey === `${ch.id}:${sheet.key}`;
+                      return (
+                        <div key={sheet.key} className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+                          <div className="border-b border-slate-800 px-2 py-1 text-[10px]">
+                            <div className="font-bold text-slate-200">{sheet.label}</div>
+                            <div className="text-[9px] text-slate-400">{sheet.hint}</div>
+                          </div>
+                          <div className="relative aspect-[3/4] w-full bg-slate-900">
+                            {src ? <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-[10px] text-slate-500">미생성</div>}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 p-1 text-[10px]">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleGenerateCharacterSheet(ch, sheet.key)}
+                              className="rounded border border-slate-600 bg-slate-800 py-1 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
+                            >
+                              {busy ? '생성중' : src ? '재생성' : '생성'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!src}
+                              onClick={() => void handleConfirmCharacterSheet(ch, sheet.key)}
+                              className={`rounded border py-1 font-bold disabled:opacity-40 ${meta.confirmed ? 'border-emerald-400 bg-emerald-500 text-slate-950' : 'border-amber-400/60 bg-amber-500/20 text-amber-200'}`}
+                            >
+                              {meta.confirmed ? '확정됨' : '확정'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <ImageStyleRadioSelector
