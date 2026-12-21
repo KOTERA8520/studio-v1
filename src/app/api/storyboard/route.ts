@@ -198,22 +198,51 @@ const BFL_ENDPOINTS: Record<Tier, string> = {
   ULTRA: 'https://api.bfl.ai/v1/flux-pro-1.1-ultra',
 };
 
+const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
+const GEMINI_STORYBOARD_MODELS: Record<'PRO' | 'ULTRA', string> = {
+  PRO: 'gemini-3.8-flash',
+  ULTRA: 'gemini-helium',
+};
+
 const GROQ_MODELS: Record<Tier, string> = {
-  FLASH: 'llama-3.1-8b-instant',
-  PRO: 'openai/gpt-oss-120b',
+  FLASH: 'qwen/qwen3.8-27b',
+  PRO: 'qwen/qwen3.8-27b',
   ULTRA: 'qwen/qwen3.8-27b',
 };
 
 const GROQ_MODEL_FALLBACK_CHAIN: Record<Tier, string[]> = {
-  FLASH: ['llama-3.1-8b-instant', 'qwen/qwen3-32b', 'openai/gpt-oss-120b'],
-  PRO: ['openai/gpt-oss-120b', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'],
-  ULTRA: [
-    'qwen/qwen3.8-27b',
-    'qwen/qwen3-32b',
-    'openai/gpt-oss-120b',
-    'llama-3.1-8b-instant',
-  ],
+  FLASH: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  PRO: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  ULTRA: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
 };
+
+function getGeminiApiKeysForStoryboard(): string[] {
+  const out: string[] = [];
+  const names = [
+    'GEMINI_API_KEY',
+    'GEMINI_API_KEY_1',
+    'GEMINI_API_KEY_2',
+    'GEMINI_API_KEY_3',
+    'GEMINI_API_KEY_4',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'GOOGLE_API_KEY',
+  ];
+  let cfEnv: Record<string, unknown> = {};
+  try {
+    const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
+    if (ctx?.env && typeof ctx.env === 'object') cfEnv = ctx.env as Record<string, unknown>;
+  } catch {
+    // ignore
+  }
+  for (const name of names) {
+    for (const raw of [cfEnv[name], process.env[name]]) {
+      if (typeof raw !== 'string') continue;
+      const cleaned = raw.trim();
+      if (cleaned && !out.includes(cleaned)) out.push(cleaned);
+    }
+  }
+  return out;
+}
 
 interface StyleProfile {
   tokens: string;
@@ -377,6 +406,151 @@ function buildFallbackScenarios(
   }));
 }
 
+async function generateScenariosWithGemini(
+  tier: 'PRO' | 'ULTRA',
+  chapterTitle: string,
+  chapterContent: string,
+  projectTitle: string,
+): Promise<{
+  scenarios: StoryboardScenario[];
+  source: 'gemini' | 'fallback';
+  reason?: string;
+  modelUsed?: string;
+}> {
+  const apiKeys = getGeminiApiKeysForStoryboard();
+  const modelUsed = GEMINI_STORYBOARD_MODELS[tier];
+  if (apiKeys.length === 0) {
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: 'GEMINI_API_KEY_MISSING',
+      modelUsed,
+    };
+  }
+
+  const sceneAnchor = deriveSceneAnchor(chapterTitle, chapterContent);
+  const prompt = [
+    `작품명: ${projectTitle}`,
+    `장 제목: ${chapterTitle}`,
+    `약한 배경 힌트(영어): ${sceneAnchor}`,
+    `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
+    '[연출 리듬 강제 규칙 — 핑퐁 대화 & 카메라 교차]',
+    '- 소설 줄거리 요약만 나열하지 말고, 각 컷의 subtitles 3줄을 반드시 역동적인 핑퐁 호흡으로 구성하세요.',
+    '- 1/3 슬롯: 상황·위협 포착 또는 호명 대사 (16~32자).',
+    '- 2/3 슬롯: 다른 인물의 즉각 응수·충돌 대사 또는 단호한 판단 (16~36자).',
+    '- 3/3 슬롯: 반전·새 위협·다음 컷 훅 (14~32자). "...갑자기/그때/다음 순간" 상투어 금지.',
+    '- subtitles에는 "~라고 외친다/묻는다/대답한다" 같은 3인칭 설명을 빼고 대사 자체 또는 간결한 현장 묘사만 넣으세요.',
+    '- 연속 컷의 cameraAngle은 반드시 순수 한국어(와이드 샷, 역샷 클로즈업, 오버더숄더 샷, 로우앵글 샷, 인서트 샷)로 교차하세요.',
+    '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 순수 JSON으로만 출력하세요.',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
+  ].join('\n');
+
+  const path = `v1beta/models/${encodeURIComponent(modelUsed)}:generateContent`;
+  const url = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
+  let res: Response | null = null;
+  let lastStatus = 0;
+  let lastErr = '';
+
+  for (const key of apiKeys) {
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.' }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
+        }),
+      });
+      if (res.ok) break;
+      lastStatus = res.status;
+      lastErr = (await res.text().catch(() => '')).slice(0, 120);
+      if (![403, 429, 500, 502, 503].includes(res.status)) break;
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'FETCH_ERR';
+    }
+  }
+
+  if (!res || !res.ok) {
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: `GEMINI_HTTP_${lastStatus}:${modelUsed}${lastErr ? `:${lastErr}` : ''}`,
+      modelUsed,
+    };
+  }
+
+  try {
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+    };
+    const rawContent = (data.candidates?.[0]?.content?.parts || [])
+      .filter((p) => typeof p.text === 'string' && p.thought !== true)
+      .map((p) => p.text)
+      .join('')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const parsed = JSON.parse(rawContent) as {
+      scenarios?: Array<{ id?: string; title?: string; summary?: string; cuts?: Array<Partial<StoryboardCut>> }>;
+    };
+    if (!Array.isArray(parsed.scenarios) || parsed.scenarios.length < 3) {
+      return {
+        scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+        source: 'fallback',
+        reason: 'GEMINI_INVALID_SCENARIO_COUNT',
+        modelUsed,
+      };
+    }
+    const chapterSegments = splitChapterIntoSegments(chapterContent, 5);
+    const fallback = buildFallbackScenarios(chapterTitle, chapterContent);
+    const scenarios = parsed.scenarios.slice(0, 3).map((sc, sIdx) => {
+      const fbSc = fallback[sIdx];
+      const rawCuts = Array.isArray(sc.cuts) ? sc.cuts : [];
+      const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
+        const raw = rawCuts[cIdx] || {};
+        const fb = fbSc.cuts[cIdx];
+        const dialogue = stripStageDirections(String(raw.dialogue || fb.dialogue));
+        const sfx = String(raw.sfx || fb.sfx).trim();
+        const subtitles = buildCutSubtitles(raw.subtitles, dialogue, sfx, cIdx + 1, chapterSegments[cIdx] || []);
+        const palette = CUT_PALETTE_ROTATION[cIdx % CUT_PALETTE_ROTATION.length];
+        const rawPrompt = String(raw.visualPrompt || '').trim();
+        return {
+          index: cIdx + 1,
+          visualPrompt: rawPrompt ? `${palette}, ${rawPrompt}` : fb.visualPrompt,
+          dialogue,
+          actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
+          expressionDesc: String(raw.expressionDesc || fb.expressionDesc).trim(),
+          cameraAngle: String(raw.cameraAngle || fb.cameraAngle).trim(),
+          sfx,
+          bgmMood: String(raw.bgmMood || fb.bgmMood).trim(),
+          subtitles,
+          subtitleText: subtitles.map((s) => s.text).join('\n'),
+          subtitleStyle: { ...DEFAULT_SUBTITLE_STYLE },
+          status: 'IDLE',
+        };
+      });
+      return {
+        id: String(sc.id || fbSc.id),
+        title: String(sc.title || fbSc.title),
+        summary: String(sc.summary || fbSc.summary),
+        cuts,
+      };
+    });
+    return { scenarios, source: 'gemini', modelUsed };
+  } catch {
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: 'GEMINI_JSON_PARSE_ERROR',
+      modelUsed,
+    };
+  }
+}
+
 async function generateScenariosWithGroq(
   tier: Tier,
   chapterTitle: string,
@@ -449,7 +623,37 @@ async function generateScenariosWithGroq(
     res = attemptRes;
     if (attemptRes.ok) break;
     lastStatus = attemptRes.status;
-    if (attemptRes.status !== 404 && attemptRes.status !== 400) break;
+    if (attemptRes.status === 400) {
+      const retryPlain = await fetch(
+        'https://api.groq.com/openai/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: candidateModel,
+            max_tokens: 8192,
+            temperature: 0.6,
+            messages: [
+              {
+                role: 'system',
+                content: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
+              },
+              { role: 'user', content: prompt },
+            ],
+          }),
+        },
+      );
+      if (retryPlain.ok) {
+        res = retryPlain;
+        break;
+      }
+      res = retryPlain;
+      lastStatus = retryPlain.status;
+    }
+    if (lastStatus !== 404 && lastStatus !== 400 && lastStatus !== 429 && lastStatus < 500) break;
   }
 
   if (!res || !res.ok) {
@@ -955,12 +1159,20 @@ export async function POST(req: NextRequest) {
       ).trim();
       const projectTitle =
         String(bodyObj.projectTitle ?? 'N스튜디오').trim() || 'N스튜디오';
-      const result = await generateScenariosWithGroq(
-        effectiveTier,
-        chapterTitle,
-        chapterContent,
-        projectTitle,
-      );
+      const result =
+        effectiveTier === 'ULTRA' || effectiveTier === 'PRO'
+          ? await generateScenariosWithGemini(
+              effectiveTier,
+              chapterTitle,
+              chapterContent,
+              projectTitle,
+            )
+          : await generateScenariosWithGroq(
+              'FLASH',
+              chapterTitle,
+              chapterContent,
+              projectTitle,
+            );
       return NextResponse.json(result);
     }
 
