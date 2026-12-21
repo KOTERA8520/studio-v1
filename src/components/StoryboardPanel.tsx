@@ -88,23 +88,29 @@ async function loadCanvasImage(src: string): Promise<HTMLImageElement> {
       img.src = url;
     });
 
+  if (src.startsWith('data:') || src.startsWith('blob:')) {
+    return tryLoad(src, false);
+  }
+
+  // 1) 동일 출처 프록시 경유 (CORS 및 캔버스 오염 방지)
   try {
-    return await tryLoad(src, true);
-  } catch {
-    if (src.startsWith('data:') || src.startsWith('blob:')) {
-      return tryLoad(src, false);
-    }
     const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(src)}`;
     const res = await fetch(proxyUrl);
-    if (!res.ok) throw new Error(`프록시 로드 실패 (${res.status})`);
-    const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      return await tryLoad(objectUrl, false);
-    } finally {
-      URL.revokeObjectURL(objectUrl);
+    if (res.ok) {
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        return await tryLoad(objectUrl, false);
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
     }
+  } catch {
+    // fallback below
   }
+
+  // 2) 직접 CORS 로드 폴백
+  return tryLoad(src, true);
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -654,8 +660,14 @@ export function StoryboardPanel({
           ctx.drawImage(slotImg, dx, dy, dw, dh);
           ctx.restore();
         } catch {
-          ctx.fillStyle = '#090d16';
+          ctx.fillStyle = '#111827';
           ctx.fillRect(0, slotTop, width, mediaHeight);
+          ctx.save();
+          ctx.fillStyle = '#fca5a5';
+          ctx.font = '600 22px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('이미지 로드 실패 (CORS/만료)', width / 2, slotTop + mediaHeight / 2);
+          ctx.restore();
         }
       }
 
