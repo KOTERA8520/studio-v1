@@ -20,7 +20,11 @@ function buildCutSubtitles(
       .map((item: any, sIdx: number) => ({
         id: String(item?.id ?? `cut-${cutIndex}-sub-${sIdx + 1}`),
         cutIndex: Number(item?.cutIndex ?? cutIndex),
-        text: (typeof item === 'string' ? item : String(item?.text ?? item?.subtitleText ?? '')).trim(),
+        text: (
+          typeof item === 'string'
+            ? item
+            : String(item?.text ?? item?.subtitleText ?? '')
+        ).trim(),
       }))
       .filter((x) => x.text.length > 0);
     if (cleaned.length >= 2) return cleaned.slice(0, 3);
@@ -30,12 +34,20 @@ function buildCutSubtitles(
         .map((t) => t.trim())
         .filter(Boolean);
       if (split.length >= 2) {
-        return split.slice(0, 3).map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+        return split.slice(0, 3).map((text, sIdx) => ({
+          id: `cut-${cutIndex}-sub-${sIdx + 1}`,
+          cutIndex,
+          text,
+        }));
       }
       const extra = sfx ? [sfx.split('/')[0].trim()].filter(Boolean) : [];
       return [cleaned[0].text, ...extra]
         .slice(0, 2)
-        .map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+        .map((text, sIdx) => ({
+          id: `cut-${cutIndex}-sub-${sIdx + 1}`,
+          cutIndex,
+          text,
+        }));
     }
   }
 
@@ -44,11 +56,22 @@ function buildCutSubtitles(
     .map((t) => t.trim())
     .filter(Boolean);
   if (baseLines.length >= 2) {
-    return baseLines.slice(0, 3).map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+    return baseLines.slice(0, 3).map((text, sIdx) => ({
+      id: `cut-${cutIndex}-sub-${sIdx + 1}`,
+      cutIndex,
+      text,
+    }));
   }
   const sfxBeat = sfx ? sfx.split('/')[0].trim() : '';
-  const combined = [...baseLines, ...(sfxBeat && !baseLines.includes(sfxBeat) ? [sfxBeat] : [])].slice(0, 3);
-  return combined.map((text, sIdx) => ({ id: `cut-${cutIndex}-sub-${sIdx + 1}`, cutIndex, text }));
+  const combined = [
+    ...baseLines,
+    ...(sfxBeat && !baseLines.includes(sfxBeat) ? [sfxBeat] : []),
+  ].slice(0, 3);
+  return combined.map((text, sIdx) => ({
+    id: `cut-${cutIndex}-sub-${sIdx + 1}`,
+    cutIndex,
+    text,
+  }));
 }
 
 const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
@@ -62,10 +85,10 @@ const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   align: 'center',
 };
 
-const FAL_ENDPOINTS: Record<Tier, string> = {
-  FLASH: 'https://fal.run/fal-ai/flux/schnell',
-  PRO: 'https://fal.run/fal-ai/flux-2/turbo',
-  ULTRA: 'https://fal.run/fal-ai/flux-2-pro',
+const BFL_ENDPOINTS: Record<Tier, string> = {
+  FLASH: 'https://api.bfl.ai/v1/flux-dev',
+  PRO: 'https://api.bfl.ai/v1/flux-pro-1.1',
+  ULTRA: 'https://api.bfl.ai/v1/flux-pro-1.1-ultra',
 };
 
 const GROQ_MODELS: Record<Tier, string> = {
@@ -73,6 +96,18 @@ const GROQ_MODELS: Record<Tier, string> = {
   PRO: 'openai/gpt-oss-120b',
   ULTRA: 'qwen/qwen3.8-27b',
 };
+
+function getBflApiKey(): string {
+  try {
+    const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
+    const cfKey = ctx?.env?.BFL_API_KEY;
+    if (typeof cfKey === 'string' && cfKey.trim()) return cfKey.trim();
+  } catch {
+    // ignore
+  }
+  const envKey = process.env.BFL_API_KEY;
+  return typeof envKey === 'string' ? envKey.trim() : '';
+}
 
 function buildFallbackScenarios(
   chapterTitle: string,
@@ -266,7 +301,7 @@ async function generateScenariosWithGroq(
     '위 장을 바탕으로 웹툰/숏폼 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitles(2~3개의 짧은 호흡 자막 배열), subtitleText를 모두 채우세요.',
     'visualPrompt는 영어 이미지 생성용(자막/말풍선 금지), 나머지 한국어 연출 멘트와 subtitles는 자연스럽고 긴박하게 작성하세요.',
-    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"자막 1줄"},{"text":"자막 2줄"}],"subtitleText":"자막 1줄\n자막 2줄"}]}]}',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"자막 1줄"},{"text":"자막 2줄"}],"subtitleText":"자막 1줄\\n자막 2줄"}]}]}',
   ].join('\n');
 
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -320,7 +355,12 @@ async function generateScenariosWithGroq(
         const fb = fbSc.cuts[cIdx];
         const dialogue = String(raw.dialogue || raw.subtitleText || fb.dialogue).trim();
         const sfx = String(raw.sfx || fb.sfx).trim();
-        const subtitles = buildCutSubtitles(raw.subtitles, String(raw.subtitleText || dialogue), sfx, cIdx + 1);
+        const subtitles = buildCutSubtitles(
+          raw.subtitles,
+          String(raw.subtitleText || dialogue),
+          sfx,
+          cIdx + 1,
+        );
         return {
           index: cIdx + 1,
           visualPrompt: String(raw.visualPrompt || fb.visualPrompt).trim(),
@@ -349,14 +389,14 @@ async function generateScenariosWithGroq(
   }
 }
 
-async function generateCutImageWithFal(
+async function generateCutImageWithBfl(
   tier: Tier,
   resolution: ImageResolution,
   prompt: string,
 ): Promise<string> {
-  const apiKey = process.env.FAL_KEY;
+  const apiKey = getBflApiKey();
   if (!apiKey) {
-    throw new Error('FAL_KEY 환경변수가 설정되지 않았습니다.');
+    throw new Error('BFL_API_KEY 환경변수가 설정되지 않았습니다.');
   }
 
   const size =
@@ -364,34 +404,82 @@ async function generateCutImageWithFal(
       ? { width: 720, height: 1280 }
       : { width: 360, height: 640 };
 
-  const res = await fetch(FAL_ENDPOINTS[tier], {
+  const payload =
+    tier === 'ULTRA'
+      ? {
+          prompt,
+          aspect_ratio: '9:16',
+          safety_tolerance: 2,
+          output_format: 'jpeg',
+        }
+      : {
+          prompt,
+          width: size.width,
+          height: size.height,
+          safety_tolerance: 2,
+          output_format: 'jpeg',
+        };
+
+  const submitRes = await fetch(BFL_ENDPOINTS[tier], {
     method: 'POST',
     headers: {
-      Authorization: `Key ${apiKey}`,
+      'x-key': apiKey,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      prompt,
-      image_size: size,
-      num_inference_steps: tier === 'FLASH' ? 4 : tier === 'PRO' ? 8 : 28,
-      enable_safety_checker: true,
-    }),
+    body: JSON.stringify(payload),
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`fal.ai 이미지 생성 실패 (${res.status}): ${errText.slice(0, 200)}`);
+  if (!submitRes.ok) {
+    const errText = await submitRes.text();
+    throw new Error(
+      `BFL 이미지 요청 실패 (${submitRes.status}): ${errText.slice(0, 200)}`,
+    );
   }
 
-  const json = (await res.json()) as {
-    images?: Array<{ url?: string }>;
-    image?: { url?: string };
+  const submitJson = (await submitRes.json()) as {
+    id?: string;
+    polling_url?: string;
+    result?: { sample?: string };
   };
-  const imageUrl = json.images?.[0]?.url || json.image?.url;
-  if (!imageUrl) {
-    throw new Error('fal.ai 응답에 이미지 URL이 없습니다.');
+
+  if (submitJson.result?.sample) {
+    return submitJson.result.sample;
   }
-  return imageUrl;
+
+  const pollingUrl = submitJson.polling_url;
+  if (!pollingUrl) {
+    throw new Error('BFL 응답에 polling_url이 없습니다.');
+  }
+
+  const deadline = Date.now() + 55000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1200));
+    const pollRes = await fetch(pollingUrl, {
+      headers: { 'x-key': apiKey },
+    });
+    if (!pollRes.ok) continue;
+
+    const pollJson = (await pollRes.json()) as {
+      status?: string;
+      result?: { sample?: string };
+      error?: string;
+    };
+
+    if (pollJson.status === 'Ready' && pollJson.result?.sample) {
+      return pollJson.result.sample;
+    }
+    if (
+      pollJson.status === 'Error' ||
+      pollJson.status === 'Failed' ||
+      pollJson.error
+    ) {
+      throw new Error(
+        `BFL 생성 실패 (${pollJson.status || 'ERROR'}): ${pollJson.error || '알 수 없는 오류'}`,
+      );
+    }
+  }
+
+  throw new Error('BFL 이미지 생성 대기 시간이 초과되었습니다.');
 }
 
 export async function POST(req: NextRequest) {
@@ -411,8 +499,12 @@ export async function POST(req: NextRequest) {
         ? body.tier
         : 'PRO';
 
-    const bodyObj = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-    const rawCandidate = bodyObj.action ?? bodyObj.type ?? bodyObj.mode ?? bodyObj.step ?? '';
+    const bodyObj = (body && typeof body === 'object' ? body : {}) as Record<
+      string,
+      unknown
+    >;
+    const rawCandidate =
+      bodyObj.action ?? bodyObj.type ?? bodyObj.mode ?? bodyObj.step ?? '';
     const rawAction = String(rawCandidate).trim().toUpperCase();
     const normalizedAction =
       rawAction === 'SCENARIOS' ||
@@ -430,51 +522,29 @@ export async function POST(req: NextRequest) {
           ? 'CUT_IMAGE'
           : rawAction;
 
-    const normalizeCutDirection = (raw: any, idx: number) => {
-      const dialogue = String(raw?.dialogue ?? raw?.line ?? raw?.subtitleText ?? '').trim();
-      const actionDesc = String(raw?.actionDesc ?? raw?.action ?? raw?.actorAction ?? '').trim();
-      const expressionDesc = String(raw?.expressionDesc ?? raw?.emotion ?? raw?.expression ?? '').trim();
-      const cameraAngle = String(raw?.cameraAngle ?? raw?.camera ?? raw?.shot ?? '').trim();
-      const sfx = String(raw?.sfx ?? raw?.soundEffect ?? '').trim();
-      const bgmMood = String(raw?.bgmMood ?? raw?.bgm ?? raw?.musicMood ?? '').trim();
-      const rawSubtitles = Array.isArray(raw?.subtitles) ? raw.subtitles : [];
-      const subtitles = rawSubtitles.length > 0
-        ? rawSubtitles.map((s: any, sIdx: number) => ({
-            id: String(s?.id ?? `cut-${idx + 1}-sub-${sIdx + 1}`),
-            cutIndex: Number(s?.cutIndex ?? idx + 1),
-            speaker: String(s?.speaker ?? '').trim() || undefined,
-            text: String(s?.text ?? s?.subtitleText ?? dialogue).trim(),
-            tensionTag: s?.tensionTag,
-          }))
-        : [dialogue || String(raw?.subtitleText ?? '').trim()].filter(Boolean).map((text, sIdx) => ({
-            id: `cut-${idx + 1}-sub-${sIdx + 1}`,
-            cutIndex: idx + 1,
-            text,
-          }));
-      return {
-        ...raw,
-        dialogue,
-        actionDesc,
-        expressionDesc,
-        cameraAngle,
-        sfx,
-        bgmMood,
-        subtitles,
-        subtitleText: String(raw?.subtitleText ?? subtitles.map((x: any) => x.text).join(' / ') ?? '').trim(),
-      };
-    };
-
     if (normalizedAction === 'SCENARIOS') {
-      const bodyObj = body as Record<string, unknown>;
-      const chapterObj = (bodyObj.chapter && typeof bodyObj.chapter === 'object' ? bodyObj.chapter : {}) as Record<string, unknown>;
-      const rawScenarioTier = String(bodyObj.scenarioTier ?? bodyObj.tier ?? tier).toUpperCase();
+      const chapterObj = (
+        bodyObj.chapter && typeof bodyObj.chapter === 'object'
+          ? bodyObj.chapter
+          : {}
+      ) as Record<string, unknown>;
+      const rawScenarioTier = String(
+        bodyObj.scenarioTier ?? bodyObj.tier ?? tier,
+      ).toUpperCase();
       const effectiveTier: Tier =
-        rawScenarioTier === 'FLASH' || rawScenarioTier === 'PRO' || rawScenarioTier === 'ULTRA'
+        rawScenarioTier === 'FLASH' ||
+        rawScenarioTier === 'PRO' ||
+        rawScenarioTier === 'ULTRA'
           ? rawScenarioTier
           : tier;
-      const chapterTitle = String(chapterObj.title ?? bodyObj.chapterTitle ?? '제1장').trim() || '제1장';
-      const chapterContent = String(chapterObj.content ?? bodyObj.chapterContent ?? '').trim();
-      const projectTitle = String(bodyObj.projectTitle ?? 'N스튜디오').trim() || 'N스튜디오';
+      const chapterTitle =
+        String(chapterObj.title ?? bodyObj.chapterTitle ?? '제1장').trim() ||
+        '제1장';
+      const chapterContent = String(
+        chapterObj.content ?? bodyObj.chapterContent ?? '',
+      ).trim();
+      const projectTitle =
+        String(bodyObj.projectTitle ?? 'N스튜디오').trim() || 'N스튜디오';
       const scenarios = await generateScenariosWithGroq(
         effectiveTier,
         chapterTitle,
@@ -485,16 +555,26 @@ export async function POST(req: NextRequest) {
     }
 
     if (normalizedAction === 'CUT_IMAGE') {
-      const resolution: ImageResolution = body.resolution === '360p' ? '360p' : '720p';
+      const resolution: ImageResolution =
+        body.resolution === '360p' ? '360p' : '720p';
       const prompt = String(body.prompt || '').trim();
       if (!prompt) {
-        return NextResponse.json({ error: '프롬프트가 비어 있습니다.' }, { status: 400 });
+        return NextResponse.json(
+          { error: '프롬프트가 비어 있습니다.' },
+          { status: 400 },
+        );
       }
-      const imageUrl = await generateCutImageWithFal(tier, resolution, prompt);
+      const imageUrl = await generateCutImageWithBfl(tier, resolution, prompt);
       return NextResponse.json({ imageUrl, tier, resolution });
     }
 
-    return NextResponse.json({ error: `지원하지 않는 action입니다. (${rawAction || 'EMPTY'})`, receivedAction: rawAction }, { status: 400 });
+    return NextResponse.json(
+      {
+        error: `지원하지 않는 action입니다. (${rawAction || 'EMPTY'})`,
+        receivedAction: rawAction,
+      },
+      { status: 400 },
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : '스토리보드 API 오류';
     return NextResponse.json({ error: message }, { status: 500 });
