@@ -312,19 +312,26 @@ export function StoryboardPanel({
   const chapterList =
     chapters && chapters.length > 0 ? chapters : FALLBACK_CHAPTERS;
 
-  const storageKey = useMemo(
-    () => `nstudio_storyboard_v1_${encodeURIComponent(projectTitle)}`,
-    [projectTitle],
-  );
-  const snapshotKey = useMemo(
-    () => `nstudio_snapshots_v1_${encodeURIComponent(projectTitle)}`,
-    [projectTitle],
-  );
-
   const [selectedChapterNum, setSelectedChapterNum] = useState<number>(() =>
     chapterList.some((c) => c.chapterNumber === initialChapterNumber)
       ? initialChapterNumber
       : chapterList[0].chapterNumber,
+  );
+  const legacyStorageKey = useMemo(
+    () => `nstudio_storyboard_v1_${encodeURIComponent(projectTitle)}`,
+    [projectTitle],
+  );
+  const legacySnapshotKey = useMemo(
+    () => `nstudio_snapshots_v1_${encodeURIComponent(projectTitle)}`,
+    [projectTitle],
+  );
+  const storageKey = useMemo(
+    () => `nstudio_storyboard_v1_${encodeURIComponent(projectTitle)}_ch${selectedChapterNum}`,
+    [projectTitle, selectedChapterNum],
+  );
+  const snapshotKey = useMemo(
+    () => `nstudio_snapshots_v1_${encodeURIComponent(projectTitle)}_ch${selectedChapterNum}`,
+    [projectTitle, selectedChapterNum],
   );
   const [scenarioTierOverride, setScenarioTierOverride] =
     useState<ScenarioTierOverride>('INHERIT');
@@ -392,6 +399,7 @@ export function StoryboardPanel({
   const [scenarioSource, setScenarioSource] = useState<'groq' | 'fallback' | ''>('');
   const [scenarioSourceDetail, setScenarioSourceDetail] = useState<string>('');
   const [hydrated, setHydrated] = useState<boolean>(false);
+  const [loadedStorageKey, setLoadedStorageKey] = useState<string>('');
   const [statusNote, setStatusNote] = useState<string>(
     '장을 선택하고 [시나리오 3안 생성]을 누르세요.',
   );
@@ -689,33 +697,33 @@ export function StoryboardPanel({
     let cancelled = false;
     const restore = async () => {
       try {
-        const savedSnapshots =
+        let raw = window.localStorage.getItem(storageKey);
+        let savedSnapshots =
           await idbGet<Record<string, [string, string, string]>>(snapshotKey);
-        if (!cancelled && savedSnapshots) {
-          setSlotSnapshotsMap(savedSnapshots);
+        let usedLegacy = false;
+
+        if (!raw) {
+          const legacyRaw = window.localStorage.getItem(legacyStorageKey);
+          if (legacyRaw) {
+            const legacyParsed = JSON.parse(legacyRaw) as PersistedWorkspaceState;
+            if (legacyParsed?.version === 1 && legacyParsed.selectedChapterNum === selectedChapterNum) {
+              raw = legacyRaw;
+              savedSnapshots = await idbGet<Record<string, [string, string, string]>>(legacySnapshotKey);
+              usedLegacy = true;
+            }
+          }
         }
 
-        const raw = window.localStorage.getItem(storageKey);
-        if (raw && !cancelled) {
+        if (cancelled) return;
+
+        if (raw) {
           const parsed = JSON.parse(raw) as PersistedWorkspaceState;
           if (parsed?.version === 1) {
-            const restoredChapter =
-              typeof parsed.selectedChapterNum === 'number'
-                ? parsed.selectedChapterNum
-                : initialChapterNumber;
-            setSelectedChapterNum(restoredChapter);
-            if (parsed.scenarioTierOverride) {
-              setScenarioTierOverride(parsed.scenarioTierOverride);
-            }
-            if (parsed.imageTierOverride) {
-              setImageTierOverride(parsed.imageTierOverride);
-            }
-            if (parsed.resolution) {
-              setResolution(parsed.resolution);
-            }
-            if (parsed.selectedStyleId) {
-              setSelectedStyleId(parsed.selectedStyleId);
-            }
+            if (parsed.scenarioTierOverride) setScenarioTierOverride(parsed.scenarioTierOverride);
+            if (parsed.imageTierOverride) setImageTierOverride(parsed.imageTierOverride);
+            if (parsed.resolution) setResolution(parsed.resolution);
+            if (parsed.selectedStyleId) setSelectedStyleId(parsed.selectedStyleId);
+
             const restoredConfirmed = parsed.confirmedCutsMap ?? {};
             const mergedSnapshots: Record<string, [string, string, string]> = {
               ...(savedSnapshots ?? {}),
@@ -735,71 +743,79 @@ export function StoryboardPanel({
             }
             setSlotSnapshotsMap(mergedSnapshots);
 
-            if (Array.isArray(parsed.scenarios) && parsed.scenarios.length > 0) {
-              const mergedScenarios: StoryboardScenario[] = parsed.scenarios.map(
-                (sc) => ({
-                  ...sc,
-                  cuts: sc.cuts.map((cut): StoryboardCut => {
-                    const key = makeCutKey(
-                      projectTitle,
-                      restoredChapter,
-                      sc.id,
-                      cut.index,
-                    );
-                    const conf = restoredConfirmed[key];
-                    const nextStatus: StoryboardCut['status'] = conf
-                      ? 'DONE'
-                      : cut.status === 'GENERATING'
-                        ? 'IDLE'
-                        : cut.status;
-                    return {
-                      ...cut,
-                      imageUrl: conf?.imageUrl || cut.imageUrl,
-                      subtitleText: conf?.subtitleText ?? cut.subtitleText,
-                      subtitles: (conf?.subtitles as any) ?? cut.subtitles,
-                      subtitleStyle: conf?.subtitleStyle ?? cut.subtitleStyle,
-                      status: nextStatus,
-                    };
-                  }),
+            if (restoredList.length > 0) {
+              const mergedScenarios: StoryboardScenario[] = restoredList.map((sc) => ({
+                ...sc,
+                cuts: sc.cuts.map((cut): StoryboardCut => {
+                  const key = makeCutKey(projectTitle, selectedChapterNum, sc.id, cut.index);
+                  const conf = restoredConfirmed[key];
+                  const nextStatus: StoryboardCut['status'] = conf
+                    ? 'DONE'
+                    : cut.status === 'GENERATING'
+                      ? 'IDLE'
+                      : cut.status;
+                  return {
+                    ...cut,
+                    imageUrl: conf?.imageUrl || cut.imageUrl,
+                    subtitleText: conf?.subtitleText ?? cut.subtitleText,
+                    subtitles: (conf?.subtitles as any) ?? cut.subtitles,
+                    subtitleStyle: conf?.subtitleStyle ?? cut.subtitleStyle,
+                    status: nextStatus,
+                  };
                 }),
-              );
+              }));
               setScenarios(mergedScenarios);
+            } else {
+              setScenarios([]);
             }
-            if (typeof parsed.activeScenarioIdx === 'number') {
-              setActiveScenarioIdx(parsed.activeScenarioIdx);
-            }
-            if (typeof parsed.activeCutIdx === 'number') {
-              setActiveCutIdx(parsed.activeCutIdx);
-            }
-            if (typeof parsed.activeSubtitleSlotIdx === 'number') {
-              setActiveSubtitleSlotIdx(parsed.activeSubtitleSlotIdx);
-            }
-            if (parsed.slotImagesMap) setSlotImagesMap(parsed.slotImagesMap);
-            if (parsed.confirmedCutsMap) {
-              setConfirmedCutsMap(parsed.confirmedCutsMap);
-            }
-            if (parsed.confirmedSlotsMap) {
-              setConfirmedSlotsMap(parsed.confirmedSlotsMap);
-            }
+            setActiveScenarioIdx(typeof parsed.activeScenarioIdx === 'number' ? parsed.activeScenarioIdx : 0);
+            setActiveCutIdx(typeof parsed.activeCutIdx === 'number' ? parsed.activeCutIdx : 0);
+            setActiveSubtitleSlotIdx(typeof parsed.activeSubtitleSlotIdx === 'number' ? parsed.activeSubtitleSlotIdx : 0);
+            setSlotImagesMap(parsed.slotImagesMap ?? {});
+            setConfirmedCutsMap(restoredConfirmed);
+            setConfirmedSlotsMap(parsed.confirmedSlotsMap ?? {});
+            setBrokenSlotMap({});
+            setSlotStatusMap({});
+            setSlotErrorMap({});
             setStatusNote(
-              '이전 작업 상태와 확정 스냅샷을 복구했습니다.',
+              usedLegacy
+                ? `제${selectedChapterNum}장 기존 작업을 독립 금고(_ch${selectedChapterNum})로 안전 이관했습니다.`
+                : `제${selectedChapterNum}장 저장된 작업과 확정 스냅샷을 복구했습니다.`,
             );
           }
+        } else {
+          setScenarios([]);
+          setActiveScenarioIdx(0);
+          setActiveCutIdx(0);
+          setActiveSubtitleSlotIdx(0);
+          setSlotImagesMap({});
+          setSlotSnapshotsMap({});
+          setBrokenSlotMap({});
+          setSlotStatusMap({});
+          setSlotErrorMap({});
+          setConfirmedCutsMap({});
+          setConfirmedSlotsMap({});
+          setScenarioSource('');
+          setScenarioSourceDetail('');
+          setStatusNote(`제${selectedChapterNum}장은 아직 저장된 컷이 없습니다. [시나리오 3안 생성]을 누르세요.`);
         }
       } catch {
         // ignore
       } finally {
-        if (!cancelled) setHydrated(true);
+        if (!cancelled) {
+          setLoadedStorageKey(storageKey);
+          setHydrated(true);
+        }
       }
     };
     void restore();
     return () => {
       cancelled = true;
     };
-  }, [storageKey, snapshotKey, projectTitle, initialChapterNumber]);
+  }, [storageKey, snapshotKey, legacyStorageKey, legacySnapshotKey, projectTitle, selectedChapterNum]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || loadedStorageKey !== storageKey) return;
     const timer = window.setTimeout(() => {
       const sanitizedScenarios: StoryboardScenario[] = scenarios.map((sc) => ({
         ...sc,
@@ -851,6 +867,7 @@ export function StoryboardPanel({
     return () => window.clearTimeout(timer);
   }, [
     hydrated,
+    loadedStorageKey,
     storageKey,
     snapshotKey,
     selectedChapterNum,
