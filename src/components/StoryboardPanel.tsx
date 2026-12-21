@@ -41,6 +41,7 @@ interface ConfirmedCutRecord {
   confirmedAt: string;
   imageUrl?: string;
   slotImages: [string, string, string];
+  slotSnapshots?: [string, string, string];
   subtitleText?: string;
   subtitles?: CutSubtitleEntry[];
   subtitleStyle: SubtitleStyle;
@@ -78,6 +79,87 @@ const FALLBACK_CHAPTERS: ChapterInput[] = [
   },
 ];
 
+const IDB_NAME = 'nstudio_storyboard_snapshots_v1';
+const IDB_STORE = 'snapshots';
+
+function openSnapshotDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof window === 'undefined' || !window.indexedDB) {
+        resolve(null);
+        return;
+      }
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbGet<T>(key: string): Promise<T | null> {
+  const db = await openSnapshotDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(key);
+      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbSet<T>(key: string, value: T): Promise<void> {
+  const db = await openSnapshotDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE);
+      store.put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function fetchUrlToDataUrl(src: string): Promise<string> {
+  if (!src) return '';
+  if (src.startsWith('data:')) return src;
+
+  const tryFetch = async (url: string) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('FileReader error'));
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  try {
+    const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(src)}`;
+    return await tryFetch(proxyUrl);
+  } catch {
+    return tryFetch(src);
+  }
+}
+
 async function loadCanvasImage(src: string): Promise<HTMLImageElement> {
   const tryLoad = (url: string, withCors: boolean) =>
     new Promise<HTMLImageElement>((resolve, reject) => {
@@ -92,24 +174,13 @@ async function loadCanvasImage(src: string): Promise<HTMLImageElement> {
     return tryLoad(src, false);
   }
 
-  // 1) 동일 출처 프록시 경유 (CORS 및 캔버스 오염 방지)
   try {
-    const proxyUrl = `/api/image-proxy?url=${encodeURIComponent(src)}`;
-    const res = await fetch(proxyUrl);
-    if (res.ok) {
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      try {
-        return await tryLoad(objectUrl, false);
-      } finally {
-        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-      }
-    }
+    const dataUrl = await fetchUrlToDataUrl(src);
+    if (dataUrl) return await tryLoad(dataUrl, false);
   } catch {
     // fallback below
   }
 
-  // 2) 직접 CORS 로드 폴백
   return tryLoad(src, true);
 }
 
@@ -202,6 +273,10 @@ export function StoryboardPanel({
     () => `nstudio_storyboard_v1_${encodeURIComponent(projectTitle)}`,
     [projectTitle],
   );
+  const snapshotKey = useMemo(
+    () => `nstudio_snapshots_v1_${encodeURIComponent(projectTitle)}`,
+    [projectTitle],
+  );
 
   const [selectedChapterNum, setSelectedChapterNum] = useState<number>(() =>
     chapterList.some((c) => c.chapterNumber === initialChapterNumber)
@@ -222,6 +297,12 @@ export function StoryboardPanel({
   const [activeSubtitleSlotIdx, setActiveSubtitleSlotIdx] = useState<number>(0);
   const [slotImagesMap, setSlotImagesMap] = useState<
     Record<string, [string, string, string]>
+  >({});
+  const [slotSnapshotsMap, setSlotSnapshotsMap] = useState<
+    Record<string, [string, string, string]>
+  >({});
+  const [brokenSlotMap, setBrokenSlotMap] = useState<
+    Record<string, [boolean, boolean, boolean]>
   >({});
   const [slotStatusMap, setSlotStatusMap] = useState<
     Record<string, [SlotStatus, SlotStatus, SlotStatus]>
@@ -251,82 +332,112 @@ export function StoryboardPanel({
   scenariosRef.current = scenarios;
 
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PersistedWorkspaceState;
-        if (parsed?.version === 1) {
-          const restoredChapter =
-            typeof parsed.selectedChapterNum === 'number'
-              ? parsed.selectedChapterNum
-              : initialChapterNumber;
-          setSelectedChapterNum(restoredChapter);
-          if (parsed.scenarioTierOverride) {
-            setScenarioTierOverride(parsed.scenarioTierOverride);
-          }
-          if (parsed.imageTierOverride) {
-            setImageTierOverride(parsed.imageTierOverride);
-          }
-          if (parsed.resolution) {
-            setResolution(parsed.resolution);
-          }
-          if (parsed.selectedStyleId) {
-            setSelectedStyleId(parsed.selectedStyleId);
-          }
-          const restoredConfirmed = parsed.confirmedCutsMap ?? {};
-          if (Array.isArray(parsed.scenarios) && parsed.scenarios.length > 0) {
-            const mergedScenarios: StoryboardScenario[] = parsed.scenarios.map(
-              (sc) => ({
-                ...sc,
-                cuts: sc.cuts.map((cut): StoryboardCut => {
-                  const key = makeCutKey(
-                    projectTitle,
-                    restoredChapter,
-                    sc.id,
-                    cut.index,
-                  );
-                  const conf = restoredConfirmed[key];
-                  const nextStatus: StoryboardCut['status'] = conf
-                    ? 'DONE'
-                    : cut.status === 'GENERATING'
-                      ? 'IDLE'
-                      : cut.status;
-                  return {
-                    ...cut,
-                    imageUrl: conf?.imageUrl || cut.imageUrl,
-                    subtitleText: conf?.subtitleText ?? cut.subtitleText,
-                    subtitles: (conf?.subtitles as any) ?? cut.subtitles,
-                    subtitleStyle: conf?.subtitleStyle ?? cut.subtitleStyle,
-                    status: nextStatus,
-                  };
-                }),
-              }),
-            );
-            setScenarios(mergedScenarios);
-          }
-          if (typeof parsed.activeScenarioIdx === 'number') {
-            setActiveScenarioIdx(parsed.activeScenarioIdx);
-          }
-          if (typeof parsed.activeCutIdx === 'number') {
-            setActiveCutIdx(parsed.activeCutIdx);
-          }
-          if (typeof parsed.activeSubtitleSlotIdx === 'number') {
-            setActiveSubtitleSlotIdx(parsed.activeSubtitleSlotIdx);
-          }
-          if (parsed.slotImagesMap) setSlotImagesMap(parsed.slotImagesMap);
-          if (parsed.confirmedCutsMap) setConfirmedCutsMap(parsed.confirmedCutsMap);
-          if (parsed.confirmedSlotsMap) {
-            setConfirmedSlotsMap(parsed.confirmedSlotsMap);
-          }
-          setStatusNote('이전 작업 상태와 확정된 컷/슬롯을 복구했습니다.');
+    let cancelled = false;
+    const restore = async () => {
+      try {
+        const savedSnapshots =
+          await idbGet<Record<string, [string, string, string]>>(snapshotKey);
+        if (!cancelled && savedSnapshots) {
+          setSlotSnapshotsMap(savedSnapshots);
         }
+
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw && !cancelled) {
+          const parsed = JSON.parse(raw) as PersistedWorkspaceState;
+          if (parsed?.version === 1) {
+            const restoredChapter =
+              typeof parsed.selectedChapterNum === 'number'
+                ? parsed.selectedChapterNum
+                : initialChapterNumber;
+            setSelectedChapterNum(restoredChapter);
+            if (parsed.scenarioTierOverride) {
+              setScenarioTierOverride(parsed.scenarioTierOverride);
+            }
+            if (parsed.imageTierOverride) {
+              setImageTierOverride(parsed.imageTierOverride);
+            }
+            if (parsed.resolution) {
+              setResolution(parsed.resolution);
+            }
+            if (parsed.selectedStyleId) {
+              setSelectedStyleId(parsed.selectedStyleId);
+            }
+            const restoredConfirmed = parsed.confirmedCutsMap ?? {};
+            const mergedSnapshots: Record<string, [string, string, string]> = {
+              ...(savedSnapshots ?? {}),
+            };
+            for (const [k, rec] of Object.entries(restoredConfirmed)) {
+              if (rec.slotSnapshots) {
+                const shortKey = k.split('::').slice(2).join('-').replace('scenario', '');
+                if (!mergedSnapshots[shortKey]) {
+                  mergedSnapshots[shortKey] = rec.slotSnapshots;
+                }
+              }
+            }
+            setSlotSnapshotsMap(mergedSnapshots);
+
+            if (Array.isArray(parsed.scenarios) && parsed.scenarios.length > 0) {
+              const mergedScenarios: StoryboardScenario[] = parsed.scenarios.map(
+                (sc) => ({
+                  ...sc,
+                  cuts: sc.cuts.map((cut): StoryboardCut => {
+                    const key = makeCutKey(
+                      projectTitle,
+                      restoredChapter,
+                      sc.id,
+                      cut.index,
+                    );
+                    const conf = restoredConfirmed[key];
+                    const nextStatus: StoryboardCut['status'] = conf
+                      ? 'DONE'
+                      : cut.status === 'GENERATING'
+                        ? 'IDLE'
+                        : cut.status;
+                    return {
+                      ...cut,
+                      imageUrl: conf?.imageUrl || cut.imageUrl,
+                      subtitleText: conf?.subtitleText ?? cut.subtitleText,
+                      subtitles: (conf?.subtitles as any) ?? cut.subtitles,
+                      subtitleStyle: conf?.subtitleStyle ?? cut.subtitleStyle,
+                      status: nextStatus,
+                    };
+                  }),
+                }),
+              );
+              setScenarios(mergedScenarios);
+            }
+            if (typeof parsed.activeScenarioIdx === 'number') {
+              setActiveScenarioIdx(parsed.activeScenarioIdx);
+            }
+            if (typeof parsed.activeCutIdx === 'number') {
+              setActiveCutIdx(parsed.activeCutIdx);
+            }
+            if (typeof parsed.activeSubtitleSlotIdx === 'number') {
+              setActiveSubtitleSlotIdx(parsed.activeSubtitleSlotIdx);
+            }
+            if (parsed.slotImagesMap) setSlotImagesMap(parsed.slotImagesMap);
+            if (parsed.confirmedCutsMap) {
+              setConfirmedCutsMap(parsed.confirmedCutsMap);
+            }
+            if (parsed.confirmedSlotsMap) {
+              setConfirmedSlotsMap(parsed.confirmedSlotsMap);
+            }
+            setStatusNote(
+              '이전 작업 상태와 확정 스냅샷을 복구했습니다.',
+            );
+          }
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (!cancelled) setHydrated(true);
       }
-    } catch {
-      // ignore
-    } finally {
-      setHydrated(true);
-    }
-  }, [storageKey, projectTitle, initialChapterNumber]);
+    };
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey, snapshotKey, projectTitle, initialChapterNumber]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -358,22 +469,31 @@ export function StoryboardPanel({
       } catch {
         const compactConfirmed: Record<string, ConfirmedCutRecord> = {};
         for (const [k, v] of Object.entries(confirmedCutsMap)) {
-          compactConfirmed[k] = { ...v, compositeDataUrl: undefined };
+          compactConfirmed[k] = {
+            ...v,
+            compositeDataUrl: undefined,
+            slotSnapshots: undefined,
+          };
         }
         try {
           window.localStorage.setItem(
             storageKey,
-            JSON.stringify({ ...basePayload, confirmedCutsMap: compactConfirmed }),
+            JSON.stringify({
+              ...basePayload,
+              confirmedCutsMap: compactConfirmed,
+            }),
           );
         } catch {
           // ignore
         }
       }
+      void idbSet(snapshotKey, slotSnapshotsMap);
     }, 350);
     return () => window.clearTimeout(timer);
   }, [
     hydrated,
     storageKey,
+    snapshotKey,
     selectedChapterNum,
     scenarioTierOverride,
     imageTierOverride,
@@ -384,6 +504,7 @@ export function StoryboardPanel({
     activeCutIdx,
     activeSubtitleSlotIdx,
     slotImagesMap,
+    slotSnapshotsMap,
     confirmedCutsMap,
     confirmedSlotsMap,
   ]);
@@ -422,6 +543,8 @@ export function StoryboardPanel({
       });
       const data = (await res.json()) as {
         scenarios?: StoryboardScenario[];
+        source?: 'groq' | 'fallback';
+        reason?: string;
         error?: string;
       };
       if (!res.ok || !data.scenarios) {
@@ -430,7 +553,11 @@ export function StoryboardPanel({
       setScenarios(data.scenarios);
       setActiveScenarioIdx(0);
       setActiveCutIdx(0);
-      setStatusNote('시나리오 3안 준비 완료. 슬롯별 [컷생성] 또는 [재생성]을 누르세요.');
+      setStatusNote(
+        data.source === 'groq'
+          ? 'Groq 시나리오 3안 준비 완료.'
+          : `폴백 시나리오 3안 준비 완료 (${data.reason || 'fallback'}).`,
+      );
     } catch (err) {
       setStatusNote(err instanceof Error ? err.message : '오류 발생');
     } finally {
@@ -471,6 +598,16 @@ export function StoryboardPanel({
       next[slotIdx] = '';
       return { ...prev, [slotKey]: next };
     });
+    setBrokenSlotMap((prev) => {
+      const cur = prev[slotKey] ?? [false, false, false];
+      const next: [boolean, boolean, boolean] = [...cur] as [
+        boolean,
+        boolean,
+        boolean,
+      ];
+      next[slotIdx] = false;
+      return { ...prev, [slotKey]: next };
+    });
 
     try {
       const res = await fetch('/api/storyboard', {
@@ -497,6 +634,27 @@ export function StoryboardPanel({
         next[slotIdx] = url;
         return { ...prev, [slotKey]: next };
       });
+
+      // 백그라운드에서 스냅샷(data URL) 캐싱
+      void (async () => {
+        try {
+          const snap = await fetchUrlToDataUrl(url);
+          if (!snap) return;
+          setSlotSnapshotsMap((prev) => {
+            const cur = prev[slotKey] ?? ['', '', ''];
+            const next: [string, string, string] = [...cur] as [
+              string,
+              string,
+              string,
+            ];
+            next[slotIdx] = snap;
+            return { ...prev, [slotKey]: next };
+          });
+        } catch {
+          // ignore snapshot cache error
+        }
+      })();
+
       setSlotStatusMap((prev) => {
         const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
         const next: [SlotStatus, SlotStatus, SlotStatus] = [...cur] as [
@@ -567,7 +725,30 @@ export function StoryboardPanel({
   };
 
   const enqueueCutRegeneration = (scenarioIdx: number, cutIdx: number) => {
-    [0, 1, 2].forEach((slotIdx) => enqueueSlotGeneration(scenarioIdx, cutIdx, slotIdx));
+    [0, 1, 2].forEach((slotIdx) =>
+      enqueueSlotGeneration(scenarioIdx, cutIdx, slotIdx),
+    );
+  };
+
+  const getDisplaySlotSrc = (
+    cut: StoryboardCut,
+    slotIdx: number,
+    confirmedRecord?: ConfirmedCutRecord,
+  ): string => {
+    const slotKey = `${activeScenarioIdx}-${cut.index}`;
+    const liveUrl =
+      slotImagesMap[slotKey]?.[slotIdx] ||
+      (slotIdx === 0 ? cut.imageUrl : '') ||
+      '';
+    const snapUrl =
+      slotSnapshotsMap[slotKey]?.[slotIdx] ||
+      confirmedRecord?.slotSnapshots?.[slotIdx] ||
+      confirmedRecord?.compositeDataUrl ||
+      '';
+    const isBroken = Boolean(brokenSlotMap[slotKey]?.[slotIdx]);
+
+    if (isBroken) return snapUrl || liveUrl;
+    return snapUrl || liveUrl;
   };
 
   const updateActiveCutSubtitle = (
@@ -631,7 +812,10 @@ export function StoryboardPanel({
           ? sc
           : {
               ...sc,
-              cuts: sc.cuts.map((c) => ({ ...c, subtitleStyle: { ...styleCopy } })),
+              cuts: sc.cuts.map((c) => ({
+                ...c,
+                subtitleStyle: { ...styleCopy },
+              })),
             },
       ),
     );
@@ -647,6 +831,7 @@ export function StoryboardPanel({
   ) => {
     const slotKey = `${activeScenarioIdx}-${cut.index}`;
     const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
+    const slotSnaps = slotSnapshotsMap[slotKey] ?? ['', '', ''];
     const lines = getCutSubtitleLines(cut).slice(0, 3);
     const st = cut.subtitleStyle;
     const slotHeight = height / 3;
@@ -659,12 +844,20 @@ export function StoryboardPanel({
       const slotTop = offsetY + sIdx * slotHeight;
       const mediaHeight = Math.max(60, slotHeight - captionBarHeight);
       const slotSrc =
-        slotImgs[sIdx] || cut.imageUrl || slotImgs.find((u) => Boolean(u)) || '';
+        slotSnaps[sIdx] ||
+        slotImgs[sIdx] ||
+        cut.imageUrl ||
+        slotSnaps.find(Boolean) ||
+        slotImgs.find(Boolean) ||
+        '';
 
       if (slotSrc) {
         try {
           const slotImg = await loadCanvasImage(slotSrc);
-          const scale = Math.max(width / slotImg.width, mediaHeight / slotImg.height);
+          const scale = Math.max(
+            width / slotImg.width,
+            mediaHeight / slotImg.height,
+          );
           const dw = slotImg.width * scale;
           const dh = slotImg.height * scale;
           const dx = (width - dw) / 2;
@@ -682,7 +875,11 @@ export function StoryboardPanel({
           ctx.fillStyle = '#fca5a5';
           ctx.font = '600 22px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('이미지 로드 실패 (CORS/만료)', width / 2, slotTop + mediaHeight / 2);
+          ctx.fillText(
+            '이미지 로드 실패 (CORS/만료)',
+            width / 2,
+            slotTop + mediaHeight / 2,
+          );
           ctx.restore();
         }
       }
@@ -752,7 +949,11 @@ export function StoryboardPanel({
       );
       setPreviewOpen(true);
     } catch {
-      const fallback = slotImagesMap[slotKey]?.[slotIdx ?? 0] || cut.imageUrl || '';
+      const fallback =
+        slotSnapshotsMap[slotKey]?.[slotIdx ?? 0] ||
+        slotImagesMap[slotKey]?.[slotIdx ?? 0] ||
+        cut.imageUrl ||
+        '';
       if (fallback) {
         setPreviewUrl(fallback);
         setPreviewTitle(`컷 #${cut.index} 원본 보기`);
@@ -763,15 +964,37 @@ export function StoryboardPanel({
     }
   };
 
-  const handleConfirmSlot = (cut: StoryboardCut, slotIdx: number) => {
+  const handleConfirmSlot = async (cut: StoryboardCut, slotIdx: number) => {
     if (!activeScenario) return;
     const slotKey = `${activeScenarioIdx}-${cut.index}`;
     const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
     const url = slotImgs[slotIdx] || (slotIdx === 0 ? cut.imageUrl : '');
-    if (!url) {
-      setStatusNote(`컷 #${cut.index} · ${slotIdx + 1}/3 이미지가 없어 확정할 수 없습니다.`);
+    if (!url && !slotSnapshotsMap[slotKey]?.[slotIdx]) {
+      setStatusNote(
+        `컷 #${cut.index} · ${slotIdx + 1}/3 이미지가 없어 확정할 수 없습니다.`,
+      );
       return;
     }
+
+    let snap = slotSnapshotsMap[slotKey]?.[slotIdx] || '';
+    if (!snap && url) {
+      try {
+        snap = await fetchUrlToDataUrl(url);
+        setSlotSnapshotsMap((prev) => {
+          const cur = prev[slotKey] ?? ['', '', ''];
+          const next: [string, string, string] = [...cur] as [
+            string,
+            string,
+            string,
+          ];
+          next[slotIdx] = snap;
+          return { ...prev, [slotKey]: next };
+        });
+      } catch {
+        // ignore
+      }
+    }
+
     const key = makeCutKey(
       projectTitle,
       currentChapter.chapterNumber,
@@ -788,7 +1011,7 @@ export function StoryboardPanel({
       next[slotIdx] = true;
       return { ...prev, [key]: next };
     });
-    setStatusNote(`컷 #${cut.index} · ${slotIdx + 1}/3 슬롯 확정 완료.`);
+    setStatusNote(`컷 #${cut.index} · ${slotIdx + 1}/3 슬롯 확정 및 스냅샷 보관 완료.`);
   };
 
   const handleConfirmCut = async (cut: StoryboardCut) => {
@@ -799,10 +1022,26 @@ export function StoryboardPanel({
       cut.imageUrl || '',
       cut.imageUrl || '',
     ];
-    if (!cut.imageUrl && !slotImgs.some(Boolean)) {
+    const slotSnaps: [string, string, string] = [
+      slotSnapshotsMap[slotKey]?.[0] || '',
+      slotSnapshotsMap[slotKey]?.[1] || '',
+      slotSnapshotsMap[slotKey]?.[2] || '',
+    ];
+    if (!cut.imageUrl && !slotImgs.some(Boolean) && !slotSnaps.some(Boolean)) {
       setStatusNote(`컷 #${cut.index}는 생성된 이미지가 없어 확정할 수 없습니다.`);
       return;
     }
+
+    for (let i = 0; i < 3; i += 1) {
+      if (!slotSnaps[i] && slotImgs[i]) {
+        try {
+          slotSnaps[i] = await fetchUrlToDataUrl(slotImgs[i]);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    setSlotSnapshotsMap((prev) => ({ ...prev, [slotKey]: slotSnaps }));
 
     let compositeDataUrl: string | undefined;
     try {
@@ -824,6 +1063,7 @@ export function StoryboardPanel({
         confirmedAt: new Date().toISOString(),
         imageUrl: cut.imageUrl || slotImgs.find(Boolean) || '',
         slotImages: slotImgs,
+        slotSnapshots: slotSnaps,
         subtitleText: cut.subtitleText,
         subtitles: (cut as StoryboardCut & ExtendedCutFields).subtitles,
         subtitleStyle: { ...cut.subtitleStyle },
@@ -834,13 +1074,15 @@ export function StoryboardPanel({
       ...prev,
       [key]: [true, true, true],
     }));
-    setStatusNote(`컷 #${cut.index} 전체 확정 완료! 새로고침해도 유지됩니다.`);
+    setStatusNote(`컷 #${cut.index} 전체 확정 완료! 새로고침해도 스냅샷이 유지됩니다.`);
   };
 
   const handleDownloadComposite = async (cut: StoryboardCut) => {
     const slotKey = `${activeScenarioIdx}-${cut.index}`;
     const hasAnyImage =
-      Boolean(cut.imageUrl) || Boolean(slotImagesMap[slotKey]?.some(Boolean));
+      Boolean(cut.imageUrl) ||
+      Boolean(slotImagesMap[slotKey]?.some(Boolean)) ||
+      Boolean(slotSnapshotsMap[slotKey]?.some(Boolean));
     if (!hasAnyImage) {
       setStatusNote(`컷 #${cut.index}에 생성된 이미지가 없습니다.`);
       return;
@@ -857,7 +1099,9 @@ export function StoryboardPanel({
       link.remove();
       setStatusNote(`컷 #${cut.index} PNG 저장 완료.`);
     } catch (err) {
-      setStatusNote(err instanceof Error ? `저장 실패: ${err.message}` : '저장 실패');
+      setStatusNote(
+        err instanceof Error ? `저장 실패: ${err.message}` : '저장 실패',
+      );
     }
   };
 
@@ -911,11 +1155,15 @@ export function StoryboardPanel({
               activeScenario.cuts.every(
                 (c, i) =>
                   !c.imageUrl &&
-                  !slotImagesMap[`${activeScenarioIdx}-${i + 1}`]?.some(Boolean),
+                  !slotImagesMap[`${activeScenarioIdx}-${i + 1}`]?.some(Boolean) &&
+                  !slotSnapshotsMap[`${activeScenarioIdx}-${i + 1}`]?.some(
+                    Boolean,
+                  ),
               )
             }
             onClick={() =>
-              activeScenario && void handleDownloadVerticalStrip(activeScenario.cuts)
+              activeScenario &&
+              void handleDownloadVerticalStrip(activeScenario.cuts)
             }
             className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
           >
@@ -948,7 +1196,9 @@ export function StoryboardPanel({
             }
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300"
           >
-            <option value="INHERIT">시나리오 엔진: 상단({globalTier}) 따라감</option>
+            <option value="INHERIT">
+              시나리오 엔진: 상단({globalTier}) 따라감
+            </option>
             <option value="FLASH">시나리오: FLASH</option>
             <option value="PRO">시나리오: PRO</option>
             <option value="ULTRA">시나리오: ULTRA</option>
@@ -961,7 +1211,9 @@ export function StoryboardPanel({
             }
             className="rounded-lg border border-emerald-700/70 bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-emerald-300"
           >
-            <option value="INHERIT">이미지 품질: 상단({globalTier}) 따라감</option>
+            <option value="INHERIT">
+              이미지 품질: 상단({globalTier}) 따라감
+            </option>
             <option value="FLASH">이미지: FLASH</option>
             <option value="PRO">이미지: PRO</option>
             <option value="ULTRA">이미지: ULTRA</option>
@@ -1015,6 +1267,7 @@ export function StoryboardPanel({
                 const subtitleLines = getCutSubtitleLines(cut);
                 const slotKey = `${activeScenarioIdx}-${cut.index}`;
                 const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
+                const slotSnaps = slotSnapshotsMap[slotKey] ?? ['', '', ''];
                 const slotStatuses = slotStatusMap[slotKey] ?? [
                   'IDLE',
                   'IDLE',
@@ -1038,6 +1291,7 @@ export function StoryboardPanel({
                 const hasAnyImg =
                   Boolean(cut.imageUrl) ||
                   slotImgs.some(Boolean) ||
+                  slotSnaps.some(Boolean) ||
                   Boolean(confirmedRecord?.compositeDataUrl);
 
                 return (
@@ -1051,7 +1305,9 @@ export function StoryboardPanel({
                     }`}
                   >
                     <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/90 px-2.5 py-1.5 text-[11px]">
-                      <span className="font-bold text-slate-200">컷 #{cut.index}</span>
+                      <span className="font-bold text-slate-200">
+                        컷 #{cut.index}
+                      </span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                           isConfirmed
@@ -1066,17 +1322,20 @@ export function StoryboardPanel({
                     <div className="flex flex-col divide-y divide-slate-700 bg-slate-950">
                       {[0, 1, 2].map((slotIdx) => {
                         const slotLine = subtitleLines[slotIdx] || '';
-                        const slotImgSrc =
-                          slotImgs[slotIdx] ||
-                          (slotIdx === 0 ? cut.imageUrl : '') ||
-                          confirmedRecord?.compositeDataUrl ||
-                          '';
+                        const slotImgSrc = getDisplaySlotSrc(
+                          cut,
+                          slotIdx,
+                          confirmedRecord,
+                        );
                         const slotStatus = slotStatuses[slotIdx] || cut.status;
                         const slotErr = slotErrors[slotIdx] || '';
                         const slotConfirmed = confirmedSlots[slotIdx];
 
                         return (
-                          <div key={`${cut.index}-slot-${slotIdx}`} className="flex flex-col">
+                          <div
+                            key={`${cut.index}-slot-${slotIdx}`}
+                            className="flex flex-col"
+                          >
                             <div className="flex items-center justify-between bg-slate-900/90 px-2 py-1 text-[10px]">
                               <span className="font-semibold text-slate-300">
                                 {slotIdx + 1}/3
@@ -1090,7 +1349,11 @@ export function StoryboardPanel({
                                     e.stopPropagation();
                                     setActiveCutIdx(cIdx);
                                     setActiveSubtitleSlotIdx(slotIdx);
-                                    enqueueSlotGeneration(activeScenarioIdx, cIdx, slotIdx);
+                                    enqueueSlotGeneration(
+                                      activeScenarioIdx,
+                                      cIdx,
+                                      slotIdx,
+                                    );
                                   }}
                                   className="rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-100 hover:bg-slate-700 disabled:opacity-50"
                                 >
@@ -1101,7 +1364,7 @@ export function StoryboardPanel({
                                   disabled={!slotImgSrc}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    handleConfirmSlot(cut, slotIdx);
+                                    void handleConfirmSlot(cut, slotIdx);
                                   }}
                                   className={`rounded border px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-40 ${
                                     slotConfirmed
@@ -1120,7 +1383,10 @@ export function StoryboardPanel({
                                 setActiveCutIdx(cIdx);
                                 setActiveSubtitleSlotIdx(slotIdx);
                                 if (slotImgSrc) {
-                                  void handleOpenLargeCompositePreview(cut, slotIdx);
+                                  void handleOpenLargeCompositePreview(
+                                    cut,
+                                    slotIdx,
+                                  );
                                 }
                               }}
                               className="relative aspect-[9/5.3] w-full cursor-pointer overflow-hidden bg-slate-950"
@@ -1129,12 +1395,27 @@ export function StoryboardPanel({
                                 <img
                                   src={slotImgSrc}
                                   alt={`컷 ${cut.index} - ${slotIdx + 1}/3 장면`}
+                                  onError={() => {
+                                    setBrokenSlotMap((prev) => {
+                                      const cur = prev[slotKey] ?? [
+                                        false,
+                                        false,
+                                        false,
+                                      ];
+                                      const next: [boolean, boolean, boolean] = [
+                                        ...cur,
+                                      ] as [boolean, boolean, boolean];
+                                      next[slotIdx] = true;
+                                      return { ...prev, [slotKey]: next };
+                                    });
+                                  }}
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
                                 <div className="flex h-full flex-col items-center justify-center gap-1 border border-dashed border-slate-800 p-2 text-center">
                                   <span className="text-[10px] font-semibold text-slate-400">
-                                    컷 #{cut.index} · {slotIdx + 1}/3컷 · {slotStatus}
+                                    컷 #{cut.index} · {slotIdx + 1}/3컷 ·{' '}
+                                    {slotStatus}
                                   </span>
                                   {slotErr && (
                                     <span className="line-clamp-2 text-[9px] text-rose-400">
@@ -1147,7 +1428,11 @@ export function StoryboardPanel({
                                       e.stopPropagation();
                                       setActiveCutIdx(cIdx);
                                       setActiveSubtitleSlotIdx(slotIdx);
-                                      enqueueSlotGeneration(activeScenarioIdx, cIdx, slotIdx);
+                                      enqueueSlotGeneration(
+                                        activeScenarioIdx,
+                                        cIdx,
+                                        slotIdx,
+                                      );
                                     }}
                                     disabled={slotStatus === 'GENERATING'}
                                     className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
@@ -1203,12 +1488,42 @@ export function StoryboardPanel({
 
                     <div className="space-y-2 border-t border-slate-800 bg-slate-950/80 p-2.5 text-[11px]">
                       <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-900/90 p-2 leading-snug text-slate-200">
-                        <div><span className="font-semibold text-amber-300">대사:</span> {direction.dialogue || '-'}</div>
-                        <div><span className="font-semibold text-sky-300">행동:</span> {direction.actionDesc || '-'}</div>
-                        <div><span className="font-semibold text-pink-300">감정:</span> {direction.expressionDesc || '-'}</div>
-                        <div><span className="font-semibold text-emerald-300">카메라:</span> {direction.cameraAngle || '-'}</div>
-                        <div><span className="font-semibold text-purple-300">SFX:</span> {direction.sfx || '-'}</div>
-                        <div><span className="font-semibold text-indigo-300">BGM:</span> {direction.bgmMood || '-'}</div>
+                        <div>
+                          <span className="font-semibold text-amber-300">
+                            대사:
+                          </span>{' '}
+                          {direction.dialogue || '-'}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-sky-300">
+                            행동:
+                          </span>{' '}
+                          {direction.actionDesc || '-'}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-pink-300">
+                            감정:
+                          </span>{' '}
+                          {direction.expressionDesc || '-'}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-emerald-300">
+                            카메라:
+                          </span>{' '}
+                          {direction.cameraAngle || '-'}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-purple-300">
+                            SFX:
+                          </span>{' '}
+                          {direction.sfx || '-'}
+                        </div>
+                        <div>
+                          <span className="font-semibold text-indigo-300">
+                            BGM:
+                          </span>{' '}
+                          {direction.bgmMood || '-'}
+                        </div>
                       </div>
                     </div>
 
@@ -1277,7 +1592,8 @@ export function StoryboardPanel({
 
         <aside className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
           <h3 className="text-sm font-bold text-white">
-            자막 설정 (컷 #{activeCut?.index ?? '-'} · {activeSubtitleSlotIdx + 1}/3)
+            자막 설정 (컷 #{activeCut?.index ?? '-'} ·{' '}
+            {activeSubtitleSlotIdx + 1}/3)
           </h3>
 
           {activeCut ? (
@@ -1290,14 +1606,20 @@ export function StoryboardPanel({
                 {[0, 1, 2].map((sIdx) => {
                   const slotKey = `${activeScenarioIdx}-${activeCut.index}`;
                   const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
+                  const slotSnaps = slotSnapshotsMap[slotKey] ?? ['', '', ''];
                   const src =
+                    slotSnaps[sIdx] ||
                     slotImgs[sIdx] ||
                     activeCut.imageUrl ||
+                    slotSnaps.find(Boolean) ||
                     slotImgs.find(Boolean) ||
                     '';
                   const line = getCutSubtitleLines(activeCut)[sIdx] || '';
                   const st = activeCut.subtitleStyle;
-                  const topPct = Math.max(5, Math.min(75, (st.yPercent / 100) * 70));
+                  const topPct = Math.max(
+                    5,
+                    Math.min(75, (st.yPercent / 100) * 70),
+                  );
                   return (
                     <div
                       key={`mini-${sIdx}`}
@@ -1318,7 +1640,10 @@ export function StoryboardPanel({
                             st.bgColor,
                             Math.max(0.55, st.bgOpacity),
                           ),
-                          fontSize: `${Math.max(8, Math.round(st.fontSize * 0.24))}px`,
+                          fontSize: `${Math.max(
+                            8,
+                            Math.round(st.fontSize * 0.24),
+                          )}px`,
                         }}
                         className="absolute inset-x-1 rounded px-1 py-0.5 text-center font-bold leading-tight"
                       >
@@ -1348,7 +1673,9 @@ export function StoryboardPanel({
 
               <textarea
                 rows={3}
-                value={getCutSubtitleLines(activeCut)[activeSubtitleSlotIdx] ?? ''}
+                value={
+                  getCutSubtitleLines(activeCut)[activeSubtitleSlotIdx] ?? ''
+                }
                 onChange={(e) =>
                   updateActiveCutSubtitle({
                     slotIdx: activeSubtitleSlotIdx,
@@ -1397,7 +1724,9 @@ export function StoryboardPanel({
                     type="color"
                     value={activeCut.subtitleStyle.color}
                     onChange={(e) =>
-                      updateActiveCutSubtitle({ style: { color: e.target.value } })
+                      updateActiveCutSubtitle({
+                        style: { color: e.target.value },
+                      })
                     }
                     className="mt-1 h-8 w-full cursor-pointer rounded border border-slate-500 bg-slate-900 p-0.5"
                   />
@@ -1408,7 +1737,9 @@ export function StoryboardPanel({
                     type="color"
                     value={activeCut.subtitleStyle.bgColor}
                     onChange={(e) =>
-                      updateActiveCutSubtitle({ style: { bgColor: e.target.value } })
+                      updateActiveCutSubtitle({
+                        style: { bgColor: e.target.value },
+                      })
                     }
                     className="mt-1 h-8 w-full cursor-pointer rounded border border-slate-500 bg-slate-900 p-0.5"
                   />
@@ -1416,7 +1747,8 @@ export function StoryboardPanel({
               </div>
 
               <label className="block text-xs text-slate-300">
-                박스 투명도: {Math.round(activeCut.subtitleStyle.bgOpacity * 100)}%
+                박스 투명도:{' '}
+                {Math.round(activeCut.subtitleStyle.bgOpacity * 100)}%
                 <input
                   type="range"
                   min={0}
