@@ -101,12 +101,12 @@ interface StyleProfile {
 
 const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
-    match: /noir|hardboiled|shadow/i,
+    match: /graphic.?novel|ink|noir|hardboiled|shadow/i,
     profile: {
       tokens:
-        'Korean noir webtoon art, heavy ink crosshatching, stark chiaroscuro shadows',
-      lighting: 'wet asphalt reflections, single crimson or neon rim light',
-      envCue: 'rain-slicked alleys, stairwells, silhouettes',
+        'illustrated graphic novel panel, heavy India ink brushwork, halftone dot shading, crisp contour lines, NOT a photograph, NOT 3D render',
+      lighting: 'high-contrast ink shadows with selective amber or crimson accent',
+      envCue: 'varied architectural compositions, alleys, doorways, corridors',
     },
   },
   {
@@ -135,7 +135,7 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
     },
   },
   {
-    match: /water.?color|ink|wash/i,
+    match: /water.?color|wash/i,
     profile: {
       tokens: 'watercolor and sumi ink wash, pigment bloom, textured paper',
       lighting: 'soft diffused daylight, tonal washes',
@@ -150,10 +150,10 @@ function getStyleProfile(styleId: unknown): StyleProfile {
   const hit = STYLE_PROFILES.find((entry) => entry.match.test(normalized));
   if (hit) return hit.profile;
 
-  const label = normalized || 'cinematic editorial';
+  const label = normalized || 'graphic novel editorial';
   return {
-    tokens: `${label} visual style, cohesive art direction, consistent palette`,
-    lighting: 'balanced cinematic lighting, clear depth separation',
+    tokens: `${label} illustrated panel, cohesive art direction, consistent palette, NOT a photograph`,
+    lighting: 'balanced dramatic lighting, clear depth separation',
     envCue: 'environmental storytelling, spatial context',
   };
 }
@@ -176,22 +176,30 @@ function deriveSceneAnchor(chapterTitle: string, chapterContent: string): string
   const text = `${chapterTitle} ${chapterContent}`.toLowerCase();
   const cues: string[] = [];
   if (/지하철|역|승강장|subway|metro/.test(text)) {
-    cues.push('underground subway concrete stairs, flickering fluorescent lights');
+    cues.push('underground transit passage');
   }
   if (/계단|복도|난간|stair|corridor/.test(text)) {
-    cues.push('narrow concrete stairwell and metal handrail');
+    cues.push('concrete stairwell and metal doors');
   }
   if (/경보|사이렌|비상등|siren|alarm/.test(text)) {
-    cues.push('pulsing red emergency beacon');
+    cues.push('emergency beacon glow');
   }
   if (/비|빗물|우산|rain/.test(text)) {
-    cues.push('wet dark tiles and rain mist');
+    cues.push('wet tiles and rain mist');
   }
   if (cues.length === 0) {
-    cues.push('dim underground shelter passage, emergency lighting, tense atmosphere');
+    cues.push('dim underground shelter passage');
   }
   return cues.join(', ');
 }
+
+const CUT_PALETTE_ROTATION = [
+  'cool teal and slate shadows with faint amber rim',
+  'warm tungsten amber and deep charcoal contrast',
+  'muted crimson emergency glow with dark indigo voids',
+  'cold steel blue overcast rim with stark black ink',
+  'pale sodium vapor haze with high-contrast silhouettes',
+];
 
 function buildFallbackScenarios(
   chapterTitle: string,
@@ -217,19 +225,19 @@ function buildFallbackScenarios(
     {
       id: 'tension',
       title: '시나리오 1 · 긴장형',
-      summary: '현장 앵커와 위기 인과를 맞춘 긴장형 5컷 구성',
+      summary: '컷별 구도·색온도 로테이션과 2/3 접촉 액션을 반영한 긴장형 5컷',
       bgm: '낮은 첼로 드론 + 타이트한 심장박동 비트',
       angles: [
-        '익스트림 로우 앵글',
-        '오버더숄더 미디엄 샷',
-        '핸드헬드 풀샷',
-        '더치 앵글 틸트',
-        '하이앵글 부감 샷',
+        '광각 부감 샷',
+        '근접 손·어깨 접촉 샷',
+        '철문 틈새 시선 샷',
+        '측면 실루엣 샷',
+        '문 너머 역광 풀샷',
       ],
       actions: [
         '계단 난간을 꽉 쥐며 위층 기척을 확인한다',
-        '아이의 손을 당겨 벽 뒤 엄폐물로 몸을 숨긴다',
-        '손전등을 비추며 막힌 통로 끝을 살핀다',
+        '아이의 손을 맞잡고 벽 뒤 엄폐물로 몸을 밀착한다',
+        '손전등을 비추며 잠긴 통로 끝을 살핀다',
         '숨을 고르며 비상구의 붉은 램프를 주시한다',
         '철문을 밀어젖히며 다음 구역으로 뛰어든다',
       ],
@@ -411,9 +419,10 @@ function buildFallbackScenarios(
       const cameraAngle = preset.angles[idx];
       const sfx = preset.sfxs[idx];
       const subtitles = buildCutSubtitles(slotTuple, dialogue, sfx, idx + 1);
+      const palette = CUT_PALETTE_ROTATION[idx % CUT_PALETTE_ROTATION.length];
       return {
         index: idx + 1,
-        visualPrompt: `${sceneAnchor}, cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, no text, no speech bubbles`,
+        visualPrompt: `cut ${idx + 1}, ${palette}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, context: ${sceneAnchor}, no text, no speech bubbles`,
         dialogue,
         actionDesc,
         expressionDesc,
@@ -452,12 +461,12 @@ async function generateScenariosWithGroq(
   const prompt = [
     `작품명: ${projectTitle}`,
     `장 제목: ${chapterTitle}`,
-    `고정 장소/분위기 앵커(영어): ${sceneAnchor}`,
+    `약한 배경 힌트(영어): ${sceneAnchor}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
     '위 장 원문을 바탕으로 웹툰 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '단순 감탄사나 5단어 내외의 맹탕 대사를 금지합니다. 원문의 사건 인과, 인물 관계, 위협 요소, 선택지가 드러나도록 5컷(기-승-전-위기-반전)을 구성하세요.',
     '각 컷의 subtitles는 정확히 3개의 독립된 자막 배열로 작성하세요: [1/3 사건·위협 제시(14~32자)], [2/3 갈등·판단·관계 대사(16~36자)], [3/3 반전·복선·다음 컷 훅(14~32자)]. 1+2 합본이나 무의미한 행동 지문은 금지합니다.',
-    'visualPrompt는 반드시 고정 장소/분위기 앵커를 포함해 영어 이미지 생성용(자막/말풍선/분할컷 금지)으로 작성하세요.',
+    'visualPrompt는 연속 컷이 같은 계단실로 복붙되지 않도록 컷마다 다른 피사체·앵글·색온도를 지정하세요(자막/말풍선/분할컷 금지).',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"1/3 서사 자막"},{"text":"2/3 갈등 자막"},{"text":"3/3 반전 훅"}],"subtitleText":"1/3 서사 자막\\n2/3 갈등 자막\\n3/3 반전 훅"}]}]}',
   ].join('\n');
 
@@ -534,10 +543,11 @@ async function generateScenariosWithGroq(
           sfx,
           cIdx + 1,
         );
+        const palette = CUT_PALETTE_ROTATION[cIdx % CUT_PALETTE_ROTATION.length];
         const rawPrompt = String(raw.visualPrompt || '').trim();
-        const anchoredPrompt = rawPrompt.toLowerCase().includes('subway') || rawPrompt.toLowerCase().includes('stair')
-          ? rawPrompt
-          : `${sceneAnchor}, ${rawPrompt || fb.visualPrompt}`;
+        const anchoredPrompt = rawPrompt
+          ? `${palette}, ${rawPrompt}`
+          : fb.visualPrompt;
 
         return {
           index: cIdx + 1,
@@ -594,14 +604,19 @@ async function generateCutImageWithBfl(
   const profile = getStyleProfile(imageStyleId);
   const slotMatch = prompt.match(/panel\s+([1-3])\/3/i);
   const slotNum = slotMatch ? Number(slotMatch[1]) : 0;
+  const cutMatch = prompt.match(/cut\s+#?(\d+)/i);
+  const cutNum = cutMatch ? Number(cutMatch[1]) : 1;
+  const palette =
+    CUT_PALETTE_ROTATION[(cutNum - 1) % CUT_PALETTE_ROTATION.length];
+
   const shotDirective =
     slotNum === 1
-      ? `establishing wide shot, ${profile.envCue}, full spatial depth, small distant figures, NO extreme close-up face`
+      ? `establishing wide shot, ${profile.envCue}, spatial depth, distant small figures, avoid repeating identical stair-center framing`
       : slotNum === 2
-        ? `single full-bleed medium shot, one unbroken camera frame, unified staging with characters in the same space, ${profile.lighting}, NO gutter lines, NO horizontal divider, NO tight face crop`
-        : `dramatic insert or silhouette shot, key prop or doorway cue, ${profile.lighting}, NO eyes-only or lips-only close-up`;
+        ? `mandatory human contact and action shot, adult gripping child's hand or pressing against wall cover, one unbroken camera frame, ${profile.lighting}, NO empty staircase-only shot, NO gutter lines`
+        : `storytelling detail insert or doorway silhouette, locked latch, blinking beacon, or shoe step on wet floor, ${profile.lighting}, NO eyes-only close-up`;
 
-  const cleanPrompt = `${prompt}, ${shotDirective}, ${profile.tokens}, one continuous full-bleed illustration, edge-to-edge artwork without borders or gutters, zero text, zero speech bubbles, zero captions, zero watermarks`;
+  const cleanPrompt = `${prompt}, ${palette}, ${shotDirective}, ${profile.tokens}, one continuous full-bleed illustration, edge-to-edge artwork without borders or gutters, zero text, zero speech bubbles, zero captions, zero watermarks`;
 
   const payload =
     tier === 'ULTRA'
