@@ -244,13 +244,14 @@ export function StoryboardPanel({
                     status: cut.status === 'GENERATING' ? 'IDLE' : cut.status,
                   };
                 }
+                const restoredStatus: StoryboardCut['status'] = 'DONE';
                 return {
                   ...cut,
                   imageUrl: conf.imageUrl || cut.imageUrl,
                   subtitleText: conf.subtitleText ?? cut.subtitleText,
                   subtitles: (conf.subtitles as any) ?? cut.subtitles,
                   subtitleStyle: conf.subtitleStyle ?? cut.subtitleStyle,
-                  status: 'DONE',
+                  status: restoredStatus,
                 };
               }),
             }));
