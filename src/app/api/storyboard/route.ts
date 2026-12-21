@@ -158,11 +158,6 @@ function getStyleProfile(styleId: unknown): StyleProfile {
   };
 }
 
-function resolveStylePrompt(styleId: unknown): string {
-  const p = getStyleProfile(styleId);
-  return `${p.tokens}, ${p.lighting}, ${p.envCue}`;
-}
-
 function getBflApiKey(): string {
   try {
     const ctx = (globalThis as any)[
@@ -177,14 +172,26 @@ function getBflApiKey(): string {
   return typeof envKey === 'string' ? envKey.trim() : '';
 }
 
+function extractChapterSentences(chapterContent: string): string[] {
+  return String(chapterContent || '')
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 10);
+}
+
 function buildFallbackScenarios(
   chapterTitle: string,
   chapterContent: string,
 ): StoryboardScenario[] {
+  const sentences = extractChapterSentences(chapterContent);
   const snippet = (chapterContent || chapterTitle || '긴박한 현장')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 90);
+    .slice(0, 140);
+
+  const pickSentence = (idx: number, fallback: string) =>
+    sentences[idx] ? sentences[idx].slice(0, 48) : fallback;
 
   const presets: Array<{
     id: string;
@@ -200,28 +207,28 @@ function buildFallbackScenarios(
     {
       id: 'tension',
       title: '시나리오 1 · 긴장형',
-      summary: '위기 고조와 짧은 호흡의 대사로 초반 흡입력을 끌어올리는 구성',
+      summary: '원문의 위기 인과와 선택지를 압축해 초반 긴장감을 끌어올리는 구성',
       bgm: '낮은 첼로 드론 + 타이트한 심장박동 비트',
       angles: [
         '익스트림 로우 앵글',
-        '오버더숄더 클로즈업',
-        '핸드헬드 미디엄 샷',
+        '오버더숄더 미디엄 샷',
+        '핸드헬드 풀샷',
         '더치 앵글 틸트',
         '하이앵글 부감 샷',
       ],
       actions: [
-        '계단 난간을 꽉 쥐며 뒤를 돌아본다',
+        '계단 난간을 꽉 쥐며 위층 기척을 확인한다',
         '아이의 손을 당겨 벽 뒤 엄폐물로 몸을 숨긴다',
-        '손전등을 비추며 어두운 통로 끝을 확인한다',
+        '손전등을 비추며 막힌 통로 끝을 살핀다',
         '숨을 고르며 비상구의 붉은 램프를 주시한다',
-        '문을 밀어젖히며 다음 공간으로 뛰어든다',
+        '철문을 밀어젖히며 다음 구역으로 뛰어든다',
       ],
       expressions: [
-        '동공이 흔들리며 숨을 삼키는 표정',
-        '이를 악물고 결의를 다진 표정',
+        '동공이 흔들리며 상황을 파악하는 표정',
+        '이를 악물고 판단을 내리는 표정',
         '경계심이 극대화된 날카로운 눈빛',
-        '공포를 억누른 채 침착함을 유지하는 표정',
-        '희망을 붙잡은 긴장된 미소',
+        '공포를 억누른 채 출구를 계산하는 표정',
+        '다음 국면을 돌파하려는 결연한 표정',
       ],
       sfxs: [
         '끼이이익! / 웅—',
@@ -231,36 +238,56 @@ function buildFallbackScenarios(
         '쾅! 철문 개방',
       ],
       slotLines: [
-        ['소리가 멈췄어.', '아직 끝난 게 아니야.', '발소리가 가까워진다.'],
-        ['절대 떨어지면 안 돼.', '내 손만 꼭 잡아.', '난간 너머 그림자.'],
-        ['저기 불빛 보여?', '끝까지 가보자.', '전등이 깜빡인다.'],
-        ['딱 5초만 버텨.', '문이 곧 열린다.', '붉은 경고가 울린다.'],
-        ['이제부터가 시작이야.', '뒤돌아보지 마.', '찬 바람이 스친다.'],
+        [
+          pickSentence(0, `${chapterTitle}의 정적이 깨졌다.`),
+          '방금 기척은 단순한 잔향이 아니야.',
+          '위층 난간에서 금속 긁히는 소리가 번진다.',
+        ],
+        [
+          '여기서 멈추면 포위망에 걸린다.',
+          '딸 손을 놓지 말고 비상계단 안쪽으로 붙어.',
+          '엄폐물 너머로 그림자 한 점이 꺾인다.',
+        ],
+        [
+          '정문은 잠겼고 남은 건 환기구뿐이야.',
+          '불빛을 끄고 3초만 숨을 죽여 봐.',
+          '복도 끝 형광등이 붉게 일그러진다.',
+        ],
+        [
+          '산소 잔량도, 시간도 얼마 남지 않았어.',
+          '내가 먼저 시선을 끌 테니 틈이 나면 달려.',
+          '잠금장치 타이머가 붉은 숫자를 찍는다.',
+        ],
+        [
+          '첫 번째 방어선은 넘겼지만 안심하긴 일러.',
+          '방금 들린 발소리는 왜 우리 뒤에서 울렸을까.',
+          '열린 문 너머로 전혀 다른 공간이 펼쳐진다.',
+        ],
       ],
     },
     {
       id: 'emotion',
       title: '시나리오 2 · 감정형',
-      summary: '인물의 표정 변화와 내면의 여운, 관계의 온도를 살리는 구성',
+      summary: '인물의 관계·책임감·내면 갈등을 전면에 세우는 서사형 구성',
       bgm: '서정적 피아노 + 잔잔한 스트링 패드',
       angles: [
-        '바스트 클로즈업',
-        '투샷 미디엄 클로즈업',
+        '와이드 롱 샷',
+        '투샷 미디엄 샷',
         '사이드 프로파일 샷',
         '소프트 포커스 인서트',
         '슬로우 풀백 와이드 샷',
       ],
       actions: [
-        '떨리는 손으로 아이의 머리카락을 감싸 안는다',
+        '떨리는 손으로 아이의 어깨를 감싸 안는다',
         '서로의 눈을 맞추며 짧은 약속을 나눈다',
-        '먼지 낀 창밖을 바라보며 지난 시간을 떠올린다',
+        '먼지 낀 창밖을 바라보며 지난 선택을 되짚는다',
         '가슴에 손을 얹고 북받치는 감정을 삼킨다',
         '빛이 스며드는 복도를 향해 나란히 걷는다',
       ],
       expressions: [
         '눈가가 붉어지며 애틋함을 머금은 표정',
         '불안 속에서도 안심시키려는 부드러운 미소',
-        '체념과 그리움이 겹친 아련한 시선',
+        '체념과 책임감이 겹친 아련한 시선',
         '작은 온기에 울컥하는 표정',
         '담담하지만 단단해진 표정',
       ],
@@ -272,17 +299,37 @@ function buildFallbackScenarios(
         '바람 소리 스침',
       ],
       slotLines: [
-        ['무서웠지.', '아빠가 여기 있어.', '숨소리가 가라앉는다.'],
-        ['다시 만날 수 있어.', '약속할게.', '손끝이 단단해진다.'],
-        ['잊지 않으려고 해.', '창밖이 흐려진다.', '오래된 기억이 스친다.'],
-        ['네가 웃어 줘서 다행이야.', '가슴이 뛴다.', '작은 온기가 번진다.'],
-        ['가자, 끝이 아니야.', '빛을 향해 걸어.', '새벽이 열린다.'],
+        [
+          '이 폐허 속에서도 지켜야 할 약속이 있다.',
+          '무서웠지, 그래도 아빠가 네 옆에 있어.',
+          '어두운 복도에 두 사람의 숨결만 남는다.',
+        ],
+        [
+          '버티는 이유가 분명해질수록 발걸음도 무거워져.',
+          '끝까지 같이 가자고 했잖아, 손 놓지 마.',
+          '맞잡은 손끝에 미세한 온기가 전해진다.',
+        ],
+        [
+          '그날 우리가 놓쳤던 경고의 의미를 이제야 알아.',
+          '후회할 시간은 없으니 지금 할 수 있는 것만 하자.',
+          '유리창 너머로 오래된 흔적이 스쳐 지난다.',
+        ],
+        [
+          '네가 웃어 주니까 이 지옥 같은 밤도 견뎌져.',
+          '약속을 지키기 위해서라도 여기서 쓰러질 수 없어.',
+          '작은 불씨 하나가 시야를 밝힌다.',
+        ],
+        [
+          '상처는 남았지만 우리가 살아남은 이유는 분명해.',
+          '이제 과거가 아니라 다음 아침을 향해 걸어가자.',
+          '닫혔던 문틈으로 낯선 새벽빛이 스민다.',
+        ],
       ],
     },
     {
       id: 'progression',
       title: '시나리오 3 · 전개형',
-      summary: '공간 이동과 사건 전환, 다음 장 복선 연결에 집중한 구성',
+      summary: '단서 추적·동선 전환·다음 장 복선 회수에 집중하는 구성',
       bgm: '드라이브감 있는 신스 펄스 + 퍼커션',
       angles: [
         '와이드 롱 샷',
@@ -313,11 +360,31 @@ function buildFallbackScenarios(
         '둔탁한 진동',
       ],
       slotLines: [
-        ['동선이 틀어졌어.', '우회 루트로 간다.', '지도가 펼쳐진다.'],
-        ['단서는 이미 안에 있어.', '출구로 서둘러.', '발걸음이 빨라진다.'],
-        ['계획을 수정해야 해.', '흔적이 남아 있어.', '시선이 멈춘다.'],
-        ['신호 맞춰 움직여.', '위치 확인 완료.', '무전이 울린다.'],
-        ['문 너머에 답이 있어.', '누가 서 있는 거지?', '실루엣이 드러난다.'],
+        [
+          '예상했던 탈출 동선이 통째로 틀어졌어.',
+          '지하 배관 라인으로 우회해야만 돌파할 수 있다.',
+          '손에 쥔 도면 위에 낯선 표시가 드러난다.',
+        ],
+        [
+          '단서는 이미 이 구역 안에 남겨져 있었어.',
+          '추격대가 도착하기 전에 기록부터 확보해.',
+          '발걸음이 빨라지며 복도의 공기가 갈린다.',
+        ],
+        [
+          '상황이 바뀐 이상 처음 세운 계획은 폐기야.',
+          '바닥의 흔적을 보니 누군가 먼저 지나갔어.',
+          '시선이 멈춘 자리에서 균열이 발견된다.',
+        ],
+        [
+          '무전 신호가 살아났어, 좌표만 맞추면 돼.',
+          '각자 맡은 위치에서 동시에 움직이자.',
+          '수신기 너머로 짧은 응답음이 울린다.',
+        ],
+        [
+          '이 문 너머에 이번 장의 진짜 목적이 있어.',
+          '그런데 왜 경비 시스템이 우리를 기다린 걸까.',
+          '어둠 속에서 또 다른 실루엣이 고개를 든다.',
+        ],
       ],
     },
   ];
@@ -336,7 +403,7 @@ function buildFallbackScenarios(
       const subtitles = buildCutSubtitles(slotTuple, dialogue, sfx, idx + 1);
       return {
         index: idx + 1,
-        visualPrompt: `${chapterTitle} scene cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, dramatic lighting, no text, no speech bubbles`,
+        visualPrompt: `scene cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, no text, no speech bubbles`,
         dialogue,
         actionDesc,
         expressionDesc,
@@ -357,20 +424,25 @@ async function generateScenariosWithGroq(
   chapterTitle: string,
   chapterContent: string,
   projectTitle: string,
-): Promise<StoryboardScenario[]> {
+): Promise<{ scenarios: StoryboardScenario[]; source: 'groq' | 'fallback'; reason?: string }> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
-    return buildFallbackScenarios(chapterTitle, chapterContent);
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: 'GROQ_API_KEY_MISSING',
+    };
   }
 
   const prompt = [
     `작품명: ${projectTitle}`,
     `장 제목: ${chapterTitle}`,
-    `원문 요약: ${chapterContent.slice(0, 1800)}`,
-    '위 장을 바탕으로 웹툰/숏폼 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
-    '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitles(정확히 3개의 독립된 짧은 자막 배열: 1/3 도입, 2/3 대응, 3/3 반전·여운 훅. 1+2 합본이나 행동 지문 금지), subtitleText를 모두 채우세요.',
-    'visualPrompt는 영어 이미지 생성용(자막/말풍선 금지), 나머지 한국어 연출 멘트와 subtitles는 자연스럽고 긴박하게 작성하세요.',
-    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"도입"},{"text":"대응"},{"text":"훅"}],"subtitleText":"도입\\n대응\\n훅"}]}]}',
+    `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
+    '위 장 원문을 바탕으로 웹툰 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
+    '단순 감탄사나 5단어 내외의 맹탕 대사를 금지합니다. 원문의 사건 인과, 인물 관계, 위협 요소, 선택지가 드러나도록 5컷(기-승-전-위기-반전)을 구성하세요.',
+    '각 컷의 subtitles는 정확히 3개의 독립된 자막 배열로 작성하세요: [1/3 사건·위협 제시(14~32자)], [2/3 갈등·판단·관계 대사(16~36자)], [3/3 반전·복선·다음 컷 훅(14~32자)]. 1+2 합본이나 무의미한 행동 지문은 금지합니다.',
+    'dialogue는 해당 컷을 대표하는 핵심 대사(원문 맥락 반영), visualPrompt는 영어 이미지 생성용(자막/말풍선/분할컷 금지)으로 작성하세요.',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"1/3 서사 자막"},{"text":"2/3 갈등 자막"},{"text":"3/3 반전 훅"}],"subtitleText":"1/3 서사 자막\\n2/3 갈등 자막\\n3/3 반전 훅"}]}]}',
   ].join('\n');
 
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -381,7 +453,8 @@ async function generateScenariosWithGroq(
     },
     body: JSON.stringify({
       model: GROQ_MODELS[tier],
-      temperature: 0.7,
+      max_tokens: 4096,
+      temperature: 0.75,
       response_format: { type: 'json_object' },
       messages: [
         {
@@ -394,7 +467,11 @@ async function generateScenariosWithGroq(
   });
 
   if (!res.ok) {
-    return buildFallbackScenarios(chapterTitle, chapterContent);
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: `GROQ_HTTP_${res.status}`,
+    };
   }
 
   const data = (await res.json()) as {
@@ -402,7 +479,11 @@ async function generateScenariosWithGroq(
   };
   const rawContent = data.choices?.[0]?.message?.content;
   if (!rawContent) {
-    return buildFallbackScenarios(chapterTitle, chapterContent);
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: 'GROQ_EMPTY_CONTENT',
+    };
   }
 
   try {
@@ -415,11 +496,15 @@ async function generateScenariosWithGroq(
       }>;
     };
     if (!Array.isArray(parsed.scenarios) || parsed.scenarios.length < 3) {
-      return buildFallbackScenarios(chapterTitle, chapterContent);
+      return {
+        scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+        source: 'fallback',
+        reason: 'GROQ_INVALID_SCENARIO_COUNT',
+      };
     }
 
     const fallback = buildFallbackScenarios(chapterTitle, chapterContent);
-    return parsed.scenarios.slice(0, 3).map((sc, sIdx) => {
+    const scenarios = parsed.scenarios.slice(0, 3).map((sc, sIdx) => {
       const fbSc = fallback[sIdx];
       const rawCuts = Array.isArray(sc.cuts) ? sc.cuts : [];
       const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
@@ -458,8 +543,14 @@ async function generateScenariosWithGroq(
         cuts,
       };
     });
+
+    return { scenarios, source: 'groq' };
   } catch {
-    return buildFallbackScenarios(chapterTitle, chapterContent);
+    return {
+      scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
+      source: 'fallback',
+      reason: 'GROQ_JSON_PARSE_ERROR',
+    };
   }
 }
 
@@ -486,7 +577,7 @@ async function generateCutImageWithBfl(
     slotNum === 1
       ? `establishing wide shot, ${profile.envCue}, full spatial depth, small distant figures, NO extreme close-up face`
       : slotNum === 2
-        ? `single full-bleed medium shot, one unbroken camera frame, unified staging with two characters in the same room, ${profile.lighting}, NO gutter lines, NO horizontal divider, NO tight face crop`
+        ? `single full-bleed medium shot, one unbroken camera frame, unified staging with characters in the same space, ${profile.lighting}, NO gutter lines, NO horizontal divider, NO tight face crop`
         : `dramatic insert or silhouette shot, key prop or doorway cue, ${profile.lighting}, NO eyes-only or lips-only close-up`;
 
   const cleanPrompt = `${prompt}, ${shotDirective}, ${profile.tokens}, one continuous full-bleed illustration, edge-to-edge artwork without borders or gutters, zero text, zero speech bubbles, zero captions, zero watermarks`;
@@ -664,13 +755,13 @@ export async function POST(req: NextRequest) {
       ).trim();
       const projectTitle =
         String(bodyObj.projectTitle ?? 'N스튜디오').trim() || 'N스튜디오';
-      const scenarios = await generateScenariosWithGroq(
+      const result = await generateScenariosWithGroq(
         effectiveTier,
         chapterTitle,
         chapterContent,
         projectTitle,
       );
-      return NextResponse.json({ scenarios });
+      return NextResponse.json(result);
     }
 
     if (normalizedAction === 'CUT_IMAGE') {
