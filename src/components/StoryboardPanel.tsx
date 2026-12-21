@@ -1971,7 +1971,7 @@ export function StoryboardPanel({
                                       return { ...prev, [slotKey]: next };
                                     });
                                   }}
-                                  className="h-full w-full object-cover"
+                                  className="h-full w-full object-cover object-top"
                                 />
                               ) : (
                                 <div className="flex h-full flex-col items-center justify-center gap-1 border border-dashed border-slate-800 p-2 text-center">
