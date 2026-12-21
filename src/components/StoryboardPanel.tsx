@@ -39,7 +39,17 @@ interface CharacterBibleItem {
   role: string;
   identityPrompt: string;
   defaultWardrobe: string;
+  seed?: number;
   sheets: Record<CharSheetType, CharSheetMeta>;
+}
+
+function makeStableCharSeed(seedKey: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seedKey.length; i += 1) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (Math.abs(h) % 900000000) + 100000;
 }
 
 const CHAR_SHEET_LABELS: Array<{ key: CharSheetType; label: string; hint: string }> = [
@@ -368,8 +378,9 @@ export function StoryboardPanel({
       id: 'char_main_1',
       name: '동식',
       role: '주인공(아버지)',
-      identityPrompt: 'Korean man in his late 30s, lean resilient build, tired sharp eyes, short dark tousled hair, slight stubble, determined jaw',
-      defaultWardrobe: 'dark worn utility jacket over cotton t-shirt, cargo pants, worn sneakers',
+      identityPrompt: 'Korean man in his mid-50s, heavy 120kg stocky obese build, tired diabetic facial puffiness, receding hairline with graying temples, weary eyes, stubble',
+      defaultWardrobe: 'stained off-white ribbed tank top, dark loose trousers, worn sneakers',
+      seed: 55120001,
       sheets: makeEmptySheets(),
     },
   ]);
@@ -447,11 +458,85 @@ export function StoryboardPanel({
     ]);
   };
 
-  const handleGenerateCharacterSheet = async (char: CharacterBibleItem, sheetType: CharSheetType) => {
+  const handleExtractCharactersFromChapter = async () => {
+    setCharGeneratingKey('EXTRACT');
+    setStatusNote(`제${currentChapter.chapterNumber}장 원문에서 등장인물 특징 자동 추출 중...`);
+    try {
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'EXTRACT_CHARACTERS',
+          projectTitle,
+          chapter: currentChapter,
+          chapterTitle: currentChapter.title,
+          chapterContent: currentChapter.content,
+        }),
+      });
+      const data = (await res.json()) as {
+        characters?: Array<{ name: string; role: string; identityPrompt: string; chapterWardrobe: string }>;
+        reason?: string;
+      };
+      if (!res.ok || !Array.isArray(data.characters) || data.characters.length === 0) {
+        throw new Error(data.reason || '인물 묘사를 찾지 못했습니다.');
+      }
+      setCharacters((prev) => {
+        const next = [...prev];
+        for (const ext of data.characters!) {
+          const existIdx = next.findIndex((c) => c.name === ext.name);
+          if (existIdx >= 0) {
+            next[existIdx] = {
+              ...next[existIdx],
+              role: ext.role || next[existIdx].role,
+              identityPrompt: ext.identityPrompt || next[existIdx].identityPrompt,
+              seed: next[existIdx].seed || makeStableCharSeed(`${projectTitle}:${ext.name}`),
+            };
+          } else {
+            next.push({
+              id: `char_${Date.now()}_${next.length}`,
+              name: ext.name,
+              role: ext.role || '등장인물',
+              identityPrompt: ext.identityPrompt,
+              defaultWardrobe: ext.chapterWardrobe || '',
+              seed: makeStableCharSeed(`${projectTitle}:${ext.name}`),
+              sheets: makeEmptySheets(),
+            });
+          }
+        }
+        return next;
+      });
+      setChapterWardrobeMap((prev) => {
+        const cur = { ...(prev[selectedChapterNum] ?? {}) };
+        for (const ext of data.characters!) {
+          if (ext.chapterWardrobe) {
+            const target = characters.find((c) => c.name === ext.name);
+            if (target) cur[target.id] = ext.chapterWardrobe;
+          }
+        }
+        return { ...prev, [selectedChapterNum]: cur };
+      });
+      setCharPanelOpen(true);
+      setStatusNote(`원문에서 ${data.characters.length}명 인물 특징 추출 완료 (${data.characters.map((c) => c.name).join(', ')}).`);
+    } catch (err) {
+      setStatusNote(err instanceof Error ? `인물 추출 오류: ${err.message}` : '인물 추출 실패');
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
+  const handleGenerateCharacterSheet = async (
+    char: CharacterBibleItem,
+    sheetType: CharSheetType,
+    overrideFaceRefB64?: string,
+  ): Promise<string> => {
     const busyKey = `${char.id}:${sheetType}`;
     setCharGeneratingKey(busyKey);
+    setCharErrorMap((prev) => ({ ...prev, [busyKey]: '' }));
     const chapterOutfit = chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
-    setStatusNote(`[${char.name}] ${sheetType} 시트 생성 중...`);
+    const charSeed = char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`);
+    const allowRef = sheetType === 'faceSide' || sheetType === 'bodyBack';
+    const refB64 = allowRef ? (overrideFaceRefB64 || charSnapshotsMap[char.id]?.faceFront || '') : '';
+    setStatusNote(`[${char.name}] ${sheetType} 시트 생성 중... (시드 ${charSeed})`);
     try {
       const res = await fetch('/api/storyboard', {
         method: 'POST',
@@ -465,6 +550,8 @@ export function StoryboardPanel({
           imageStyleId: selectedStyleId,
           tier: effectiveImageTier,
           resolution,
+          seed: charSeed,
+          referenceImageBase64: refB64 || undefined,
         }),
       });
       const data = (await res.json()) as { imageUrl?: string; error?: string };
@@ -476,6 +563,7 @@ export function StoryboardPanel({
             ? item
             : {
                 ...item,
+                seed: charSeed,
                 sheets: {
                   ...item.sheets,
                   [sheetType]: { ...item.sheets[sheetType], imageUrl: url, confirmed: false },
@@ -483,22 +571,25 @@ export function StoryboardPanel({
               },
         ),
       );
+      let savedSnap = '';
       try {
-        const snap = await fetchUrlToDataUrl(url);
-        if (snap) {
+        savedSnap = await fetchUrlToDataUrl(url);
+        if (savedSnap) {
           setCharSnapshotsMap((prev) => ({
             ...prev,
-            [char.id]: { ...(prev[char.id] ?? {}), [sheetType]: snap },
+            [char.id]: { ...(prev[char.id] ?? {}), [sheetType]: savedSnap },
           }));
         }
       } catch {
         // ignore
       }
       setStatusNote(`[${char.name}] ${sheetType} 시트 생성 완료. 검수 후 [확정]을 누르세요.`);
+      return savedSnap;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '시트 생성 실패';
       setCharErrorMap((prev) => ({ ...prev, [busyKey]: msg }));
       setStatusNote(`시트 오류: ${msg}`);
+      return '';
     } finally {
       setCharGeneratingKey('');
     }
@@ -506,34 +597,33 @@ export function StoryboardPanel({
 
   const handleGenerateFourPanelSheet = async (char?: CharacterBibleItem) => {
     if (!char) return;
-    const busyKey = `${char.id}:4panel`;
-    setCharGeneratingKey(busyKey);
-    setCharErrorMap((prev) => ({ ...prev, [busyKey]: '' }));
-    const chapterOutfit =
-      chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
-    setStatusNote(`[${char.name}] 4분할 원장 시트 생성 중...`);
+    setCharPanelOpen(true);
+    const faceSnap = await handleGenerateCharacterSheet(char, 'faceFront');
+    await handleGenerateCharacterSheet(char, 'faceSide', faceSnap);
+    await handleGenerateCharacterSheet(char, 'bodyFront');
+    await handleGenerateCharacterSheet(char, 'bodyBack', faceSnap);
+    setStatusNote(`[${char.name}] 4종 개별 시트(동일 시드 + 정면 참조) 생성 완료. 검수 후 [확정]을 누르세요.`);
+  };
+
+  const handleMaskBodyFrontFace = async (char: CharacterBibleItem) => {
+    const src = charSnapshotsMap[char.id]?.bodyFront || char.sheets.bodyFront?.imageUrl || '';
+    if (!src) return;
     try {
-      const res = await fetch('/api/storyboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'CHARACTER_SHEET',
-          action: 'CHARACTER_SHEET',
-          layout: '4panel',
-          sheetType: 'faceFront',
-          characterName: char.name,
-          identityPrompt: char.identityPrompt,
-          wardrobePrompt: chapterOutfit,
-          imageStyleId: selectedStyleId,
-          tier: effectiveImageTier,
-          resolution,
-        }),
-      });
-      const data = (await res.json()) as { imageUrl?: string; error?: string };
-      if (!res.ok || !data.imageUrl) {
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
-      const url = data.imageUrl;
+      const img = await loadCanvasImage(src);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      const maskH = Math.round(img.height * 0.22);
+      ctx.fillStyle = '#d1d5db';
+      ctx.fillRect(0, 0, img.width, maskH);
+      const masked = canvas.toDataURL('image/png');
+      setCharSnapshotsMap((prev) => ({
+        ...prev,
+        [char.id]: { ...(prev[char.id] ?? {}), bodyFront: masked },
+      }));
       setCharacters((prev) =>
         prev.map((item) =>
           item.id !== char.id
@@ -541,38 +631,15 @@ export function StoryboardPanel({
             : {
                 ...item,
                 sheets: {
-                  bodyFront: { ...item.sheets.bodyFront, imageUrl: url, confirmed: false },
-                  bodyBack: { ...item.sheets.bodyBack, imageUrl: url, confirmed: false },
-                  faceFront: { ...item.sheets.faceFront, imageUrl: url, confirmed: false },
-                  faceSide: { ...item.sheets.faceSide, imageUrl: url, confirmed: false },
+                  ...item.sheets,
+                  bodyFront: { ...item.sheets.bodyFront, imageUrl: masked, confirmed: false },
                 },
               },
         ),
       );
-      try {
-        const snap = await fetchUrlToDataUrl(url);
-        if (snap) {
-          setCharSnapshotsMap((prev) => ({
-            ...prev,
-            [char.id]: {
-              ...(prev[char.id] ?? {}),
-              bodyFront: snap,
-              bodyBack: snap,
-              faceFront: snap,
-              faceSide: snap,
-            },
-          }));
-        }
-      } catch {
-        // ignore snapshot errors
-      }
-      setStatusNote(`[${char.name}] 4분할 원장 시트 생성 완료. 검수 후 [확정]을 누르세요.`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '4분할 시트 생성 실패';
-      setCharErrorMap((prev) => ({ ...prev, [busyKey]: msg }));
-      setStatusNote(`시트 오류: ${msg}`);
-    } finally {
-      setCharGeneratingKey('');
+      setStatusNote(`[${char.name}] 전신 앞면 상단 얼굴 영역 가림(무안면) 처리 완료.`);
+    } catch {
+      setStatusNote('무안면 가림 처리 실패 (스냅샷 로드 오류)');
     }
   };
 
@@ -1586,13 +1653,22 @@ export function StoryboardPanel({
           >
             {charPanelOpen ? '▼' : '▶'} 프로젝트 캐릭터 레지스트리 (1장~30장 공통 · {characters.length}명 · 4종 시트 선행 확정)
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleGenerateFourPanelSheet(characters[0])}
-              className="rounded-md border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30"
+              disabled={charGeneratingKey !== ''}
+              onClick={() => void handleExtractCharactersFromChapter()}
+              className="rounded-md border border-cyan-400/60 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
             >
-              4분할 원장 시트 생성
+              {charGeneratingKey === 'EXTRACT' ? '추출 중...' : '✨ 원문에서 인물 추출'}
+            </button>
+            <button
+              type="button"
+              disabled={charGeneratingKey !== ''}
+              onClick={() => void handleGenerateFourPanelSheet(characters[0])}
+              className="rounded-md border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+            >
+              4종 시트 일괄 생성
             </button>
             <button
               type="button"
@@ -1656,9 +1732,20 @@ export function StoryboardPanel({
                       const busy = charGeneratingKey === `${ch.id}:${sheet.key}`;
                       return (
                         <div key={sheet.key} className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
-                          <div className="border-b border-slate-800 px-2 py-1 text-[10px]">
-                            <div className="font-bold text-slate-200">{sheet.label}</div>
-                            <div className="text-[9px] text-slate-400">{sheet.hint}</div>
+                          <div className="flex items-center justify-between gap-1 border-b border-slate-800 px-2 py-1 text-[10px]">
+                            <div>
+                              <div className="font-bold text-slate-200">{sheet.label}</div>
+                              <div className="text-[9px] text-slate-400">{sheet.hint}</div>
+                            </div>
+                            {sheet.key === 'bodyFront' && src && (
+                              <button
+                                type="button"
+                                onClick={() => void handleMaskBodyFrontFace(ch)}
+                                className="shrink-0 rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 hover:bg-slate-700"
+                              >
+                                얼굴가림
+                              </button>
+                            )}
                           </div>
                           <div className="relative aspect-[3/4] w-full bg-slate-900">
                             {src ? <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" /> : <div className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center text-[10px] text-slate-400"><span>{busy ? '생성 중...' : '미생성'}</span>{charErrorMap[`${ch.id}:${sheet.key}`] && <span className="text-[9px] text-rose-400">{charErrorMap[`${ch.id}:${sheet.key}`]}</span>}</div>}
