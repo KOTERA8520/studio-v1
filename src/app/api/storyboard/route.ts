@@ -23,7 +23,7 @@ function buildCharacterSheetPrompt(
   const outfitText = wardrobePrompt.trim() || 'practical everyday clothing';
 
   if (sheetType === 'bodyFront') {
-    return `Character turnaround reference sheet, FULL BODY FRONT VIEW of ${name}, neutral A-pose standing straight facing forward, headless smooth blank featureless mannequin head from neck up with zero facial features (strict body proportion and outfit silhouette reference ONLY). Body and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, even flat studio lighting, zero text, zero labels, zero shadows on backdrop.`;
+    return `Outfit and body proportion turnaround sheet of ${name}, STRICT NECK-DOWN FRAMING cropped cleanly below the collarbone and shoulders down to the shoes, top edge of canvas cuts across the base of the neck, torso arms hands legs and footwear centered in neutral standing front pose. Body build and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray background, flat even lighting, clean silhouette.`;
   }
   if (sheetType === 'bodyBack') {
     return `Character turnaround reference sheet, FULL BODY REAR BACK VIEW of ${name}, neutral A-pose standing straight facing away from camera, clear back of hairstyle, shoulders, jacket and footwear details. Character and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, even flat studio lighting, zero text, zero labels.`;
@@ -552,6 +552,80 @@ async function generateScenariosWithGroq(
   }
 }
 
+async function extractCharactersFromChapterWithGroq(
+  chapterTitle: string,
+  chapterContent: string,
+  projectTitle: string,
+): Promise<{
+  characters: Array<{
+    name: string;
+    role: string;
+    identityPrompt: string;
+    chapterWardrobe: string;
+  }>;
+  source: 'groq' | 'empty';
+  reason?: string;
+}> {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) return { characters: [], source: 'empty', reason: 'GROQ_API_KEY_MISSING' };
+  if (!chapterContent.trim()) return { characters: [], source: 'empty', reason: 'EMPTY_CONTENT' };
+
+  const prompt = [
+    `작품명: ${projectTitle}`,
+    `장 제목: ${chapterTitle}`,
+    `장 원문: ${chapterContent.slice(0, 4200)}`,
+    '위 원문에 실제로 등장하는 주요 인물을 최대 4명까지 추출해 JSON으로만 출력하세요.',
+    '반드시 원문에 언급된 나이대(예: 50대 중반->mid-50s), 체형/몸무게(예: 120kg->heavy 120kg obese stocky build), 건강/피부/얼굴 특징(예: 당뇨->tired puffy diabetic skin, receding graying hair), 복장/오염/소품을 놓치지 말고 영문으로 정밀 반영하세요.',
+    'identityPrompt에는 불변 특징(성별·국적·나이대·체중·체형·헤어·얼굴형·건강/피부 특징)만, chapterWardrobe에는 이 장의 복장·오염·소품만 적으세요.',
+    '출력 형식: {"characters":[{"name":"동식","role":"주인공(아버지)","identityPrompt":"...","chapterWardrobe":"..."}]}',
+  ].join('\n');
+
+  const models = ['openai/gpt-oss-120b', 'qwen/qwen3-32b', 'llama-3.1-8b-instant', 'qwen/qwen3.8-27b'];
+  for (const model of models) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 1800,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: 'You are a Korean webtoon character bible extractor. Output valid JSON only.' },
+            { role: 'user', content: prompt },
+          ],
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json().catch(() => null)) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      } | null;
+      const raw = String(data?.choices?.[0]?.message?.content || '')
+        .replace(/<think>[\s\S]*?<\/think>/g, '')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(raw) as { characters?: Array<Record<string, unknown>> };
+      if (!Array.isArray(parsed.characters) || parsed.characters.length === 0) continue;
+      const characters = parsed.characters
+        .slice(0, 4)
+        .map((c) => ({
+          name: String(c.name || '').trim(),
+          role: String(c.role || '등장인물').trim(),
+          identityPrompt: String(c.identityPrompt || '').trim(),
+          chapterWardrobe: String(c.chapterWardrobe || '').trim(),
+        }))
+        .filter((c) => c.name && c.identityPrompt);
+      if (characters.length > 0) return { characters, source: 'groq' };
+    } catch {
+      // try next model
+    }
+  }
+  return { characters: [], source: 'empty', reason: 'EXTRACTION_FAILED' };
+}
+
 async function compileEnglishVisualPromptWithGroq(input: {
   rawPrompt: string;
   beatText: string;
@@ -643,6 +717,7 @@ async function generateCutImageWithBfl(
   prompt: string,
   imageStyleId?: string,
   referenceImageBase64?: string,
+  seed?: number,
 ): Promise<string> {
   const apiKey = getBflApiKey();
   if (!apiKey) {
@@ -667,6 +742,10 @@ async function generateCutImageWithBfl(
     .replace(/^data:image\/[^;]+;base64,/, '')
     .trim();
 
+  const safeSeed =
+    typeof seed === 'number' && Number.isFinite(seed) && seed > 0
+      ? Math.floor(seed)
+      : undefined;
   const payload: Record<string, unknown> =
     tier === 'ULTRA'
       ? {
@@ -674,8 +753,9 @@ async function generateCutImageWithBfl(
           aspect_ratio: '9:16',
           safety_tolerance: 2,
           output_format: 'jpeg',
+          ...(safeSeed ? { seed: safeSeed } : {}),
           ...(rawRefB64
-            ? { image_prompt: rawRefB64, image_prompt_strength: 0.45 }
+            ? { image_prompt: rawRefB64, image_prompt_strength: 0.55 }
             : {}),
         }
       : {
@@ -684,6 +764,7 @@ async function generateCutImageWithBfl(
           height: size.height,
           safety_tolerance: 2,
           output_format: 'jpeg',
+          ...(safeSeed ? { seed: safeSeed } : {}),
         };
 
   let submitRes: Response | null = null;
@@ -785,6 +866,7 @@ async function generateCutImageWithBfl(
       prompt,
       imageStyleId,
       referenceImageBase64,
+      seed,
     );
   }
   throw new Error(
@@ -836,7 +918,9 @@ export async function POST(req: NextRequest) {
           : rawAction === 'CHARACTER_SHEET' ||
               rawAction === 'GENERATE_CHARACTER_SHEET'
             ? 'CHARACTER_SHEET'
-            : rawAction;
+            : rawAction === 'EXTRACT_CHARACTERS'
+              ? 'EXTRACT_CHARACTERS'
+              : rawAction;
 
     if (normalizedAction === 'SCENARIOS') {
       const chapterObj = (
@@ -870,6 +954,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(result);
     }
 
+    if (normalizedAction === 'EXTRACT_CHARACTERS') {
+      const chapterObj = (
+        bodyObj.chapter && typeof bodyObj.chapter === 'object'
+          ? bodyObj.chapter
+          : {}
+      ) as Record<string, unknown>;
+      const chapterTitle =
+        String(chapterObj.title ?? bodyObj.chapterTitle ?? '제1장').trim() || '제1장';
+      const chapterContent = String(
+        chapterObj.content ?? bodyObj.chapterContent ?? '',
+      ).trim();
+      const projectTitle =
+        String(bodyObj.projectTitle ?? 'N스튜디오').trim() || 'N스튜디오';
+      const extracted = await extractCharactersFromChapterWithGroq(
+        chapterTitle,
+        chapterContent,
+        projectTitle,
+      );
+      return NextResponse.json(extracted);
+    }
+
     if (normalizedAction === 'CHARACTER_SHEET') {
       const resolution: ImageResolution =
         body.resolution === '360p' ? '360p' : '720p';
@@ -885,6 +990,13 @@ export async function POST(req: NextRequest) {
         String(bodyObj.characterName ?? 'Character').trim() || 'Character';
       const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
       const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
+      const seedNum = Number(bodyObj.seed);
+      const sheetSeed = Number.isFinite(seedNum) && seedNum > 0 ? Math.floor(seedNum) : undefined;
+      const allowFaceRef = sheetType === 'faceSide' || sheetType === 'bodyBack';
+      const refB64 =
+        allowFaceRef && typeof bodyObj.referenceImageBase64 === 'string'
+          ? bodyObj.referenceImageBase64
+          : '';
       const sheetPrompt = buildCharacterSheetPrompt(
         sheetType,
         charName,
@@ -896,11 +1008,14 @@ export async function POST(req: NextRequest) {
         resolution,
         sheetPrompt,
         body.imageStyleId,
+        refB64,
+        sheetSeed,
       );
       return NextResponse.json({
         imageUrl,
         sheetType,
         usedPrompt: sheetPrompt,
+        seed: sheetSeed,
         tier,
         resolution,
       });
