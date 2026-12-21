@@ -396,7 +396,7 @@ export function StoryboardPanel({
   const [charGeneratingKey, setCharGeneratingKey] = useState<string>('');
   const [charErrorMap, setCharErrorMap] = useState<Record<string, string>>({});
   const [charHydrated, setCharHydrated] = useState<boolean>(false);
-  const [scenarioSource, setScenarioSource] = useState<'groq' | 'fallback' | ''>('');
+  const [scenarioSource, setScenarioSource] = useState<'groq' | 'gemini' | 'fallback' | ''>('');
   const [scenarioSourceDetail, setScenarioSourceDetail] = useState<string>('');
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [loadedStorageKey, setLoadedStorageKey] = useState<string>('');
@@ -919,7 +919,7 @@ export function StoryboardPanel({
       });
       const data = (await res.json()) as {
         scenarios?: StoryboardScenario[];
-        source?: 'groq' | 'fallback';
+        source?: 'groq' | 'gemini' | 'fallback';
         reason?: string;
         modelUsed?: string;
         error?: string;
@@ -937,16 +937,19 @@ export function StoryboardPanel({
       setSlotErrorMap({});
       setConfirmedCutsMap({});
       setConfirmedSlotsMap({});
-      setScenarioSource(data.source === 'groq' ? 'groq' : 'fallback');
+      const isLive = data.source === 'groq' || data.source === 'gemini';
+      setScenarioSource(isLive ? data.source! : 'fallback');
       setScenarioSourceDetail(
-        data.source === 'groq'
+        isLive
           ? data.modelUsed || effectiveScenarioTier
           : data.reason || 'fallback',
       );
       setStatusNote(
-        data.source === 'groq'
-          ? `Groq 실생성 완료 (${data.modelUsed || effectiveScenarioTier})`
-          : `폴백 시나리오 사용됨 (${data.reason || 'fallback'})`,
+        data.source === 'gemini'
+          ? `Gemini 실생성 완료 (${data.modelUsed || effectiveScenarioTier})`
+          : data.source === 'groq'
+            ? `Groq 실생성 완료 (${data.modelUsed || effectiveScenarioTier})`
+            : `폴백 시나리오 사용됨 (${data.reason || 'fallback'})`,
       );
     } catch (err) {
       setStatusNote(err instanceof Error ? err.message : '오류 발생');
@@ -1806,14 +1809,16 @@ export function StoryboardPanel({
           {scenarioSource && (
             <span
               className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[10px] font-bold ${
-                scenarioSource === 'groq'
+                scenarioSource === 'groq' || scenarioSource === 'gemini'
                   ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
                   : 'border-amber-400/60 bg-amber-500/15 text-amber-200'
               }`}
             >
-              {scenarioSource === 'groq'
-                ? `✅ Groq 실생성 (${scenarioSourceDetail})`
-                : `⚠️ 원문 폴백 (${scenarioSourceDetail})`}
+              {scenarioSource === 'gemini'
+                ? `✅ Gemini 실생성 (${scenarioSourceDetail})`
+                : scenarioSource === 'groq'
+                  ? `✅ Groq 실생성 (${scenarioSourceDetail})`
+                  : `⚠️ 원문 폴백 (${scenarioSourceDetail})`}
             </span>
           )}
           {scenarios.map((sc, idx) => (
