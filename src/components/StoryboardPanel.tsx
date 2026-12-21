@@ -152,16 +152,32 @@ function getCutSubtitleLines(cut: StoryboardCut): string[] {
     lines.push(...split);
   }
   const dir = getCutDirection(cut);
-  const fallbackPool = [dir.dialogue, dir.actionDesc, dir.sfx].filter(Boolean);
-  let fIdx = 0;
-  while (lines.length < 3 && fIdx < fallbackPool.length) {
-    const cand = fallbackPool[fIdx++];
-    if (!lines.includes(cand)) lines.push(cand);
+  const normalized: string[] = [];
+  for (const line of lines) {
+    const isMerged =
+      normalized.length >= 2 &&
+      line.includes(normalized[0].slice(0, 4)) &&
+      line.includes(normalized[1].slice(0, 4));
+    if (!isMerged && !normalized.includes(line)) {
+      normalized.push(line);
+    }
   }
-  while (lines.length < 3) {
-    lines.push(`컷 ${cut.index} · ${lines.length + 1}구간 자막`);
+  const sfxHook = dir.sfx ? `${dir.sfx.split('/')[0].trim()} — 다음 기척.` : '';
+  const independentHooks = [
+    dir.dialogue,
+    sfxHook,
+    `컷 ${cut.index} · 시선이 멈춘다.`,
+    `컷 ${cut.index} · 문 너머의 반전.`,
+  ].filter(Boolean);
+  let hIdx = 0;
+  while (normalized.length < 3 && hIdx < independentHooks.length) {
+    const cand = independentHooks[hIdx++];
+    if (!normalized.includes(cand)) normalized.push(cand);
   }
-  return lines.slice(0, 3);
+  while (normalized.length < 3) {
+    normalized.push(`컷 ${cut.index} · ${normalized.length + 1}구간 훅`);
+  }
+  return normalized.slice(0, 3);
 }
 
 function makeCutKey(
