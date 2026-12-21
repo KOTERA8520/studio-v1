@@ -176,50 +176,42 @@ const GROQ_MODEL_FALLBACK_CHAIN: Record<Tier, string[]> = {
 interface StyleProfile {
   tokens: string;
   lighting: string;
-  envCue: string;
 }
 
 const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
     match: /graphic.?novel|ink|noir|hardboiled|shadow/i,
     profile: {
-      tokens:
-        'illustrated graphic novel panel, heavy India ink brushwork, halftone dot shading, crisp contour lines, NOT a photograph, NOT 3D render',
-      lighting: 'high-contrast ink shadows with selective amber or crimson accent',
-      envCue: 'varied architectural compositions, alleys, doorways, corridors',
+      tokens: 'graphic novel illustration style, crisp black ink outlines, subtle halftone shading, hand-inked texture',
+      lighting: 'dramatic directional lighting with high contrast',
     },
   },
   {
-    match: /35mm|cinema|film|movie/i,
+    match: /35mm|cinema|film|movie|real|photo|thriller/i,
     profile: {
-      tokens:
-        '35mm cinema film still, Kodak film grain, anamorphic lens, color graded',
-      lighting: 'motivated practical lighting, natural contrast',
-      envCue: 'architectural depth, atmospheric haze',
+      tokens: '35mm cinematic film still, natural film grain, realistic textures, authentic camera optics',
+      lighting: 'motivated practical lighting, natural shadow depth',
     },
   },
   {
     match: /manhwa|webtoon|comic/i,
     profile: {
-      tokens: 'Korean webtoon illustration, clean linework, cel shading',
-      lighting: 'directional key light, crisp rim highlights',
-      envCue: 'structured backgrounds, dynamic perspective',
+      tokens: 'Korean webtoon illustration style, clean sharp linework, vibrant cel shading',
+      lighting: 'clear directional key light, crisp rim highlight',
     },
   },
   {
     match: /anime|animation/i,
     profile: {
-      tokens: 'theatrical anime key visual, refined line art',
-      lighting: 'volumetric light shafts, rich color grading',
-      envCue: 'expansive scenic framing',
+      tokens: 'modern anime illustration style, expressive clean line art, painted cel color',
+      lighting: 'balanced cinematic lighting, subtle bloom',
     },
   },
   {
     match: /water.?color|wash/i,
     profile: {
-      tokens: 'watercolor and sumi ink wash, pigment bloom, textured paper',
-      lighting: 'soft diffused daylight, tonal washes',
-      envCue: 'painterly negative space',
+      tokens: 'watercolor painting medium, translucent pigment texture on cold-press paper, soft hand-painted brushwork',
+      lighting: 'soft natural lighting faithful to the exact scene',
     },
   },
 ];
@@ -230,11 +222,10 @@ function getStyleProfile(styleId: unknown): StyleProfile {
   const hit = STYLE_PROFILES.find((entry) => entry.match.test(normalized));
   if (hit) return hit.profile;
 
-  const label = normalized || 'graphic novel editorial';
+  const label = normalized || 'Korean webtoon illustration';
   return {
-    tokens: `${label} illustrated panel, cohesive art direction, consistent palette, NOT a photograph`,
-    lighting: 'balanced dramatic lighting, clear depth separation',
-    envCue: 'environmental storytelling, spatial context',
+    tokens: `${label} visual rendering style, cohesive palette and texture`,
+    lighting: 'natural scene-appropriate lighting',
   };
 }
 
@@ -732,6 +723,81 @@ async function generateScenariosWithGroq(
   }
 }
 
+async function compileEnglishVisualPromptWithGroq(input: {
+  rawPrompt: string;
+  beatText: string;
+  actionDesc: string;
+  expressionDesc: string;
+  cameraAngle: string;
+  sceneContext: string;
+  cutIndex: number;
+  slotIndex: number;
+}): Promise<string> {
+  const groqKey = getGroqApiKey();
+  const hasKorean = /[가-힣]/.test(`${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`);
+  if (!groqKey || !hasKorean) {
+    return input.rawPrompt.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim() || 'dramatic narrative webtoon panel';
+  }
+
+  const sys = [
+    'You are an image-prompt director for BFL FLUX.',
+    'Convert the Korean story beat into ONE literal, concrete English visual prompt (35 to 65 words).',
+    'Prioritize exact setting, props, characters, physical action, facial expression, and camera framing stated in the beat (e.g. if the beat mentions a kitchen and sizzling canned ham in a frying pan, depict a kitchen stove with canned ham frying in a pan; if it mentions shattering windows, heavy rain, hugging, and running down stairs, depict those exact elements).',
+    'STRICT RULES:',
+    '1. Output ONLY English descriptive phrases. Zero Korean characters, zero quotes, zero markdown.',
+    '2. Describe ONLY what IS visible. Never write negative phrasing like "NO stairs", "avoid", "without".',
+    '3. Do NOT invent mountains, canyons, valleys, landscapes, or empty staircases unless explicitly mentioned in the beat.',
+    '4. Do NOT add art-style words (like watercolor, ink wash, anime, 35mm) — style is appended separately.',
+  ].join(' ');
+
+  const usr = [
+    `Context/Chapter: ${input.sceneContext || 'Korean drama webtoon'}`,
+    `Cut #${input.cutIndex} Panel ${input.slotIndex + 1}/3`,
+    `EXACT BEAT TO ILLUSTRATE (HIGHEST PRIORITY): ${input.beatText || input.rawPrompt}`,
+    `Action: ${input.actionDesc || '-'}`,
+    `Expression: ${input.expressionDesc || '-'}`,
+    `Camera: ${input.cameraAngle || '-'}`,
+  ].join('\n');
+
+  const models = ['llama-3.1-8b-instant', 'qwen/qwen3-32b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
+  for (const model of models) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(6000),
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          max_tokens: 220,
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: usr },
+          ],
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json().catch(() => null)) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      } | null;
+      const out = String(data?.choices?.[0]?.message?.content || '')
+        .replace(/<think>[\s\S]*?<\/think>/g, '')
+        .replace(/["'`]/g, '')
+        .replace(/[가-힣]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (out.length >= 20) return out;
+    } catch {
+      // try next model
+    }
+  }
+
+  return input.rawPrompt.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim() || 'dramatic Korean story scene';
+}
+
 async function generateCutImageWithBfl(
   tier: Tier,
   resolution: ImageResolution,
@@ -749,21 +815,13 @@ async function generateCutImageWithBfl(
       : { width: 352, height: 640 };
 
   const profile = getStyleProfile(imageStyleId);
-  const slotMatch = prompt.match(/panel\s+([1-3])\/3/i);
-  const slotNum = slotMatch ? Number(slotMatch[1]) : 0;
-  const cutMatch = prompt.match(/cut\s+#?(\d+)/i);
-  const cutNum = cutMatch ? Number(cutMatch[1]) : 1;
-  const palette =
-    CUT_PALETTE_ROTATION[(cutNum - 1) % CUT_PALETTE_ROTATION.length];
+  const strippedCore = prompt
+    .replace(/[가-힣]+/g, ' ')
+    .replace(/\|\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-  const shotDirective =
-    slotNum === 1
-      ? `establishing wide shot, ${profile.envCue}, spatial depth, distant small figures, avoid repeating identical stair-center framing`
-      : slotNum === 2
-        ? `mandatory human contact and action shot, adult gripping child's hand or pressing against wall cover, one unbroken camera frame, ${profile.lighting}, NO empty staircase-only shot, NO gutter lines`
-        : `storytelling detail insert or doorway silhouette, locked latch, blinking beacon, or shoe step on wet floor, ${profile.lighting}, NO eyes-only close-up`;
-
-  const cleanPrompt = `${prompt}, ${palette}, ${shotDirective}, ${profile.tokens}, one continuous full-bleed illustration, edge-to-edge artwork without borders or gutters, zero text, zero speech bubbles, zero captions, zero watermarks`;
+  const cleanPrompt = `${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. Single full-bleed vertical frame, edge-to-edge composition, completely free of text, letters, speech bubbles, captions, borders, or panels.`;
 
   const payload =
     tier === 'ULTRA'
@@ -950,20 +1008,40 @@ export async function POST(req: NextRequest) {
     if (normalizedAction === 'CUT_IMAGE') {
       const resolution: ImageResolution =
         body.resolution === '360p' ? '360p' : '720p';
-      const prompt = String(body.prompt || body.visualPrompt || '').trim();
-      if (!prompt) {
+      const rawPrompt = String(body.prompt || body.visualPrompt || '').trim();
+      const beatText = String(bodyObj.beatText ?? '').trim();
+      const actionDesc = String(bodyObj.actionDesc ?? '').trim();
+      const expressionDesc = String(bodyObj.expressionDesc ?? '').trim();
+      const cameraAngle = String(bodyObj.cameraAngle ?? '').trim();
+      const sceneContext = String(bodyObj.sceneContext ?? bodyObj.chapterTitle ?? '').trim();
+      const cutIndex = Number(bodyObj.cutIndex ?? 1) || 1;
+      const slotIndex = Number(bodyObj.slotIndex ?? 0) || 0;
+
+      if (!rawPrompt && !beatText) {
         return NextResponse.json(
           { error: '프롬프트가 비어 있습니다.' },
           { status: 400 },
         );
       }
+
+      const compiledPrompt = await compileEnglishVisualPromptWithGroq({
+        rawPrompt,
+        beatText,
+        actionDesc,
+        expressionDesc,
+        cameraAngle,
+        sceneContext,
+        cutIndex,
+        slotIndex,
+      });
+
       const imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
-        prompt,
+        compiledPrompt,
         body.imageStyleId,
       );
-      return NextResponse.json({ imageUrl, tier, resolution });
+      return NextResponse.json({ imageUrl, usedPrompt: compiledPrompt, tier, resolution });
     }
 
     return NextResponse.json(
