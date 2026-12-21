@@ -504,6 +504,78 @@ export function StoryboardPanel({
     }
   };
 
+  const handleGenerateFourPanelSheet = async (char?: CharacterBibleItem) => {
+    if (!char) return;
+    const busyKey = `${char.id}:4panel`;
+    setCharGeneratingKey(busyKey);
+    setCharErrorMap((prev) => ({ ...prev, [busyKey]: '' }));
+    const chapterOutfit =
+      chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
+    setStatusNote(`[${char.name}] 4분할 원장 시트 생성 중...`);
+    try {
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'CHARACTER_SHEET',
+          action: 'CHARACTER_SHEET',
+          layout: '4panel',
+          sheetType: 'faceFront',
+          characterName: char.name,
+          identityPrompt: char.identityPrompt,
+          wardrobePrompt: chapterOutfit,
+          imageStyleId: selectedStyleId,
+          tier: effectiveImageTier,
+          resolution,
+        }),
+      });
+      const data = (await res.json()) as { imageUrl?: string; error?: string };
+      if (!res.ok || !data.imageUrl) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const url = data.imageUrl;
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                sheets: {
+                  bodyFront: { ...item.sheets.bodyFront, imageUrl: url, confirmed: false },
+                  bodyBack: { ...item.sheets.bodyBack, imageUrl: url, confirmed: false },
+                  faceFront: { ...item.sheets.faceFront, imageUrl: url, confirmed: false },
+                  faceSide: { ...item.sheets.faceSide, imageUrl: url, confirmed: false },
+                },
+              },
+        ),
+      );
+      try {
+        const snap = await fetchUrlToDataUrl(url);
+        if (snap) {
+          setCharSnapshotsMap((prev) => ({
+            ...prev,
+            [char.id]: {
+              ...(prev[char.id] ?? {}),
+              bodyFront: snap,
+              bodyBack: snap,
+              faceFront: snap,
+              faceSide: snap,
+            },
+          }));
+        }
+      } catch {
+        // ignore snapshot errors
+      }
+      setStatusNote(`[${char.name}] 4분할 원장 시트 생성 완료. 검수 후 [확정]을 누르세요.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '4분할 시트 생성 실패';
+      setCharErrorMap((prev) => ({ ...prev, [busyKey]: msg }));
+      setStatusNote(`시트 오류: ${msg}`);
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
   const handleConfirmCharacterSheet = async (char: CharacterBibleItem, sheetType: CharSheetType) => {
     const url = char.sheets[sheetType]?.imageUrl || '';
     let snap = charSnapshotsMap[char.id]?.[sheetType] || '';
