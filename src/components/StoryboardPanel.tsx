@@ -1514,13 +1514,22 @@ export function StoryboardPanel({
           >
             {charPanelOpen ? '▼' : '▶'} 프로젝트 캐릭터 레지스트리 (1장~30장 공통 · {characters.length}명 · 4종 시트 선행 확정)
           </button>
-          <button
-            type="button"
-            onClick={handleAddCharacter}
-            className="rounded-md border border-indigo-500/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/30"
-          >
-            + 인물 추가
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleGenerateFourPanelSheet(characters[0])}
+              className="rounded-md border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30"
+            >
+              4분할 원장 시트 생성
+            </button>
+            <button
+              type="button"
+              onClick={handleAddCharacter}
+              className="rounded-md border border-indigo-500/60 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/30"
+            >
+              + 인물 추가
+            </button>
+          </div>
         </div>
         {charPanelOpen && (
           <div className="mt-3 space-y-3">
