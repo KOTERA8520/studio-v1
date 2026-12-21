@@ -561,6 +561,13 @@ export function StoryboardPanel({
       setScenarios(data.scenarios);
       setActiveScenarioIdx(0);
       setActiveCutIdx(0);
+      setSlotImagesMap({});
+      setSlotSnapshotsMap({});
+      setBrokenSlotMap({});
+      setSlotStatusMap({});
+      setSlotErrorMap({});
+      setConfirmedCutsMap({});
+      setConfirmedSlotsMap({});
       setScenarioSource(data.source === 'groq' ? 'groq' : 'fallback');
       setScenarioSourceDetail(
         data.source === 'groq'
@@ -760,8 +767,7 @@ export function StoryboardPanel({
       confirmedRecord?.compositeDataUrl ||
       '';
     const isBroken = Boolean(brokenSlotMap[slotKey]?.[slotIdx]);
-
-    if (isBroken) return snapUrl || liveUrl;
+    if (isBroken) return snapUrl || '';
     return snapUrl || liveUrl;
   };
 
