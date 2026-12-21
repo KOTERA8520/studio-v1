@@ -93,39 +93,81 @@ const GROQ_MODELS: Record<Tier, string> = {
   ULTRA: 'qwen/qwen3.8-27b',
 };
 
-const STYLE_PROMPT_MAP: Record<string, string> = {
-  cinematic_35mm:
-    '35mm cinema film still, natural Kodak film grain, anamorphic lens, rich color grading, shallow depth of field, dramatic lighting',
-  '35mm':
-    '35mm cinema film still, natural Kodak film grain, anamorphic lens, rich color grading, shallow depth of field, dramatic lighting',
-  manhwa:
-    'modern Korean webtoon manhwa illustration, crisp cel shading, expressive eyes, vibrant colors',
-  webtoon:
-    'modern Korean webtoon manhwa illustration, crisp cel shading, expressive eyes, vibrant colors',
-  anime:
-    'high-budget theatrical anime key visual, clean linework, atmospheric lighting',
-  noir:
-    'neo-noir moody lighting, high contrast shadows, rain reflections',
-  watercolor:
-    'delicate watercolor and ink storyboard wash, soft pigment bleed',
-};
+interface StyleProfile {
+  tokens: string;
+  lighting: string;
+  envCue: string;
+}
+
+const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
+  {
+    match: /noir|hardboiled|shadow/i,
+    profile: {
+      tokens:
+        'Korean noir webtoon art, heavy ink crosshatching, stark chiaroscuro shadows',
+      lighting: 'wet asphalt reflections, single crimson or neon rim light',
+      envCue: 'rain-slicked alleys, stairwells, silhouettes',
+    },
+  },
+  {
+    match: /35mm|cinema|film|movie/i,
+    profile: {
+      tokens:
+        '35mm cinema film still, Kodak film grain, anamorphic lens, color graded',
+      lighting: 'motivated practical lighting, natural contrast',
+      envCue: 'architectural depth, atmospheric haze',
+    },
+  },
+  {
+    match: /manhwa|webtoon|comic/i,
+    profile: {
+      tokens: 'Korean webtoon illustration, clean linework, cel shading',
+      lighting: 'directional key light, crisp rim highlights',
+      envCue: 'structured backgrounds, dynamic perspective',
+    },
+  },
+  {
+    match: /anime|animation/i,
+    profile: {
+      tokens: 'theatrical anime key visual, refined line art',
+      lighting: 'volumetric light shafts, rich color grading',
+      envCue: 'expansive scenic framing',
+    },
+  },
+  {
+    match: /water.?color|ink|wash/i,
+    profile: {
+      tokens: 'watercolor and sumi ink wash, pigment bloom, textured paper',
+      lighting: 'soft diffused daylight, tonal washes',
+      envCue: 'painterly negative space',
+    },
+  },
+];
+
+function getStyleProfile(styleId: unknown): StyleProfile {
+  const raw = String(styleId ?? '').trim();
+  const normalized = raw.toLowerCase().replace(/[_-]+/g, ' ');
+  const hit = STYLE_PROFILES.find((entry) => entry.match.test(normalized));
+  if (hit) return hit.profile;
+
+  const label = normalized || 'cinematic editorial';
+  return {
+    tokens: `${label} visual style, cohesive art direction, consistent palette`,
+    lighting: 'balanced cinematic lighting, clear depth separation',
+    envCue: 'environmental storytelling, spatial context',
+  };
+}
 
 function resolveStylePrompt(styleId: unknown): string {
-  const key = String(styleId ?? '').trim().toLowerCase();
-  if (!key) return STYLE_PROMPT_MAP.cinematic_35mm;
-  if (STYLE_PROMPT_MAP[key]) return STYLE_PROMPT_MAP[key];
-  if (key.includes('35mm') || key.includes('cinema') || key.includes('film')) {
-    return STYLE_PROMPT_MAP.cinematic_35mm;
-  }
-  if (key.includes('manhwa') || key.includes('webtoon')) {
-    return STYLE_PROMPT_MAP.manhwa;
-  }
-  return `${key.replace(/[_-]+/g, ' ')} visual style`;
+  const p = getStyleProfile(styleId);
+  return `${p.tokens}, ${p.lighting}, ${p.envCue}`;
 }
 
 function getBflApiKey(): string {
   try {
-    const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
+    const ctx = (globalThis as any)[
+      Symbol.for('__cloudflare-request-context__')
+    ];
     const cfKey = ctx?.env?.BFL_API_KEY;
     if (typeof cfKey === 'string' && cfKey.trim()) return cfKey.trim();
   } catch {
@@ -342,7 +384,10 @@ async function generateScenariosWithGroq(
       temperature: 0.7,
       response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: 'You are a Korean webtoon director. Output valid JSON only.' },
+        {
+          role: 'system',
+          content: 'You are a Korean webtoon director. Output valid JSON only.',
+        },
         { role: 'user', content: prompt },
       ],
     }),
@@ -393,7 +438,9 @@ async function generateScenariosWithGroq(
           visualPrompt: String(raw.visualPrompt || fb.visualPrompt).trim(),
           dialogue,
           actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
-          expressionDesc: String(raw.expressionDesc || fb.expressionDesc).trim(),
+          expressionDesc: String(
+            raw.expressionDesc || fb.expressionDesc,
+          ).trim(),
           cameraAngle: String(raw.cameraAngle || fb.cameraAngle).trim(),
           sfx,
           bgmMood: String(raw.bgmMood || fb.bgmMood).trim(),
@@ -432,8 +479,17 @@ async function generateCutImageWithBfl(
       ? { width: 736, height: 1312 }
       : { width: 352, height: 640 };
 
-  const styleDesc = resolveStylePrompt(imageStyleId);
-  const cleanPrompt = `${prompt}, ${styleDesc}, strictly NO text, NO speech bubbles, NO comic captions, NO subtitles, NO watermarks, clean borderless frame`;
+  const profile = getStyleProfile(imageStyleId);
+  const slotMatch = prompt.match(/panel\s+([1-3])\/3/i);
+  const slotNum = slotMatch ? Number(slotMatch[1]) : 0;
+  const shotDirective =
+    slotNum === 1
+      ? `establishing wide shot, ${profile.envCue}, full spatial depth, small distant figures, NO extreme close-up face`
+      : slotNum === 2
+        ? `medium action shot, body movement and interaction, ${profile.lighting}, NO tight face crop`
+        : `dramatic insert or silhouette shot, key prop or doorway cue, ${profile.lighting}, NO eyes-only or lips-only close-up`;
+
+  const cleanPrompt = `${prompt}, ${shotDirective}, ${profile.tokens}, single unbroken frame, NO split panels, NO collage, strictly NO text, NO speech bubbles, NO comic captions, NO subtitles, NO watermarks, clean borderless frame`;
 
   const payload =
     tier === 'ULTRA'
