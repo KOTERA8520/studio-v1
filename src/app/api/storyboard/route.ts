@@ -172,26 +172,36 @@ function getBflApiKey(): string {
   return typeof envKey === 'string' ? envKey.trim() : '';
 }
 
-function extractChapterSentences(chapterContent: string): string[] {
-  return String(chapterContent || '')
-    .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?…])\s+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 10);
+function deriveSceneAnchor(chapterTitle: string, chapterContent: string): string {
+  const text = `${chapterTitle} ${chapterContent}`.toLowerCase();
+  const cues: string[] = [];
+  if (/지하철|역|승강장|subway|metro/.test(text)) {
+    cues.push('underground subway concrete stairs, flickering fluorescent lights');
+  }
+  if (/계단|복도|난간|stair|corridor/.test(text)) {
+    cues.push('narrow concrete stairwell and metal handrail');
+  }
+  if (/경보|사이렌|비상등|siren|alarm/.test(text)) {
+    cues.push('pulsing red emergency beacon');
+  }
+  if (/비|빗물|우산|rain/.test(text)) {
+    cues.push('wet dark tiles and rain mist');
+  }
+  if (cues.length === 0) {
+    cues.push('dim underground shelter passage, emergency lighting, tense atmosphere');
+  }
+  return cues.join(', ');
 }
 
 function buildFallbackScenarios(
   chapterTitle: string,
   chapterContent: string,
 ): StoryboardScenario[] {
-  const sentences = extractChapterSentences(chapterContent);
+  const sceneAnchor = deriveSceneAnchor(chapterTitle, chapterContent);
   const snippet = (chapterContent || chapterTitle || '긴박한 현장')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 140);
-
-  const pickSentence = (idx: number, fallback: string) =>
-    sentences[idx] ? sentences[idx].slice(0, 48) : fallback;
+    .slice(0, 120);
 
   const presets: Array<{
     id: string;
@@ -207,7 +217,7 @@ function buildFallbackScenarios(
     {
       id: 'tension',
       title: '시나리오 1 · 긴장형',
-      summary: '원문의 위기 인과와 선택지를 압축해 초반 긴장감을 끌어올리는 구성',
+      summary: '현장 앵커와 위기 인과를 맞춘 긴장형 5컷 구성',
       bgm: '낮은 첼로 드론 + 타이트한 심장박동 비트',
       angles: [
         '익스트림 로우 앵글',
@@ -239,7 +249,7 @@ function buildFallbackScenarios(
       ],
       slotLines: [
         [
-          pickSentence(0, `${chapterTitle}의 정적이 깨졌다.`),
+          '공습경보가 울린 직후 계단의 정적이 깨졌다.',
           '방금 기척은 단순한 잔향이 아니야.',
           '위층 난간에서 금속 긁히는 소리가 번진다.',
         ],
@@ -268,7 +278,7 @@ function buildFallbackScenarios(
     {
       id: 'emotion',
       title: '시나리오 2 · 감정형',
-      summary: '인물의 관계·책임감·내면 갈등을 전면에 세우는 서사형 구성',
+      summary: '현장 맥락 속에서 인물의 책임과 온도를 살리는 구성',
       bgm: '서정적 피아노 + 잔잔한 스트링 패드',
       angles: [
         '와이드 롱 샷',
@@ -300,9 +310,9 @@ function buildFallbackScenarios(
       ],
       slotLines: [
         [
-          '이 폐허 속에서도 지켜야 할 약속이 있다.',
+          '경보음이 멈춘 뒤에도 지켜야 할 약속이 있다.',
           '무서웠지, 그래도 아빠가 네 옆에 있어.',
-          '어두운 복도에 두 사람의 숨결만 남는다.',
+          '어두운 계단에 두 사람의 숨결만 남는다.',
         ],
         [
           '버티는 이유가 분명해질수록 발걸음도 무거워져.',
@@ -312,10 +322,10 @@ function buildFallbackScenarios(
         [
           '그날 우리가 놓쳤던 경고의 의미를 이제야 알아.',
           '후회할 시간은 없으니 지금 할 수 있는 것만 하자.',
-          '유리창 너머로 오래된 흔적이 스쳐 지난다.',
+          '벽면 틈새로 오래된 흔적이 스쳐 지난다.',
         ],
         [
-          '네가 웃어 주니까 이 지옥 같은 밤도 견뎌져.',
+          '네가 웃어 주니까 이 밤도 견뎌져.',
           '약속을 지키기 위해서라도 여기서 쓰러질 수 없어.',
           '작은 불씨 하나가 시야를 밝힌다.',
         ],
@@ -329,7 +339,7 @@ function buildFallbackScenarios(
     {
       id: 'progression',
       title: '시나리오 3 · 전개형',
-      summary: '단서 추적·동선 전환·다음 장 복선 회수에 집중하는 구성',
+      summary: '단서 추적과 동선 전환, 복선 연결에 집중한 구성',
       bgm: '드라이브감 있는 신스 펄스 + 퍼커션',
       angles: [
         '와이드 롱 샷',
@@ -403,7 +413,7 @@ function buildFallbackScenarios(
       const subtitles = buildCutSubtitles(slotTuple, dialogue, sfx, idx + 1);
       return {
         index: idx + 1,
-        visualPrompt: `scene cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, no text, no speech bubbles`,
+        visualPrompt: `${sceneAnchor}, cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, no text, no speech bubbles`,
         dialogue,
         actionDesc,
         expressionDesc,
@@ -424,7 +434,11 @@ async function generateScenariosWithGroq(
   chapterTitle: string,
   chapterContent: string,
   projectTitle: string,
-): Promise<{ scenarios: StoryboardScenario[]; source: 'groq' | 'fallback'; reason?: string }> {
+): Promise<{
+  scenarios: StoryboardScenario[];
+  source: 'groq' | 'fallback';
+  reason?: string;
+}> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     return {
@@ -434,14 +448,16 @@ async function generateScenariosWithGroq(
     };
   }
 
+  const sceneAnchor = deriveSceneAnchor(chapterTitle, chapterContent);
   const prompt = [
     `작품명: ${projectTitle}`,
     `장 제목: ${chapterTitle}`,
+    `고정 장소/분위기 앵커(영어): ${sceneAnchor}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
     '위 장 원문을 바탕으로 웹툰 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '단순 감탄사나 5단어 내외의 맹탕 대사를 금지합니다. 원문의 사건 인과, 인물 관계, 위협 요소, 선택지가 드러나도록 5컷(기-승-전-위기-반전)을 구성하세요.',
     '각 컷의 subtitles는 정확히 3개의 독립된 자막 배열로 작성하세요: [1/3 사건·위협 제시(14~32자)], [2/3 갈등·판단·관계 대사(16~36자)], [3/3 반전·복선·다음 컷 훅(14~32자)]. 1+2 합본이나 무의미한 행동 지문은 금지합니다.',
-    'dialogue는 해당 컷을 대표하는 핵심 대사(원문 맥락 반영), visualPrompt는 영어 이미지 생성용(자막/말풍선/분할컷 금지)으로 작성하세요.',
+    'visualPrompt는 반드시 고정 장소/분위기 앵커를 포함해 영어 이미지 생성용(자막/말풍선/분할컷 금지)으로 작성하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"1/3 서사 자막"},{"text":"2/3 갈등 자막"},{"text":"3/3 반전 훅"}],"subtitleText":"1/3 서사 자막\\n2/3 갈등 자막\\n3/3 반전 훅"}]}]}',
   ].join('\n');
 
@@ -518,9 +534,14 @@ async function generateScenariosWithGroq(
           sfx,
           cIdx + 1,
         );
+        const rawPrompt = String(raw.visualPrompt || '').trim();
+        const anchoredPrompt = rawPrompt.toLowerCase().includes('subway') || rawPrompt.toLowerCase().includes('stair')
+          ? rawPrompt
+          : `${sceneAnchor}, ${rawPrompt || fb.visualPrompt}`;
+
         return {
           index: cIdx + 1,
-          visualPrompt: String(raw.visualPrompt || fb.visualPrompt).trim(),
+          visualPrompt: anchoredPrompt,
           dialogue,
           actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
           expressionDesc: String(
