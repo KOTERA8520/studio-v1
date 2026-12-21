@@ -486,10 +486,10 @@ async function generateCutImageWithBfl(
     slotNum === 1
       ? `establishing wide shot, ${profile.envCue}, full spatial depth, small distant figures, NO extreme close-up face`
       : slotNum === 2
-        ? `medium action shot, body movement and interaction, ${profile.lighting}, NO tight face crop`
+        ? `single full-bleed medium shot, one unbroken camera frame, unified staging with two characters in the same room, ${profile.lighting}, NO gutter lines, NO horizontal divider, NO tight face crop`
         : `dramatic insert or silhouette shot, key prop or doorway cue, ${profile.lighting}, NO eyes-only or lips-only close-up`;
 
-  const cleanPrompt = `${prompt}, ${shotDirective}, ${profile.tokens}, single unbroken frame, NO split panels, NO collage, strictly NO text, NO speech bubbles, NO comic captions, NO subtitles, NO watermarks, clean borderless frame`;
+  const cleanPrompt = `${prompt}, ${shotDirective}, ${profile.tokens}, one continuous full-bleed illustration, edge-to-edge artwork without borders or gutters, zero text, zero speech bubbles, zero captions, zero watermarks`;
 
   const payload =
     tier === 'ULTRA'
