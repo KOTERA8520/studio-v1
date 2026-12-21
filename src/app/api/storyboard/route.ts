@@ -97,6 +97,36 @@ const GROQ_MODELS: Record<Tier, string> = {
   ULTRA: 'qwen/qwen3.8-27b',
 };
 
+const STYLE_PROMPT_MAP: Record<string, string> = {
+  cinematic_35mm:
+    '35mm cinema film still, natural Kodak film grain, anamorphic lens, rich color grading, shallow depth of field, dramatic lighting',
+  '35mm':
+    '35mm cinema film still, natural Kodak film grain, anamorphic lens, rich color grading, shallow depth of field, dramatic lighting',
+  manhwa:
+    'modern Korean webtoon manhwa illustration, crisp cel shading, expressive eyes, vibrant colors',
+  webtoon:
+    'modern Korean webtoon manhwa illustration, crisp cel shading, expressive eyes, vibrant colors',
+  anime:
+    'high-budget theatrical anime key visual, clean linework, atmospheric lighting',
+  noir:
+    'neo-noir moody lighting, high contrast shadows, rain reflections',
+  watercolor:
+    'delicate watercolor and ink storyboard wash, soft pigment bleed',
+};
+
+function resolveStylePrompt(styleId: unknown): string {
+  const key = String(styleId ?? '').trim().toLowerCase();
+  if (!key) return STYLE_PROMPT_MAP.cinematic_35mm;
+  if (STYLE_PROMPT_MAP[key]) return STYLE_PROMPT_MAP[key];
+  if (key.includes('35mm') || key.includes('cinema') || key.includes('film')) {
+    return STYLE_PROMPT_MAP.cinematic_35mm;
+  }
+  if (key.includes('manhwa') || key.includes('webtoon')) {
+    return STYLE_PROMPT_MAP.manhwa;
+  }
+  return `${key.replace(/[_-]+/g, ' ')} visual style`;
+}
+
 function getBflApiKey(): string {
   try {
     const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
@@ -393,6 +423,7 @@ async function generateCutImageWithBfl(
   tier: Tier,
   resolution: ImageResolution,
   prompt: string,
+  imageStyleId?: string,
 ): Promise<string> {
   const apiKey = getBflApiKey();
   if (!apiKey) {
@@ -404,7 +435,9 @@ async function generateCutImageWithBfl(
       ? { width: 736, height: 1312 }
       : { width: 352, height: 640 };
 
-  const cleanPrompt = `${prompt}, clean editorial illustration, strictly NO text, NO speech bubbles, NO comic captions, NO watermarks`;
+  const styleDesc = resolveStylePrompt(imageStyleId);
+  const cleanPrompt = `${prompt}, ${styleDesc}, strictly NO text, NO speech bubbles, NO comic captions, NO subtitles, NO watermarks, clean borderless frame`;
+
   const payload =
     tier === 'ULTRA'
       ? {
@@ -421,20 +454,32 @@ async function generateCutImageWithBfl(
           output_format: 'jpeg',
         };
 
-  const submitRes = await fetch(BFL_ENDPOINTS[tier], {
-    method: 'POST',
-    headers: {
-      'x-key': apiKey,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!submitRes.ok) {
+  let submitRes: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    submitRes = await fetch(BFL_ENDPOINTS[tier], {
+      method: 'POST',
+      headers: {
+        'x-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (submitRes.ok) break;
+    if (
+      attempt < 2 &&
+      (submitRes.status === 429 || submitRes.status >= 500)
+    ) {
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+      continue;
+    }
     const errText = await submitRes.text();
     throw new Error(
       `BFL 이미지 요청 실패 (${submitRes.status}): ${errText.slice(0, 200)}`,
     );
+  }
+
+  if (!submitRes || !submitRes.ok) {
+    throw new Error('BFL 이미지 요청에 실패했습니다.');
   }
 
   const submitJson = (await submitRes.json()) as {
@@ -453,18 +498,19 @@ async function generateCutImageWithBfl(
   }
 
   const startedAt = Date.now();
-  const deadline = startedAt + 50000;
+  const deadline = startedAt + 52000;
   let transientRetries = 0;
   let lastStatus = 'Pending';
+
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 900));
+    await new Promise((r) => setTimeout(r, 950));
     const pollRes = await fetch(pollingUrl, {
       headers: { 'x-key': apiKey },
     });
     if (!pollRes.ok) {
       transientRetries += 1;
       lastStatus = `HTTP_${pollRes.status}`;
-      if (pollRes.status === 429 && transientRetries <= 3) {
+      if (pollRes.status === 429 && transientRetries <= 4) {
         await new Promise((r) => setTimeout(r, 1800));
       }
       continue;
@@ -492,7 +538,9 @@ async function generateCutImageWithBfl(
   }
 
   const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
-  throw new Error(`BFL 대기 시간 초과 (${tier}, ${elapsedSec}s, last=${lastStatus})`);
+  throw new Error(
+    `BFL 대기 시간 초과 (${tier}, ${elapsedSec}s, last=${lastStatus})`,
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -505,6 +553,8 @@ export async function POST(req: NextRequest) {
       chapterTitle?: string;
       chapterContent?: string;
       prompt?: string;
+      visualPrompt?: string;
+      imageStyleId?: string;
     };
 
     const tier: Tier =
@@ -570,14 +620,19 @@ export async function POST(req: NextRequest) {
     if (normalizedAction === 'CUT_IMAGE') {
       const resolution: ImageResolution =
         body.resolution === '360p' ? '360p' : '720p';
-      const prompt = String(body.prompt || '').trim();
+      const prompt = String(body.prompt || body.visualPrompt || '').trim();
       if (!prompt) {
         return NextResponse.json(
           { error: '프롬프트가 비어 있습니다.' },
           { status: 400 },
         );
       }
-      const imageUrl = await generateCutImageWithBfl(tier, resolution, prompt);
+      const imageUrl = await generateCutImageWithBfl(
+        tier,
+        resolution,
+        prompt,
+        body.imageStyleId,
+      );
       return NextResponse.json({ imageUrl, tier, resolution });
     }
 
