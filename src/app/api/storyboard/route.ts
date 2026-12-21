@@ -1035,11 +1035,13 @@ export async function POST(req: NextRequest) {
         slotIndex,
       });
 
+      const referenceImageBase64 = typeof bodyObj.referenceImageBase64 === 'string' ? bodyObj.referenceImageBase64 : '';
       const imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
         compiledPrompt,
         body.imageStyleId,
+        referenceImageBase64,
       );
       return NextResponse.json({ imageUrl, usedPrompt: compiledPrompt, tier, resolution });
     }
