@@ -803,6 +803,7 @@ async function generateCutImageWithBfl(
   resolution: ImageResolution,
   prompt: string,
   imageStyleId?: string,
+  referenceImageBase64?: string,
 ): Promise<string> {
   const apiKey = getBflApiKey();
   if (!apiKey) {
@@ -924,7 +925,7 @@ async function generateCutImageWithBfl(
 
   const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
   if (tier === 'FLASH') {
-    return generateCutImageWithBfl('PRO', resolution, prompt, imageStyleId);
+    return generateCutImageWithBfl('PRO', resolution, prompt, imageStyleId, referenceImageBase64);
   }
   throw new Error(
     `BFL 대기 시간 초과 (${tier}, ${elapsedSec}s, last=${lastStatus})`,
