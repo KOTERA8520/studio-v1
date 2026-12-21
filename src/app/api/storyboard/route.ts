@@ -443,8 +443,8 @@ async function generateScenariosWithGemini(
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
   ].join('\n');
 
-  const path = `v1beta/models/${encodeURIComponent(modelUsed)}:generateContent`;
-  const url = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
+  const path = `v1beta/models/${encodeURIComponent(modelUsed)}:streamGenerateContent`;
+  const url = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}&alt=sse`;
   let res: Response | null = null;
   let lastStatus = 0;
   let lastErr = '';
@@ -460,7 +460,11 @@ async function generateScenariosWithGemini(
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.' }] },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 6144,
+            responseMimeType: 'application/json',
+          },
         }),
       });
       if (res.ok) break;
@@ -482,13 +486,25 @@ async function generateScenariosWithGemini(
   }
 
   try {
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-    };
-    const rawContent = (data.candidates?.[0]?.content?.parts || [])
-      .filter((p) => typeof p.text === 'string' && p.thought !== true)
-      .map((p) => p.text)
-      .join('')
+    const sseText = await res.text();
+    let assembled = '';
+    for (const line of sseText.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payloadStr = trimmed.slice(5).trim();
+      if (!payloadStr || payloadStr === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(payloadStr) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+        };
+        for (const p of chunk.candidates?.[0]?.content?.parts || []) {
+          if (typeof p.text === 'string' && p.thought !== true) assembled += p.text;
+        }
+      } catch {
+        // ignore partial chunk
+      }
+    }
+    const rawContent = assembled
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/i, '')
       .trim();
