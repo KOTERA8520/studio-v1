@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImageStyleRadioSelector } from '@/components/ImageStyleRadioSelector';
 import {
   type ChapterInput,
@@ -36,6 +36,31 @@ interface ExtendedCutFields {
 }
 
 type SlotStatus = 'IDLE' | 'GENERATING' | 'DONE' | 'ERROR';
+
+interface ConfirmedCutRecord {
+  confirmedAt: string;
+  imageUrl?: string;
+  slotImages: [string, string, string];
+  subtitleText?: string;
+  subtitles?: CutSubtitleEntry[];
+  subtitleStyle: SubtitleStyle;
+  compositeDataUrl?: string;
+}
+
+interface PersistedWorkspaceState {
+  version: 1;
+  selectedChapterNum: number;
+  scenarioTierOverride: ScenarioTierOverride;
+  imageTierOverride: ScenarioTierOverride;
+  resolution: ImageResolution;
+  selectedStyleId: string;
+  scenarios: StoryboardScenario[];
+  activeScenarioIdx: number;
+  activeCutIdx: number;
+  activeSubtitleSlotIdx: number;
+  slotImagesMap: Record<string, [string, string, string]>;
+  confirmedCutsMap: Record<string, ConfirmedCutRecord>;
+}
 
 const FALLBACK_CHAPTERS: ChapterInput[] = [
   {
@@ -113,6 +138,15 @@ function getCutSubtitleLines(cut: StoryboardCut): string[] {
   return lines.slice(0, 3);
 }
 
+function makeCutKey(
+  projectTitle: string,
+  chapterNum: number,
+  scenarioId: string,
+  cutIndex: number,
+): string {
+  return `${projectTitle}::ch${chapterNum}::${scenarioId}::cut${cutIndex}`;
+}
+
 export function StoryboardPanel({
   projectTitle = '서바이벌 딸바보',
   globalTier,
@@ -121,6 +155,11 @@ export function StoryboardPanel({
 }: StoryboardPanelProps) {
   const chapterList =
     chapters && chapters.length > 0 ? chapters : FALLBACK_CHAPTERS;
+
+  const storageKey = useMemo(
+    () => `nstudio_storyboard_v1_${encodeURIComponent(projectTitle)}`,
+    [projectTitle],
+  );
 
   const [selectedChapterNum, setSelectedChapterNum] = useState<number>(() =>
     chapterList.some((c) => c.chapterNumber === initialChapterNumber)
@@ -147,9 +186,15 @@ export function StoryboardPanel({
   const [slotErrorMap, setSlotErrorMap] = useState<
     Record<string, [string, string, string]>
   >({});
+  const [confirmedCutsMap, setConfirmedCutsMap] = useState<
+    Record<string, ConfirmedCutRecord>
+  >({});
+
   const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [previewTitle, setPreviewTitle] = useState<string>('');
   const [previewOpen, setPreviewOpen] = useState<boolean>(false);
   const [loadingScenarios, setLoadingScenarios] = useState<boolean>(false);
+  const [hydrated, setHydrated] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>(
     '장을 선택하고 [시나리오 3안 생성]을 누르세요.',
   );
@@ -158,6 +203,164 @@ export function StoryboardPanel({
   const pendingQueue = useRef<(() => Promise<void>)[]>([]);
   const scenariosRef = useRef<StoryboardScenario[]>([]);
   scenariosRef.current = scenarios;
+
+  // 1) 새로고침 시 작업 세션 및 확정 컷 자동 복구
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedWorkspaceState;
+        if (parsed?.version === 1) {
+          if (typeof parsed.selectedChapterNum === 'number') {
+            setSelectedChapterNum(parsed.selectedChapterNum);
+          }
+          if (parsed.scenarioTierOverride) {
+            setScenarioTierOverride(parsed.scenarioTierOverride);
+          }
+          if (parsed.imageTierOverride) {
+            setImageTierOverride(parsed.imageTierOverride);
+          }
+          if (parsed.resolution) {
+            setResolution(parsed.resolution);
+          }
+          if (parsed.selectedStyleId) {
+            setSelectedStyleId(parsed.selectedStyleId);
+          }
+          if (Array.isArray(parsed.scenarios) && parsed.scenarios.length > 0) {
+            const restoredConfirmed = parsed.confirmedCutsMap ?? {};
+            const mergedScenarios = parsed.scenarios.map((sc) => ({
+              ...sc,
+              cuts: sc.cuts.map((cut) => {
+                const key = makeCutKey(
+                  projectTitle,
+                  parsed.selectedChapterNum ?? initialChapterNumber,
+                  sc.id,
+                  cut.index,
+                );
+                const conf = restoredConfirmed[key];
+                if (!conf) {
+                  return {
+                    ...cut,
+                    status: cut.status === 'GENERATING' ? 'IDLE' : cut.status,
+                  };
+                }
+                return {
+                  ...cut,
+                  imageUrl: conf.imageUrl || cut.imageUrl,
+                  subtitleText: conf.subtitleText ?? cut.subtitleText,
+                  subtitles: (conf.subtitles as any) ?? cut.subtitles,
+                  subtitleStyle: conf.subtitleStyle ?? cut.subtitleStyle,
+                  status: 'DONE',
+                };
+              }),
+            }));
+            setScenarios(mergedScenarios);
+          }
+          if (typeof parsed.activeScenarioIdx === 'number') {
+            setActiveScenarioIdx(parsed.activeScenarioIdx);
+          }
+          if (typeof parsed.activeCutIdx === 'number') {
+            setActiveCutIdx(parsed.activeCutIdx);
+          }
+          if (typeof parsed.activeSubtitleSlotIdx === 'number') {
+            setActiveSubtitleSlotIdx(parsed.activeSubtitleSlotIdx);
+          }
+          if (parsed.slotImagesMap) {
+            setSlotImagesMap(parsed.slotImagesMap);
+          }
+          if (parsed.confirmedCutsMap) {
+            setConfirmedCutsMap(parsed.confirmedCutsMap);
+          }
+          setStatusNote(
+            '이전 작업 상태와 확정된 컷을 복구했습니다. (미확정 임시 이미지는 만료/초기화될 수 있습니다.)',
+          );
+        }
+      }
+    } catch {
+      // ignore storage parse error
+    } finally {
+      setHydrated(true);
+    }
+  }, [storageKey, projectTitle, initialChapterNumber]);
+
+  // 2) 작업 중 상태 자동 저장 (초기화 방지)
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const sanitizedScenarios = scenarios.map((sc) => ({
+          ...sc,
+          cuts: sc.cuts.map((cut) => ({
+            ...cut,
+            status: cut.status === 'GENERATING' ? 'IDLE' : cut.status,
+          })),
+        }));
+
+        const payload: PersistedWorkspaceState = {
+          version: 1,
+          selectedChapterNum,
+          scenarioTierOverride,
+          imageTierOverride,
+          resolution,
+          selectedStyleId,
+          scenarios: sanitizedScenarios,
+          activeScenarioIdx,
+          activeCutIdx,
+          activeSubtitleSlotIdx,
+          slotImagesMap,
+          confirmedCutsMap,
+        };
+        window.localStorage.setItem(storageKey, JSON.stringify(payload));
+      } catch {
+        // localStorage 용량 초과 시 확정 스냅샷(compositeDataUrl) 제외하고 재시도
+        try {
+          const compactConfirmed: Record<string, ConfirmedCutRecord> = {};
+          for (const [k, v] of Object.entries(confirmedCutsMap)) {
+            compactConfirmed[k] = { ...v, compositeDataUrl: undefined };
+          }
+          const fallbackPayload: PersistedWorkspaceState = {
+            version: 1,
+            selectedChapterNum,
+            scenarioTierOverride,
+            imageTierOverride,
+            resolution,
+            selectedStyleId,
+            scenarios: scenarios.map((sc) => ({
+              ...sc,
+              cuts: sc.cuts.map((c) => ({
+                ...c,
+                status: c.status === 'GENERATING' ? 'IDLE' : c.status,
+              })),
+            })),
+            activeScenarioIdx,
+            activeCutIdx,
+            activeSubtitleSlotIdx,
+            slotImagesMap,
+            confirmedCutsMap: compactConfirmed,
+          };
+          window.localStorage.setItem(storageKey, JSON.stringify(fallbackPayload));
+        } catch {
+          // ignore
+        }
+      }
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    hydrated,
+    storageKey,
+    selectedChapterNum,
+    scenarioTierOverride,
+    imageTierOverride,
+    resolution,
+    selectedStyleId,
+    scenarios,
+    activeScenarioIdx,
+    activeCutIdx,
+    activeSubtitleSlotIdx,
+    slotImagesMap,
+    confirmedCutsMap,
+  ]);
 
   const currentChapter = useMemo(
     () =>
@@ -202,7 +405,7 @@ export function StoryboardPanel({
       setActiveScenarioIdx(0);
       setActiveCutIdx(0);
       setStatusNote(
-        '시나리오 3안 준비 완료. 원하는 박스의 [컷생성]을 누르세요.',
+        '시나리오 3안 준비 완료. 원하는 박스의 [컷생성]을 누르고 마음에 들면 [확정]하세요.',
       );
     } catch (err) {
       setStatusNote(err instanceof Error ? err.message : '오류 발생');
@@ -392,21 +595,6 @@ export function StoryboardPanel({
     setStatusNote('현재 자막 스타일을 5컷 전체에 적용했습니다.');
   };
 
-  const renderCompositeCanvas = async (
-    cut: StoryboardCut,
-    width = 720,
-    height = 1280,
-  ): Promise<HTMLCanvasElement> => {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D 컨텍스트를 생성할 수 없습니다.');
-
-    await drawCutWithSubtitle(ctx, cut, 0, width, height);
-    return canvas;
-  };
-
   const drawCutWithSubtitle = async (
     ctx: CanvasRenderingContext2D,
     cut: StoryboardCut,
@@ -491,18 +679,107 @@ export function StoryboardPanel({
     }
   };
 
-  const handleOpenPreview = async (cut: StoryboardCut) => {
-    try {
-      setStatusNote(`컷 #${cut.index} 합성 미리보기 생성 중...`);
-      const canvas = await renderCompositeCanvas(cut, 720, 1280);
-      setPreviewUrl(canvas.toDataURL('image/png'));
-      setPreviewOpen(true);
-      setStatusNote(`컷 #${cut.index} 미리보기 준비 완료.`);
-    } catch (err) {
-      setStatusNote(
-        err instanceof Error ? err.message : '미리보기 생성 실패',
-      );
+  const renderCompositeCanvas = async (
+    cut: StoryboardCut,
+    width = 720,
+    height = 1280,
+  ): Promise<HTMLCanvasElement> => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D 컨텍스트를 생성할 수 없습니다.');
+    await drawCutWithSubtitle(ctx, cut, 0, width, height);
+    return canvas;
+  };
+
+  const handleOpenLargeCompositePreview = async (
+    cut: StoryboardCut,
+    slotIdx?: number,
+  ) => {
+    if (typeof slotIdx === 'number') {
+      setActiveSubtitleSlotIdx(slotIdx);
     }
+    const slotKey = `${activeScenarioIdx}-${cut.index}`;
+    const confKey = activeScenario
+      ? makeCutKey(
+          projectTitle,
+          currentChapter.chapterNumber,
+          activeScenario.id,
+          cut.index,
+        )
+      : '';
+    const savedRecord = confKey ? confirmedCutsMap[confKey] : undefined;
+
+    try {
+      const canvas = await renderCompositeCanvas(cut, 720, 1280);
+      const url = canvas.toDataURL('image/png');
+      setPreviewUrl(url);
+      setPreviewTitle(
+        `제${currentChapter.chapterNumber}장 · 컷 #${cut.index}${
+          typeof slotIdx === 'number' ? ` (${slotIdx + 1}/3)` : ''
+        } 자막 합성 미리보기`,
+      );
+      setPreviewOpen(true);
+    } catch {
+      const fallback =
+        savedRecord?.compositeDataUrl ||
+        slotImagesMap[slotKey]?.[slotIdx ?? 0] ||
+        cut.imageUrl ||
+        '';
+      if (fallback) {
+        setPreviewUrl(fallback);
+        setPreviewTitle(`컷 #${cut.index} 원본 보기`);
+        setPreviewOpen(true);
+      } else {
+        setStatusNote(`컷 #${cut.index}에 표시할 이미지가 없습니다.`);
+      }
+    }
+  };
+
+  const handleConfirmCut = async (cut: StoryboardCut) => {
+    if (!activeScenario) return;
+    const slotKey = `${activeScenarioIdx}-${cut.index}`;
+    const slotImgs: [string, string, string] = slotImagesMap[slotKey] ?? [
+      cut.imageUrl || '',
+      cut.imageUrl || '',
+      cut.imageUrl || '',
+    ];
+    const hasAnyImg = Boolean(cut.imageUrl) || slotImgs.some(Boolean);
+    if (!hasAnyImg) {
+      setStatusNote(`컷 #${cut.index}는 생성된 이미지가 없어 확정할 수 없습니다.`);
+      return;
+    }
+
+    let compositeDataUrl: string | undefined;
+    try {
+      const canvas = await renderCompositeCanvas(cut, 540, 960);
+      compositeDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    } catch {
+      compositeDataUrl = undefined;
+    }
+
+    const key = makeCutKey(
+      projectTitle,
+      currentChapter.chapterNumber,
+      activeScenario.id,
+      cut.index,
+    );
+
+    const record: ConfirmedCutRecord = {
+      confirmedAt: new Date().toISOString(),
+      imageUrl: cut.imageUrl || slotImgs.find(Boolean) || '',
+      slotImages: slotImgs,
+      subtitleText: cut.subtitleText,
+      subtitles: (cut as StoryboardCut & ExtendedCutFields).subtitles,
+      subtitleStyle: { ...cut.subtitleStyle },
+      compositeDataUrl,
+    };
+
+    setConfirmedCutsMap((prev) => ({ ...prev, [key]: record }));
+    setStatusNote(
+      `컷 #${cut.index} 확정 완료! 새로고침해도 유지됩니다.`,
+    );
   };
 
   const handleDownloadComposite = async (cut: StoryboardCut) => {
@@ -566,7 +843,7 @@ export function StoryboardPanel({
             2단계: 웹툰 스튜디오 (제{currentChapter.chapterNumber}장)
           </h2>
           <p className="text-xs text-slate-400">
-            {projectTitle} · 시나리오 선택 후 박스별 [컷생성], 미리보기 및 PNG 합성
+            {projectTitle} · 컷 클릭 시 자막 합성 대형 보기 · 컷별 [확정] 자동 보존
           </p>
         </div>
 
@@ -590,16 +867,15 @@ export function StoryboardPanel({
               )
             }
             onClick={() =>
-              activeScenario && void handleDownloadVerticalStrip(activeScenario.cuts)
+              activeScenario &&
+              void handleDownloadVerticalStrip(activeScenario.cuts)
             }
             className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
           >
             세로 통이미지 PNG 다운로드
           </button>
           <span className="shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs font-semibold text-emerald-300">
-            {activeScenario
-              ? `${activeScenario.cuts.filter((c) => c.imageUrl).length}/5컷`
-              : '0컷'}
+            확정 {Object.keys(confirmedCutsMap).length}컷
           </span>
         </div>
       </div>
@@ -702,25 +978,57 @@ export function StoryboardPanel({
                   'IDLE',
                 ];
                 const slotErrors = slotErrorMap[slotKey] ?? ['', '', ''];
+                const confKey = makeCutKey(
+                  projectTitle,
+                  currentChapter.chapterNumber,
+                  activeScenario.id,
+                  cut.index,
+                );
+                const confirmedRecord = confirmedCutsMap[confKey];
+                const isConfirmed = Boolean(confirmedRecord);
                 const hasAnyImg =
-                  Boolean(cut.imageUrl) || slotImgs.some(Boolean);
+                  Boolean(cut.imageUrl) ||
+                  slotImgs.some(Boolean) ||
+                  Boolean(confirmedRecord?.compositeDataUrl);
 
                 return (
                   <div
                     key={cut.index}
-                    onClick={() => setActiveCutIdx(cIdx)}
+                    onClick={() => {
+                      setActiveCutIdx(cIdx);
+                      if (hasAnyImg) {
+                        void handleOpenLargeCompositePreview(cut);
+                      }
+                    }}
                     className={`flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-slate-900 transition ${
                       selected
                         ? 'border-emerald-400 ring-1 ring-emerald-400/50'
                         : 'border-slate-800'
                     }`}
                   >
+                    <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/90 px-2.5 py-1.5 text-[11px]">
+                      <span className="font-bold text-slate-200">
+                        컷 #{cut.index}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          isConfirmed
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {isConfirmed ? '확정됨' : '미확정'}
+                      </span>
+                    </div>
+
                     <div className="flex flex-col divide-y divide-slate-700 bg-slate-950">
                       {[0, 1, 2].map((slotIdx) => {
                         const slotLine = subtitleLines[slotIdx] || '';
                         const slotImgSrc =
                           slotImgs[slotIdx] ||
-                          (slotIdx === 0 ? cut.imageUrl : '');
+                          (slotIdx === 0 ? cut.imageUrl : '') ||
+                          confirmedRecord?.compositeDataUrl ||
+                          '';
                         const slotStatus = slotStatuses[slotIdx] || cut.status;
                         const slotErr = slotErrors[slotIdx] || '';
                         const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc} | no text, no speech bubbles, no captions, clean 9:16 vertical frame`;
@@ -730,7 +1038,20 @@ export function StoryboardPanel({
                             key={`${cut.index}-slot-${slotIdx}`}
                             className="flex flex-col"
                           >
-                            <div className="relative aspect-[9/5.3] w-full overflow-hidden bg-slate-950">
+                            <div
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveCutIdx(cIdx);
+                                setActiveSubtitleSlotIdx(slotIdx);
+                                if (slotImgSrc) {
+                                  void handleOpenLargeCompositePreview(
+                                    cut,
+                                    slotIdx,
+                                  );
+                                }
+                              }}
+                              className="relative aspect-[9/5.3] w-full overflow-hidden bg-slate-950"
+                            >
                               {slotImgSrc ? (
                                 <img
                                   src={slotImgSrc}
@@ -778,9 +1099,8 @@ export function StoryboardPanel({
                                           '',
                                           '',
                                         ];
-                                        const next: [string, string, string] = [
-                                          ...cur,
-                                        ] as [string, string, string];
+                                        const next: [string, string, string] =
+                                          [...cur] as [string, string, string];
                                         next[slotIdx] = '';
                                         return { ...prev, [slotKey]: next };
                                       });
@@ -1004,7 +1324,22 @@ export function StoryboardPanel({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1 border-t border-slate-800 p-2 text-[11px]">
+                    <div className="grid grid-cols-2 gap-1 border-t border-slate-800 p-2 text-[11px]">
+                      <button
+                        type="button"
+                        disabled={!hasAnyImg}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleConfirmCut(cut);
+                        }}
+                        className={`whitespace-nowrap rounded border px-1.5 py-1.5 font-bold disabled:opacity-40 ${
+                          isConfirmed
+                            ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                            : 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                        }`}
+                      >
+                        {isConfirmed ? '확정됨' : '확정'}
+                      </button>
                       <button
                         type="button"
                         disabled={cut.status === 'GENERATING'}
@@ -1021,11 +1356,11 @@ export function StoryboardPanel({
                         disabled={!hasAnyImg}
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleOpenPreview(cut);
+                          void handleOpenLargeCompositePreview(cut);
                         }}
                         className="whitespace-nowrap rounded border border-sky-500/50 bg-sky-500/15 px-1.5 py-1.5 font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
                       >
-                        미리보기
+                        큰 미리보기
                       </button>
                       <button
                         type="button"
@@ -1061,7 +1396,11 @@ export function StoryboardPanel({
 
           {activeCut ? (
             <>
-              <div className="relative mx-auto aspect-[9/16] w-44 overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
+              <div
+                onClick={() => void handleOpenLargeCompositePreview(activeCut)}
+                className="relative mx-auto aspect-[9/16] w-44 cursor-pointer overflow-hidden rounded-lg border border-slate-700 bg-slate-950"
+                title="클릭하면 자막 합성 대형 화면으로 열립니다"
+              >
                 {[0, 1, 2].map((sIdx) => {
                   const slotKey = `${activeScenarioIdx}-${activeCut.index}`;
                   const slotImgs = slotImagesMap[slotKey] ?? ['', '', ''];
@@ -1233,24 +1572,47 @@ export function StoryboardPanel({
       {previewOpen && previewUrl && (
         <div
           onClick={() => setPreviewOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] flex-col items-center gap-3 rounded-xl border border-slate-700 bg-slate-900 p-4"
+            className="flex max-h-[92vh] max-w-xl flex-col items-center gap-3 rounded-xl border border-slate-700 bg-slate-900 p-4"
           >
+            <div className="w-full text-center text-sm font-bold text-white">
+              {previewTitle || '자막 합성 미리보기'}
+            </div>
             <img
               src={previewUrl}
-              alt="합성 미리보기"
-              className="max-h-[75vh] w-auto rounded-lg"
+              alt="자막 합성 대형 미리보기"
+              className="max-h-[76vh] w-auto rounded-lg border border-slate-700"
             />
-            <button
-              type="button"
-              onClick={() => setPreviewOpen(false)}
-              className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950"
-            >
-              닫기
-            </button>
+            <div className="flex items-center gap-2">
+              {activeCut && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmCut(activeCut)}
+                    className="rounded-lg bg-amber-400 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                  >
+                    이 컷 확정
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadComposite(activeCut)}
+                    className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  >
+                    PNG 저장
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-700"
+              >
+                닫기
+              </button>
+            </div>
           </div>
         </div>
       )}
