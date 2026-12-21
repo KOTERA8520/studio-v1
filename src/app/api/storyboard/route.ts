@@ -154,6 +154,24 @@ const GROQ_MODELS: Record<Tier, string> = {
   ULTRA: 'qwen/qwen3.8-27b',
 };
 
+const GROQ_MODEL_FALLBACK_CHAIN: Record<Tier, string[]> = {
+  FLASH: [
+    'llama-3.1-8b-instant',
+    'llama-3.3-70b-versatile',
+  ],
+  PRO: [
+    'openai/gpt-oss-120b',
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+  ],
+  ULTRA: [
+    'qwen/qwen3.8-27b',
+    'qwen/qwen3-32b',
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+  ],
+};
+
 interface StyleProfile {
   tokens: string;
   lighting: string;
@@ -236,6 +254,9 @@ function getBflApiKey(): string {
 function deriveSceneAnchor(chapterTitle: string, chapterContent: string): string {
   const text = `${chapterTitle} ${chapterContent}`.toLowerCase();
   const cues: string[] = [];
+  if (/후라이팬|프라이팬|햄|통조림|요리|가스레인지|주방|기름|skillet|pan|kitchen/.test(text)) {
+    cues.push('sizzling canned ham in a frying pan on a gas stove, oil splatter, kitchen counter');
+  }
   if (/지하철|역|승강장|subway|metro/.test(text)) {
     cues.push('underground transit passage');
   }
@@ -249,9 +270,33 @@ function deriveSceneAnchor(chapterTitle: string, chapterContent: string): string
     cues.push('wet tiles and rain mist');
   }
   if (cues.length === 0) {
-    cues.push('dim underground shelter passage');
+    cues.push('narrative scene matching the current action');
   }
   return cues.join(', ');
+}
+
+function deriveVisualPromptFromLines(
+  cutIndex: number,
+  palette: string,
+  lines: string[],
+  actionDesc: string,
+  expressionDesc: string,
+  cameraAngle: string,
+  sceneAnchor: string,
+): string {
+  const joined = lines.join(' ').toLowerCase();
+  const sceneCues: string[] = [];
+  if (/후라이팬|프라이팬|햄|통조림|기름|지글|러닝셔츠/.test(joined)) {
+    sceneCues.push('close-up frying pan with sizzling canned ham and oil droplets, worn tank top');
+  }
+  if (/계단|난간|복도|문틈|비상등/.test(joined)) {
+    sceneCues.push('stairwell handrail and emergency light');
+  }
+  if (/손|잡|포옹|어깨/.test(joined)) {
+    sceneCues.push('characters gripping hands');
+  }
+  const subject = sceneCues.length > 0 ? sceneCues.join(', ') : sceneAnchor;
+  return `cut ${cutIndex}, ${palette}, ${subject}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, no text, no speech bubbles`;
 }
 
 const CUT_PALETTE_ROTATION = [
@@ -491,7 +536,15 @@ function buildFallbackScenarios(
       const palette = CUT_PALETTE_ROTATION[idx % CUT_PALETTE_ROTATION.length];
       return {
         index: idx + 1,
-        visualPrompt: `cut ${idx + 1}, ${palette}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, context: ${sceneAnchor}, no text, no speech bubbles`,
+        visualPrompt: deriveVisualPromptFromLines(
+          idx + 1,
+          palette,
+          subtitles.map((s) => s.text),
+          actionDesc,
+          expressionDesc,
+          cameraAngle,
+          sceneAnchor,
+        ),
         dialogue,
         actionDesc,
         expressionDesc,
@@ -541,33 +594,46 @@ async function generateScenariosWithGroq(
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"1/3 완결 서사"},{"text":"2/3 완결 갈등 대사"},{"text":"3/3 완결 반전 훅"}],"subtitleText":"1/3 완결 서사\\n2/3 완결 갈등 대사\\n3/3 완결 반전 훅"}]}]}',
   ].join('\n');
 
-  const modelUsed = GROQ_MODELS[tier];
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: modelUsed,
-      max_tokens: 8192,
-      temperature: 0.7,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'system',
-          content: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
-        },
-        { role: 'user', content: prompt },
-      ],
-    }),
-  });
+  const candidates = Array.from(
+    new Set([GROQ_MODELS[tier], ...(GROQ_MODEL_FALLBACK_CHAIN[tier] || [])]),
+  );
+  let modelUsed = candidates[0];
+  let res: Response | null = null;
+  let lastStatus = 0;
 
-  if (!res.ok) {
+  for (const candidateModel of candidates) {
+    modelUsed = candidateModel;
+    const attemptRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: candidateModel,
+        max_tokens: 8192,
+        temperature: 0.7,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
+          },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+    res = attemptRes;
+    if (attemptRes.ok) break;
+    lastStatus = attemptRes.status;
+    if (attemptRes.status !== 404 && attemptRes.status !== 400) break;
+  }
+
+  if (!res || !res.ok) {
     return {
       scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
       source: 'fallback',
-      reason: `GROQ_HTTP_${res.status}`,
+      reason: `GROQ_HTTP_${lastStatus || res?.status || 500}`,
     };
   }
 
