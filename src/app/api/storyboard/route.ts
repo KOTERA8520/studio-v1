@@ -401,8 +401,8 @@ async function generateCutImageWithBfl(
 
   const size =
     resolution === '720p'
-      ? { width: 720, height: 1280 }
-      : { width: 360, height: 640 };
+      ? { width: 736, height: 1312 }
+      : { width: 352, height: 640 };
 
   const payload =
     tier === 'ULTRA'
