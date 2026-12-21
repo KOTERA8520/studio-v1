@@ -885,10 +885,12 @@ export async function POST(req: NextRequest) {
         String(bodyObj.characterName ?? 'Character').trim() || 'Character';
       const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
       const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
-      const isFourPanel = String(bodyObj.layout ?? '') === '4panel';
-      const sheetPrompt = isFourPanel
-        ? buildFourPanelSheetPrompt(charName, identityPrompt, wardrobePrompt)
-        : buildCharacterSheetPrompt(sheetType, charName, identityPrompt, wardrobePrompt);
+      const sheetPrompt = buildCharacterSheetPrompt(
+        sheetType,
+        charName,
+        identityPrompt,
+        wardrobePrompt,
+      );
       const imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
