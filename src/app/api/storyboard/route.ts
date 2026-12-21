@@ -428,11 +428,9 @@ async function generateScenariosWithGemini(
     };
   }
 
-  const sceneAnchor = deriveSceneAnchor(chapterTitle, chapterContent);
   const prompt = [
     `작품명: ${projectTitle}`,
     `장 제목: ${chapterTitle}`,
-    `약한 배경 힌트(영어): ${sceneAnchor}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
     '[연출 리듬 강제 규칙 — 핑퐁 대화 & 카메라 교차]',
     '- 소설 줄거리 요약만 나열하지 말고, 각 컷의 subtitles 3줄을 반드시 역동적인 핑퐁 호흡으로 구성하세요.',
