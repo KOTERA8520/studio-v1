@@ -452,17 +452,20 @@ async function generateCutImageWithBfl(
     throw new Error('BFL 응답에 polling_url이 없습니다.');
   }
 
-  const deadline = Date.now() + 65000;
+  const startedAt = Date.now();
+  const deadline = startedAt + 50000;
   let transientRetries = 0;
+  let lastStatus = 'Pending';
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 900));
     const pollRes = await fetch(pollingUrl, {
       headers: { 'x-key': apiKey },
     });
     if (!pollRes.ok) {
       transientRetries += 1;
-      if (pollRes.status === 429 && transientRetries <= 4) {
-        await new Promise((r) => setTimeout(r, 2500));
+      lastStatus = `HTTP_${pollRes.status}`;
+      if (pollRes.status === 429 && transientRetries <= 3) {
+        await new Promise((r) => setTimeout(r, 1800));
       }
       continue;
     }
@@ -473,6 +476,7 @@ async function generateCutImageWithBfl(
       error?: string;
     };
 
+    if (pollJson.status) lastStatus = pollJson.status;
     if (pollJson.status === 'Ready' && pollJson.result?.sample) {
       return pollJson.result.sample;
     }
@@ -487,7 +491,8 @@ async function generateCutImageWithBfl(
     }
   }
 
-  throw new Error('BFL 이미지 생성 대기 시간이 초과되었습니다.');
+  const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
+  throw new Error(`BFL 대기 시간 초과 (${tier}, ${elapsedSec}s, last=${lastStatus})`);
 }
 
 export async function POST(req: NextRequest) {
