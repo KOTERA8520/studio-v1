@@ -59,6 +59,7 @@ export interface StoryboardCut {
   sfx: string;
   bgmMood: string;
   subtitles?: CutSubtitleItem[];
+  slotVisualPrompts?: [string, string, string];
   subtitleText: string;
   subtitleStyle: SubtitleStyle;
   status: CutGenerationStatus;
@@ -121,3 +122,22 @@ export const IMAGE_STYLE_OPTIONS: ImageStylePreset[] = [
   { id: 'genre_wuxia', category: '특수·장르', name: '무협·동양 판타지', description: '검기, 산수 배경, 유려한 동선', promptSuffix: 'wuxia fantasy art, flowing robes, mist mountains, dynamic martial composition' },
   { id: 'genre_3d_clay', category: '특수·장르', name: '3D 스타일라이즈드', description: '입체적인 조명과 깔끔한 렌더', promptSuffix: 'stylized 3D render, subsurface scattering, clean studio lighting, crisp silhouettes' },
 ];
+
+export type CharacterSheetType = 'bodyFront' | 'bodyBack' | 'faceFront' | 'faceSide';
+
+export interface CharacterSheetSlotState {
+  imageUrl?: string;
+  confirmed: boolean;
+  confirmedAt?: string;
+}
+
+export interface CharacterBibleEntry {
+  id: string;
+  name: string;
+  role: string;
+  identityPrompt: string;
+  defaultWardrobe: string;
+  sheets: Record<CharacterSheetType, CharacterSheetSlotState>;
+}
+
+export type ChapterWardrobeMap = Record<number, Record<string, string>>;
