@@ -406,7 +406,9 @@ async function generateScenariosWithGroq(
     '- 1/3 슬롯: 상황·위협 포착 또는 호명 대사 (16~32자).',
     '- 2/3 슬롯: 다른 인물의 즉각 응수·충돌 대사 또는 단호한 판단 (16~36자).',
     '- 3/3 슬롯: 말끊김(…), 반전, 새 위협, 다음 컷으로 미는 훅 (14~32자).',
-    '- 연속 컷의 cameraAngle은 와이드 → 역샷 클로즈업 → 오버더숄더 → 로우앵글 → 인서트 순으로 교차 배치하세요.',
+    '- 연속 컷의 cameraAngle은 반드시 순수 한국어(와이드 샷, 역샷 클로즈업, 오버더숄더 샷, 로우앵글 샷, 인서트 샷)로만 적으세요. 영문(reverseShotCloseUp 등) 금지.',
+    '- 3/3 슬롯에 "...갑자기", "...그때", "...다음 순간" 같은 상투적 시작을 금지하고 실제 사건·대사·사물 변화로 끝내세요.',
+    '- subtitles에는 "~라고 외친다/묻는다/대답한다" 같은 3인칭 설명을 빼고, 인물 대사 자체 또는 간결한 현장 묘사만 넣으세요.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
   ].join('\n');
@@ -724,19 +726,27 @@ async function generateCutImageWithBfl(
     throw new Error('BFL_API_KEY 환경변수가 설정되지 않았습니다.');
   }
 
-  const size =
-    resolution === '720p'
+  const isLandscapeSlot = prompt.includes('[LANDSCAPE_16_9]');
+  const size = isLandscapeSlot
+    ? resolution === '720p'
+      ? { width: 768, height: 448 }
+      : { width: 512, height: 320 }
+    : resolution === '720p'
       ? { width: 736, height: 1312 }
       : { width: 352, height: 640 };
 
   const profile = getStyleProfile(imageStyleId);
   const strippedCore = prompt
+    .replace(/\[LANDSCAPE_16_9\]/g, ' ')
     .replace(/[가-힣]+/g, ' ')
     .replace(/\|\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  const cleanPrompt = `${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. Single full-bleed vertical frame, edge-to-edge composition, completely free of text, letters, speech bubbles, captions, borders, or panels.`;
+  const frameCue = isLandscapeSlot
+    ? 'Single full-bleed horizontal 16:9 cinematic panel, full heads faces and hands clearly framed inside safe area'
+    : 'Single full-bleed vertical frame';
+  const cleanPrompt = `${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. ${frameCue}, edge-to-edge composition, completely free of text, letters, speech bubbles, captions, borders, or panels.`;
 
   const rawRefB64 = String(referenceImageBase64 || '')
     .replace(/^data:image\/[^;]+;base64,/, '')
@@ -750,7 +760,7 @@ async function generateCutImageWithBfl(
     tier === 'ULTRA'
       ? {
           prompt: cleanPrompt,
-          aspect_ratio: '9:16',
+          aspect_ratio: isLandscapeSlot ? '16:9' : '9:16',
           safety_tolerance: 2,
           output_format: 'jpeg',
           ...(safeSeed ? { seed: safeSeed } : {}),
@@ -1060,7 +1070,7 @@ export async function POST(req: NextRequest) {
       const imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
-        compiledPrompt,
+        `[LANDSCAPE_16_9] ${compiledPrompt}`,
         body.imageStyleId,
         referenceImageBase64,
       );
