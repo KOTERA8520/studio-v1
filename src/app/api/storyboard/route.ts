@@ -630,10 +630,11 @@ async function generateScenariosWithGroq(
   }
 
   if (!res || !res.ok) {
+    const errBody = res ? (await res.text().catch(() => '')).slice(0, 120) : '';
     return {
       scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
       source: 'fallback',
-      reason: `GROQ_HTTP_${lastStatus || res?.status || 500}`,
+      reason: `GROQ_HTTP_${lastStatus || res?.status || 500}:${modelUsed}${errBody ? `:${errBody}` : ''}`,
     };
   }
 
