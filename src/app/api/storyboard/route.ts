@@ -34,6 +34,27 @@ function buildCharacterSheetPrompt(
   return `Character turnaround reference portrait, STRICT 90-DEGREE SIDE PROFILE head and shoulders close-up of ${name}, facing right, clear forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting, zero text, zero labels.`;
 }
 
+function buildFourPanelSheetPrompt(
+  name: string,
+  identityPrompt: string,
+  wardrobePrompt: string,
+): string {
+  const idText =
+    identityPrompt.trim() ||
+    'Korean man in mid-50s, heavy 120kg stocky build, receding hairline with graying temples, tired diabetic facial puffiness';
+  const outfitText =
+    wardrobePrompt.trim() ||
+    'stained off-white ribbed tank top, dark trousers, worn sneakers';
+
+  return [
+    `4-panel comic character turnaround sheet of ${name}, separated by crisp vertical black divider lines on pure white background, zero text, zero captions.`,
+    `Panel 1 (far left, narrow): full-body front standing view with smooth featureless blank face (body proportions and silhouette only), ${idText}, wearing ${outfitText}.`,
+    `Panel 2 (second from left, narrow): full-body rear back view showing receding crown hair and back of ${outfitText}.`,
+    `Panel 3 (center-right, wide): extreme tight front close-up of the face filling the frame, exact eyes, nose, wide smile, chin folds, ${idText}.`,
+    `Panel 4 (far right, wide): tight 90-degree left-facing side profile close-up of the face, nose bridge, double chin, ear, hairline, ${idText}.`,
+  ].join(' ');
+}
+
 function stripStageDirections(text: string): string {
   return String(text || '')
     .replace(
