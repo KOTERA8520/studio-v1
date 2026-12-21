@@ -321,6 +321,8 @@ export function StoryboardPanel({
   const [previewTitle, setPreviewTitle] = useState<string>('');
   const [previewOpen, setPreviewOpen] = useState<boolean>(false);
   const [loadingScenarios, setLoadingScenarios] = useState<boolean>(false);
+  const [scenarioSource, setScenarioSource] = useState<'groq' | 'fallback' | ''>('');
+  const [scenarioSourceDetail, setScenarioSourceDetail] = useState<string>('');
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>(
     '장을 선택하고 [시나리오 3안 생성]을 누르세요.',
@@ -366,11 +368,16 @@ export function StoryboardPanel({
             const mergedSnapshots: Record<string, [string, string, string]> = {
               ...(savedSnapshots ?? {}),
             };
+            const restoredList = Array.isArray(parsed.scenarios) ? parsed.scenarios : [];
             for (const [k, rec] of Object.entries(restoredConfirmed)) {
               if (rec.slotSnapshots) {
-                const shortKey = k.split('::').slice(2).join('-').replace('scenario', '');
-                if (!mergedSnapshots[shortKey]) {
-                  mergedSnapshots[shortKey] = rec.slotSnapshots;
+                const parts = k.split('::');
+                const scId = parts[2] || '';
+                const cutToken = (parts[3] || '').replace('cut', '');
+                const scIdx = restoredList.findIndex((s) => s.id === scId);
+                const mappedKey = scIdx >= 0 && cutToken ? `${scIdx}-${cutToken}` : '';
+                if (mappedKey && !mergedSnapshots[mappedKey]) {
+                  mergedSnapshots[mappedKey] = rec.slotSnapshots;
                 }
               }
             }
@@ -545,6 +552,7 @@ export function StoryboardPanel({
         scenarios?: StoryboardScenario[];
         source?: 'groq' | 'fallback';
         reason?: string;
+        modelUsed?: string;
         error?: string;
       };
       if (!res.ok || !data.scenarios) {
@@ -553,10 +561,16 @@ export function StoryboardPanel({
       setScenarios(data.scenarios);
       setActiveScenarioIdx(0);
       setActiveCutIdx(0);
+      setScenarioSource(data.source === 'groq' ? 'groq' : 'fallback');
+      setScenarioSourceDetail(
+        data.source === 'groq'
+          ? data.modelUsed || effectiveScenarioTier
+          : data.reason || 'fallback',
+      );
       setStatusNote(
         data.source === 'groq'
-          ? 'Groq 시나리오 3안 준비 완료.'
-          : `폴백 시나리오 3안 준비 완료 (${data.reason || 'fallback'}).`,
+          ? `Groq 실생성 완료 (${data.modelUsed || effectiveScenarioTier})`
+          : `폴백 시나리오 사용됨 (${data.reason || 'fallback'})`,
       );
     } catch (err) {
       setStatusNote(err instanceof Error ? err.message : '오류 발생');
@@ -903,17 +917,36 @@ export function StoryboardPanel({
       const line = lines[sIdx] || '';
       if (line) {
         ctx.save();
-        ctx.font = `700 ${st.fontSize}px "Pretendard", "Noto Sans KR", sans-serif`;
+        const maxTextW = width - 72;
+        const baseFont = line.length > 34 ? Math.max(20, Math.round(st.fontSize * 0.74)) : line.length > 26 ? Math.max(22, Math.round(st.fontSize * 0.82)) : st.fontSize;
+        ctx.font = `700 ${baseFont}px "Pretendard", "Noto Sans KR", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const ly = barTop + captionBarHeight / 2;
-        if (st.strokeWidth > 0) {
-          ctx.lineWidth = st.strokeWidth * 2;
-          ctx.strokeStyle = st.strokeColor;
-          ctx.strokeText(line, width / 2, ly, width - 72);
+        const wrapped: string[] = [];
+        let cur = '';
+        for (const ch of line) {
+          const test = cur + ch;
+          if (cur && ctx.measureText(test).width > maxTextW) {
+            wrapped.push(cur.trim());
+            cur = ch;
+          } else {
+            cur = test;
+          }
         }
-        ctx.fillStyle = st.color;
-        ctx.fillText(line, width / 2, ly, width - 72);
+        if (cur.trim()) wrapped.push(cur.trim());
+        const finalLines = wrapped.length > 3 ? [...wrapped.slice(0, 2), `${wrapped[2].slice(0, 14)}…`] : wrapped;
+        const lh = baseFont * 1.22;
+        const startY = barTop + captionBarHeight / 2 - ((finalLines.length - 1) * lh) / 2;
+        finalLines.forEach((wl, wIdx) => {
+          const ly = startY + wIdx * lh;
+          if (st.strokeWidth > 0) {
+            ctx.lineWidth = st.strokeWidth * 2;
+            ctx.strokeStyle = st.strokeColor;
+            ctx.strokeText(wl, width / 2, ly, maxTextW);
+          }
+          ctx.fillStyle = st.color;
+          ctx.fillText(wl, width / 2, ly, maxTextW);
+        });
         ctx.restore();
       }
     }
@@ -1236,7 +1269,20 @@ export function StoryboardPanel({
       />
 
       {scenarios.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {scenarioSource && (
+            <span
+              className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[10px] font-bold ${
+                scenarioSource === 'groq'
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-400/60 bg-amber-500/15 text-amber-200'
+              }`}
+            >
+              {scenarioSource === 'groq'
+                ? `✅ Groq 실생성 (${scenarioSourceDetail})`
+                : `⚠️ 원문 폴백 (${scenarioSourceDetail})`}
+            </span>
+          )}
           {scenarios.map((sc, idx) => (
             <button
               key={sc.id}
