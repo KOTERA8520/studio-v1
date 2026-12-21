@@ -9,65 +9,61 @@ import type {
 
 export const runtime = 'edge';
 
+function normalizeIndependentSubtitleLines(
+  rawLines: string[],
+  sfx: string,
+  cutIndex: number,
+): string[] {
+  const cleaned = rawLines
+    .map((t) => String(t || '').trim())
+    .filter(Boolean);
+
+  const deduped: string[] = [];
+  for (const line of cleaned) {
+    const isMergedOfPrev =
+      deduped.length >= 2 &&
+      deduped[0].length >= 4 &&
+      deduped[1].length >= 4 &&
+      line.includes(deduped[0].slice(0, 4)) &&
+      line.includes(deduped[1].slice(0, 4));
+    if (!isMergedOfPrev && !deduped.includes(line)) {
+      deduped.push(line);
+    }
+  }
+
+  const sfxHook = sfx
+    ? `${sfx.split('/')[0].trim()} — 다음 기척.`
+    : `컷 ${cutIndex} · 다음 국면 전환.`;
+  const fallbackHooks = [
+    `${cutIndex}장면의 숨결이 멈춘다.`,
+    sfxHook,
+    '시선이 어둠 끝을 향한다.',
+  ];
+
+  let hIdx = 0;
+  while (deduped.length < 3) {
+    const cand = fallbackHooks[hIdx++] || `컷 ${cutIndex} · 여운`;
+    if (!deduped.includes(cand)) deduped.push(cand);
+  }
+  return deduped.slice(0, 3);
+}
+
 function buildCutSubtitles(
   rawSubtitles: unknown,
   dialogue: string,
   sfx: string,
   cutIndex: number,
 ): Array<{ id: string; cutIndex: number; text: string }> {
-  if (Array.isArray(rawSubtitles) && rawSubtitles.length > 0) {
-    const cleaned = rawSubtitles
-      .map((item: any, sIdx: number) => ({
-        id: String(item?.id ?? `cut-${cutIndex}-sub-${sIdx + 1}`),
-        cutIndex: Number(item?.cutIndex ?? cutIndex),
-        text: (
-          typeof item === 'string'
-            ? item
-            : String(item?.text ?? item?.subtitleText ?? '')
-        ).trim(),
-      }))
-      .filter((x) => x.text.length > 0);
-    if (cleaned.length >= 2) return cleaned.slice(0, 3);
-    if (cleaned.length === 1) {
-      const split = cleaned[0].text
-        .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
-        .map((t) => t.trim())
-        .filter(Boolean);
-      if (split.length >= 2) {
-        return split.slice(0, 3).map((text, sIdx) => ({
-          id: `cut-${cutIndex}-sub-${sIdx + 1}`,
-          cutIndex,
-          text,
-        }));
-      }
-      const extra = sfx ? [sfx.split('/')[0].trim()].filter(Boolean) : [];
-      return [cleaned[0].text, ...extra]
-        .slice(0, 2)
-        .map((text, sIdx) => ({
-          id: `cut-${cutIndex}-sub-${sIdx + 1}`,
-          cutIndex,
-          text,
-        }));
-    }
-  }
+  const rawExtracted = Array.isArray(rawSubtitles)
+    ? rawSubtitles.map((item: any) =>
+        typeof item === 'string'
+          ? item
+          : String(item?.text ?? item?.subtitleText ?? ''),
+      )
+    : String(dialogue || '').split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/);
 
-  const baseLines = String(dialogue || '')
-    .split(/\n+|\s*\/\s*|(?<=[.!?…])\s+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  if (baseLines.length >= 2) {
-    return baseLines.slice(0, 3).map((text, sIdx) => ({
-      id: `cut-${cutIndex}-sub-${sIdx + 1}`,
-      cutIndex,
-      text,
-    }));
-  }
-  const sfxBeat = sfx ? sfx.split('/')[0].trim() : '';
-  const combined = [
-    ...baseLines,
-    ...(sfxBeat && !baseLines.includes(sfxBeat) ? [sfxBeat] : []),
-  ].slice(0, 3);
-  return combined.map((text, sIdx) => ({
+  const lines = normalizeIndependentSubtitleLines(rawExtracted, sfx, cutIndex);
+  return lines.map((text, sIdx) => ({
     id: `cut-${cutIndex}-sub-${sIdx + 1}`,
     cutIndex,
     text,
@@ -157,7 +153,7 @@ function buildFallbackScenarios(
     actions: string[];
     expressions: string[];
     sfxs: string[];
-    lines: string[];
+    slotLines: Array<[string, string, string]>;
   }> = [
     {
       id: 'tension',
@@ -192,12 +188,12 @@ function buildFallbackScenarios(
         '삐— 경고음 울림',
         '쾅! 철문 개방',
       ],
-      lines: [
-        '소리가 멈췄어. 아직 완전히 지나간 게 아니야.',
-        '절대 떨어지면 안 돼. 내 손만 꼭 잡아.',
-        '저기 불빛 보여? 끝까지 가보자.',
-        '딱 5초만 버티면 문이 열린다.',
-        '이제부터가 진짜 시작이야.',
+      slotLines: [
+        ['소리가 멈췄어.', '아직 끝난 게 아니야.', '발소리가 가까워진다.'],
+        ['절대 떨어지면 안 돼.', '내 손만 꼭 잡아.', '난간 너머 그림자.'],
+        ['저기 불빛 보여?', '끝까지 가보자.', '전등이 깜빡인다.'],
+        ['딱 5초만 버텨.', '문이 곧 열린다.', '붉은 경고가 울린다.'],
+        ['이제부터가 시작이야.', '뒤돌아보지 마.', '찬 바람이 스친다.'],
       ],
     },
     {
@@ -233,12 +229,12 @@ function buildFallbackScenarios(
         '잔잔한 발걸음',
         '바람 소리 스침',
       ],
-      lines: [
-        '무서웠지. 그래도 아빠가 여기 있잖아.',
-        '우리 꼭 다시 만날 수 있을 거야.',
-        '이 순간만큼은 잊지 않으려고.',
-        '네가 웃어 주니까 살 것 같아.',
-        '가자, 우리 이야기는 끝나지 않았어.',
+      slotLines: [
+        ['무서웠지.', '아빠가 여기 있어.', '숨소리가 가라앉는다.'],
+        ['다시 만날 수 있어.', '약속할게.', '손끝이 단단해진다.'],
+        ['잊지 않으려고 해.', '창밖이 흐려진다.', '오래된 기억이 스친다.'],
+        ['네가 웃어 줘서 다행이야.', '가슴이 뛴다.', '작은 온기가 번진다.'],
+        ['가자, 끝이 아니야.', '빛을 향해 걸어.', '새벽이 열린다.'],
       ],
     },
     {
@@ -274,12 +270,12 @@ function buildFallbackScenarios(
         '윙— 전파 수신음',
         '둔탁한 진동',
       ],
-      lines: [
-        '동선이 틀어졌어. 우회 루트로 간다.',
-        '단서는 이미 이 안에 있었어.',
-        '상황이 바뀐 이상 계획도 수정해야 해.',
-        '준비됐으면 신호 맞춰 움직여.',
-        '다음 문 너머에 답이 있다.',
+      slotLines: [
+        ['동선이 틀어졌어.', '우회 루트로 간다.', '지도가 펼쳐진다.'],
+        ['단서는 이미 안에 있어.', '출구로 서둘러.', '발걸음이 빨라진다.'],
+        ['계획을 수정해야 해.', '흔적이 남아 있어.', '시선이 멈춘다.'],
+        ['신호 맞춰 움직여.', '위치 확인 완료.', '무전이 울린다.'],
+        ['문 너머에 답이 있어.', '누가 서 있는 거지?', '실루엣이 드러난다.'],
       ],
     },
   ];
@@ -289,12 +285,13 @@ function buildFallbackScenarios(
     title: preset.title,
     summary: `${preset.summary} (${snippet})`,
     cuts: Array.from({ length: 5 }, (_, idx) => {
-      const dialogue = preset.lines[idx];
+      const slotTuple = preset.slotLines[idx];
+      const dialogue = slotTuple[0];
       const actionDesc = preset.actions[idx];
       const expressionDesc = preset.expressions[idx];
       const cameraAngle = preset.angles[idx];
       const sfx = preset.sfxs[idx];
-      const subtitles = buildCutSubtitles(undefined, dialogue, sfx, idx + 1);
+      const subtitles = buildCutSubtitles(slotTuple, dialogue, sfx, idx + 1);
       return {
         index: idx + 1,
         visualPrompt: `${chapterTitle} scene cut ${idx + 1}, ${actionDesc}, ${expressionDesc}, ${cameraAngle}, dramatic lighting, no text, no speech bubbles`,
@@ -329,9 +326,9 @@ async function generateScenariosWithGroq(
     `장 제목: ${chapterTitle}`,
     `원문 요약: ${chapterContent.slice(0, 1800)}`,
     '위 장을 바탕으로 웹툰/숏폼 스토리보드 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
-    '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitles(2~3개의 짧은 호흡 자막 배열), subtitleText를 모두 채우세요.',
+    '각 시나리오는 정확히 5컷(index 1~5)을 가지며, 각 컷에 visualPrompt, dialogue, actionDesc, expressionDesc, cameraAngle, sfx, bgmMood, subtitles(정확히 3개의 독립된 짧은 자막 배열: 1/3 도입, 2/3 대응, 3/3 반전·여운 훅. 1+2 합본이나 행동 지문 금지), subtitleText를 모두 채우세요.',
     'visualPrompt는 영어 이미지 생성용(자막/말풍선 금지), 나머지 한국어 연출 멘트와 subtitles는 자연스럽고 긴박하게 작성하세요.',
-    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"자막 1줄"},{"text":"자막 2줄"}],"subtitleText":"자막 1줄\\n자막 2줄"}]}]}',
+    '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"도입"},{"text":"대응"},{"text":"훅"}],"subtitleText":"도입\\n대응\\n훅"}]}]}',
   ].join('\n');
 
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -383,11 +380,11 @@ async function generateScenariosWithGroq(
       const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
         const raw = rawCuts[cIdx] || {};
         const fb = fbSc.cuts[cIdx];
-        const dialogue = String(raw.dialogue || raw.subtitleText || fb.dialogue).trim();
+        const dialogue = String(raw.dialogue || fb.dialogue).trim();
         const sfx = String(raw.sfx || fb.sfx).trim();
         const subtitles = buildCutSubtitles(
           raw.subtitles,
-          String(raw.subtitleText || dialogue),
+          dialogue,
           sfx,
           cIdx + 1,
         );
