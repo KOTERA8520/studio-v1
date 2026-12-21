@@ -638,12 +638,19 @@ export function StoryboardPanel({
           mode: 'CUT_IMAGE',
           prompt: slotPrompt,
           visualPrompt: slotPrompt,
+          beatText: slotLine,
+          actionDesc: cut.actionDesc || '',
+          expressionDesc: cut.expressionDesc || '',
+          cameraAngle: cut.cameraAngle || '',
+          sceneContext: currentChapter.title,
+          cutIndex: cut.index,
+          slotIndex: slotIdx,
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
         }),
       });
-      const data = (await res.json()) as { imageUrl?: string; error?: string };
+      const data = (await res.json()) as { imageUrl?: string; usedPrompt?: string; error?: string };
       const url = String(data?.imageUrl ?? '');
       if (!res.ok || !url) {
         throw new Error(data?.error || `HTTP ${res.status}`);
@@ -700,7 +707,11 @@ export function StoryboardPanel({
           ),
         );
       }
-      setStatusNote(`컷 #${cut.index} · ${slotIdx + 1}/3 슬롯 생성 완료.`);
+      setStatusNote(
+        data.usedPrompt
+          ? `컷 #${cut.index} · ${slotIdx + 1}/3 완료 | 프롬프트: ${data.usedPrompt.slice(0, 90)}…`
+          : `컷 #${cut.index} · ${slotIdx + 1}/3 슬롯 생성 완료.`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '생성 실패';
       setSlotErrorMap((prev) => {
