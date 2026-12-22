@@ -458,6 +458,7 @@ interface FriendlyModalState {
   suggestedTiers: ModelTier[];
   retryAction: ((overrideTier?: ModelTier) => Promise<void> | void) | null;
   authUrl?: string | null;
+  authButtonLabel?: string | null;
 }
 
 const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
@@ -1448,18 +1449,24 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
       activeProjectIdRef.current = blank.id;
       hydrateEditorFromProject(blank);
     } finally {
-      const finalDrive = isDriveConnectedFromUrl ? true : restoredDrive;
+      const finalDrive = isMissingDriveScopeFromUrl
+        ? false
+        : isDriveConnectedFromUrl
+        ? true
+        : restoredDrive;
       setDriveConnected(finalDrive);
       driveConnectedRef.current = finalDrive;
 
       if (isMissingDriveScopeFromUrl && typeof window !== 'undefined') {
         window.history.replaceState({}, '', window.location.pathname);
         openFriendlyPopup(
-          '구글 동의 화면에서 [Google Drive 파일 확인·수정·생성·삭제] 체크박스를 선택하지 않으셔서 작품 저장·불러오기가 제한됩니다. 아래 버튼을 눌러 다시 입장하신 뒤 체크박스를 꼭 선택해 주세요!',
+          '구글 동의 화면에서 [Google Drive 파일 확인·수정·생성·삭제] 체크박스를 선택하지 않으셔서 작품 저장·불러오기가 제한됩니다. 아래 버튼을 눌러 다시 이전 화면으로 돌아가신 뒤 체크박스를 꼭 선택해 주세요!',
           'FLASH',
           undefined,
           '☑️ Google Drive 권한 체크 필요',
-          '/api/drive/auth'
+          '/api/drive/auth',
+          '',
+          '🔄 다시 이전 화면으로 돌아가기 (체크박스 선택) →'
         );
       } else if (isDriveConnectedFromUrl && typeof window !== 'undefined') {
         setDriveNotice(
@@ -1765,7 +1772,8 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     retryAction?: (overrideTier?: ModelTier) => Promise<void> | void,
     customTitle?: string,
     authUrl?: string | null,
-    detailMessage?: string
+    detailMessage?: string,
+    authButtonLabel?: string | null
   ) => {
     const busy = isBusyOrTimeoutError(rawMessage);
     setModalState({
@@ -1778,6 +1786,7 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
       suggestedTiers: busy ? getSuggestedTiersForError(tierAtError) : [],
       retryAction: retryAction || null,
       authUrl: authUrl || null,
+      authButtonLabel: authButtonLabel || null,
     });
   };
 
@@ -5043,7 +5052,7 @@ const handleGenerateNovel = async (
                   href={modalState.authUrl}
                   className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition"
                 >
-                  스튜디오 작업실 입장하기 →
+                  {modalState.authButtonLabel || '스튜디오 작업실 입장하기 →'}
                 </a>
               </div>
             )}
