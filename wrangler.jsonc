@@ -11,6 +11,13 @@
     "directory": ".vercel/output/static",
     "binding": "ASSETS"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nstudio-db",
+      "database_id": "2095b1e1-6975-4bf6-aa96-9af66385c470"
+    }
+  ],
   "vars": {
     "GOOGLE_CLIENT_ID": "605166860480-srmpe5jnp2mv070m5m0qi50e00kj22kh.apps.googleusercontent.com",
     "GOOGLE_REDIRECT_URI": "https://ai.kotera.or.kr/api/drive/callback"
