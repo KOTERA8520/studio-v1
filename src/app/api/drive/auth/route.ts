@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
 
   const rawReturnTo = req.nextUrl.searchParams.get('returnTo');
   const loginHint =
-    req.nextUrl.searchParams.get('login_hint')?.trim() || 'kotera8520@gmail.com';
+    req.nextUrl.searchParams.get('login_hint')?.trim() || '';
 
   let returnTo = `${origin}/`;
   if (rawReturnTo && isSafeReturnTo(rawReturnTo, origin)) {
@@ -99,7 +99,9 @@ export async function GET(req: NextRequest) {
   );
   authUrl.searchParams.set('access_type', 'offline');
   authUrl.searchParams.set('prompt', 'select_account consent');
-  authUrl.searchParams.set('login_hint', loginHint);
+  if (loginHint) {
+    authUrl.searchParams.set('login_hint', loginHint);
+  }
   authUrl.searchParams.set('state', state);
 
   const res = NextResponse.redirect(authUrl.toString());
