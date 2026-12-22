@@ -4669,6 +4669,17 @@ const handleGenerateNovel = async (
               projectTitle={currentProjectTitle}
               globalTier={selectedTier}
               initialChapterNumber={currentChapter}
+              onEnsChange={(nextBal, nextEarn, canUltra) => {
+                setEnsBalance(nextBal);
+                setEnsEarned(nextEarn);
+                setEnsCanUseUltra(canUltra);
+              }}
+              onNeedEnsCharge={(msg) => {
+                setIsEnsChargeOpen(true);
+                if (msg) {
+                  openFriendlyPopup(msg, selectedTier, undefined, '💎 엔스포인트 안내');
+                }
+              }}
               chapters={outlineList.map((o) => ({
                 chapterNumber: o.chapter,
                 title: `제${o.chapter}장 · ${o.title}`,
