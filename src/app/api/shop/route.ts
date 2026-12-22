@@ -1,0 +1,318 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  ENS_SHOP_PRICES,
+  ensureEnsUser,
+  getD1Database,
+  getVerifiedUserFromRequest,
+  verifyChairmanRequest,
+} from '@/lib/ensPoints';
+
+export const runtime = 'edge';
+
+interface ShopItemRow {
+  id: string;
+  category: 'novel' | 'webtoon' | 'shortform';
+  title: string;
+  author_email: string;
+  author_name: string;
+  is_completed: number;
+  chapter_no: number;
+  price_ens: number;
+  content_text: string | null;
+  vault_index: number | null;
+  drive_file_id: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const db = getD1Database(req);
+    if (!db) {
+      return NextResponse.json(
+        { success: false, error: 'D1 데이터베이스(DB) 바인딩이 연결되지 않았습니다.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const mode = String(req.nextUrl.searchParams.get('mode') || 'PUBLIC').toUpperCase();
+    const category = String(req.nextUrl.searchParams.get('category') || '').trim().toLowerCase();
+
+    if (mode === 'ADMIN') {
+      const isAdmin = await verifyChairmanRequest(req);
+      if (!isAdmin) {
+        return NextResponse.json({ success: false, error: '협회장님 인증이 필요합니다.' }, { status: 401 });
+      }
+      const res = await db
+        .prepare(
+          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, vault_index, drive_file_id, status, created_at, updated_at FROM shop_items ORDER BY created_at DESC LIMIT 100`,
+        )
+        .all<ShopItemRow>();
+      return NextResponse.json(
+        { success: true, items: res.results || [] },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const validCat = category === 'novel' || category === 'webtoon' || category === 'shortform' ? category : '';
+    const itemsRes = validCat
+      ? await db
+          .prepare(
+            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, created_at, updated_at FROM shop_items WHERE status = 'APPROVED' AND category = ? ORDER BY created_at DESC LIMIT 100`,
+          )
+          .bind(validCat)
+          .all<ShopItemRow>()
+      : await db
+          .prepare(
+            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, created_at, updated_at FROM shop_items WHERE status = 'APPROVED' ORDER BY created_at DESC LIMIT 100`,
+          )
+          .all<ShopItemRow>();
+
+    const userSession = await getVerifiedUserFromRequest(req);
+    let purchasedIds: string[] = [];
+    if (userSession) {
+      const pRes = await db
+        .prepare(`SELECT item_id FROM shop_purchases WHERE buyer_email = ?`)
+        .bind(userSession.email)
+        .all<{ item_id: string }>();
+      purchasedIds = (pRes.results || []).map((r) => r.item_id);
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        items: itemsRes.results || [],
+        purchasedIds,
+        loggedInEmail: userSession?.email || '',
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : '출판 상점 조회 오류' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const db = getD1Database(req);
+    if (!db) {
+      return NextResponse.json(
+        { success: false, error: 'D1 데이터베이스(DB) 바인딩이 연결되지 않았습니다.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const action = String(body.action || '').trim().toUpperCase();
+
+    if (action === 'ADMIN_APPROVE' || action === 'ADMIN_REJECT') {
+      const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isAdmin) {
+        return NextResponse.json({ success: false, error: '협회장님 인증이 필요합니다.' }, { status: 401 });
+      }
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      const nextStatus = action === 'ADMIN_APPROVE' ? 'APPROVED' : 'REJECTED';
+      await db
+        .prepare(`UPDATE shop_items SET status = ?, updated_at = datetime('now') WHERE id = ?`)
+        .bind(nextStatus, itemId)
+        .run();
+      return NextResponse.json({ success: true, itemId, status: nextStatus });
+    }
+
+    const userSession = await getVerifiedUserFromRequest(req);
+    if (!userSession) {
+      return NextResponse.json(
+        { success: false, error: '구글 드라이브 로그인이 필요합니다.' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'PUBLISH') {
+      if (!body.agreedRevenueSplit) {
+        return NextResponse.json(
+          { success: false, error: '수익배분 50:50 및 운영진 보관 동의가 필요합니다.' },
+          { status: 400 },
+        );
+      }
+      const rawCat = String(body.category || '').trim().toLowerCase();
+      const category: 'novel' | 'webtoon' | 'shortform' =
+        rawCat === 'webtoon' || rawCat === 'shortform' ? rawCat : 'novel';
+      const title = String(body.title || '').trim().slice(0, 80);
+      const isCompleted = body.isCompleted ? 1 : 0;
+      const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo || 1)));
+      const contentText = typeof body.contentText === 'string' ? body.contentText.trim() : '';
+
+      if (!title) {
+        return NextResponse.json({ success: false, error: '작품 제목이 필요합니다.' }, { status: 400 });
+      }
+      if (category === 'novel' && contentText.length < 50) {
+        return NextResponse.json(
+          { success: false, error: '확정된 웹소설 본문(50자 이상)이 필요합니다.' },
+          { status: 400 },
+        );
+      }
+
+      let priceEns: number = ENS_SHOP_PRICES[category];
+      if (isCompleted === 1) {
+        const customPrice = Math.trunc(Number(body.customPriceEns || 0));
+        if (!Number.isFinite(customPrice) || customPrice < 200 || customPrice % 100 !== 0) {
+          return NextResponse.json(
+            { success: false, error: '완결본 가격은 200엔스 이상, 100엔스 단위(짝수 정산)로 입력해 주세요.' },
+            { status: 400 },
+          );
+        }
+        priceEns = customPrice;
+      }
+
+      const itemId = `shop_${category}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await ensureEnsUser(db, userSession.email, userSession.nickname);
+
+      await db
+        .prepare(
+          `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+        )
+        .bind(
+          itemId,
+          category,
+          title,
+          userSession.email,
+          userSession.nickname,
+          isCompleted,
+          chapterNo,
+          priceEns,
+          contentText || null,
+        )
+        .run();
+
+      return NextResponse.json({
+        success: true,
+        itemId,
+        priceEns,
+        status: 'PENDING',
+        message: '출판 신청이 접수되었습니다. 협회장님 승인 후 상점에 즉시 노출됩니다.',
+      });
+    }
+
+    if (action === 'UNLOCK') {
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      const item = await db
+        .prepare(`SELECT * FROM shop_items WHERE id = ? AND status = 'APPROVED'`)
+        .bind(itemId)
+        .first<ShopItemRow>();
+      if (!item) {
+        return NextResponse.json({ success: false, error: '해당 작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+
+      const isAuthor = item.author_email === userSession.email;
+      const existingPurchase = await db
+        .prepare(`SELECT id FROM shop_purchases WHERE buyer_email = ? AND item_id = ?`)
+        .bind(userSession.email, itemId)
+        .first<{ id: number }>();
+
+      if (isAuthor || existingPurchase) {
+        const buyer = await ensureEnsUser(db, userSession.email, userSession.nickname);
+        return NextResponse.json({
+          success: true,
+          reRead: true,
+          paidEns: 0,
+          balanceEns: buyer.balance_ens,
+          earnedEns: buyer.earned_ens,
+          item: {
+            id: item.id,
+            category: item.category,
+            title: item.title,
+            chapterNo: item.chapter_no,
+            contentText: item.content_text,
+            driveFileId: item.drive_file_id,
+          },
+        });
+      }
+
+      await ensureEnsUser(db, userSession.email, userSession.nickname);
+      await ensureEnsUser(db, item.author_email, item.author_name);
+
+      const price = Math.trunc(item.price_ens);
+      const authorShare = Math.trunc(price / 2);
+      const platformShare = price - authorShare;
+
+      const deduct = await db
+        .prepare(
+          `UPDATE ens_users SET balance_ens = balance_ens - ?, updated_at = datetime('now') WHERE email = ? AND balance_ens >= ?`,
+        )
+        .bind(price, userSession.email, price)
+        .run();
+
+      if ((deduct.meta?.changes ?? 0) === 0) {
+        return NextResponse.json(
+          { success: false, code: 'INSUFFICIENT_ENS', error: `엔스포인트가 부족합니다. (필요: ${price.toLocaleString()}엔스)` },
+          { status: 402 },
+        );
+      }
+
+      await db
+        .prepare(
+          `INSERT INTO shop_purchases (buyer_email, item_id, paid_ens, author_share_ens, platform_share_ens) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(userSession.email, itemId, price, authorShare, platformShare)
+        .run();
+
+      await db
+        .prepare(
+          `UPDATE ens_users SET earned_ens = earned_ens + ?, updated_at = datetime('now') WHERE email = ?`,
+        )
+        .bind(authorShare, item.author_email)
+        .run();
+
+      const buyerAfter = await ensureEnsUser(db, userSession.email, userSession.nickname);
+      const authorAfter = await ensureEnsUser(db, item.author_email, item.author_name);
+
+      await db
+        .prepare(
+          `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(userSession.email, -price, buyerAfter.balance_ens, `출판상점 열람: ${item.title}`, userSession.email)
+        .run();
+
+      await db
+        .prepare(
+          `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(item.author_email, authorShare, authorAfter.balance_ens, `출판상점 수익(50%): ${item.title}`, userSession.email)
+        .run();
+
+      return NextResponse.json({
+        success: true,
+        reRead: false,
+        paidEns: price,
+        authorShareEns: authorShare,
+        balanceEns: buyerAfter.balance_ens,
+        earnedEns: buyerAfter.earned_ens,
+        item: {
+          id: item.id,
+          category: item.category,
+          title: item.title,
+          chapterNo: item.chapter_no,
+          contentText: item.content_text,
+          driveFileId: item.drive_file_id,
+        },
+      });
+    }
+
+    return NextResponse.json({ success: false, error: '지원하지 않는 action입니다.' }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : '출판 상점 처리 오류' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
