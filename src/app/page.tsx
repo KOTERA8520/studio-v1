@@ -1119,6 +1119,11 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [ensUltraMin, setEnsUltraMin] = useState(10_000);
   const [ensChargeUrl, setEnsChargeUrl] = useState('https://goo.gl/forms/EtrQ7tyV5bN0BHnh1');
   const [isEnsChargeOpen, setIsEnsChargeOpen] = useState(false);
+  const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
+  const [publishCompleted, setPublishCompleted] = useState(false);
+  const [publishCustomPrice, setPublishCustomPrice] = useState('1000');
+  const [publishSubmitting, setPublishSubmitting] = useState(false);
+  const [publishNotice, setPublishNotice] = useState('');
   const [driveNotice, setDriveNotice] = useState('');
   const [lastDriveSavedLabel, setLastDriveSavedLabel] = useState('');
   const [generatingNovelChapter, setGeneratingNovelChapter] = useState<number | null>(null);
@@ -3316,6 +3321,12 @@ const handleGenerateNovel = async (
               </div>
             )}
 
+            <a
+              href="/shop"
+              className="text-xs bg-amber-600 hover:bg-amber-500 text-slate-950 border border-amber-400/70 px-3 py-1.5 rounded font-extrabold transition"
+            >
+              🏪 출판 상점
+            </a>
             <button
               onClick={handleOpenDriveLoadModal}
               className="text-xs bg-cyan-700 hover:bg-cyan-600 text-white border border-cyan-400/50 px-3 py-1.5 rounded font-semibold transition"
@@ -4541,6 +4552,29 @@ const handleGenerateNovel = async (
                     ? `✓ 제${currentChapter}장 확정 완료`
                     : `제${currentChapter}장 확정`}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isCurrentChapterConfirmed) {
+                      openFriendlyPopup(
+                        '지금 장을 확정하셔야 이용하실 수 있습니다',
+                        selectedTier,
+                        undefined,
+                        '📤 출판하기 안내'
+                      );
+                      return;
+                    }
+                    setPublishNotice('');
+                    setIsPublishModalOpen(true);
+                  }}
+                  className={`px-3 py-1 rounded text-[11px] font-bold transition border ${
+                    isCurrentChapterConfirmed
+                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-slate-200'
+                  }`}
+                >
+                  📤 출판하기
+                </button>
               </div>
             </div>
 
@@ -5047,6 +5081,97 @@ const handleGenerateNovel = async (
         </div>
 )}
 
+      {isPublishModalOpen && (
+        <div
+          onClick={() => setIsPublishModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-amber-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-amber-300">📤 출판 상점 등록 ({currentProjectTitle})</h3>
+            <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-3 text-xs font-semibold leading-relaxed text-amber-100">
+              수익배분은 50:50이며, 안정적인 유료 열람 서비스를 위해 출판된 작품 파일은 엔스튜디오 운영진 보안 저장소에 보관·관리됩니다. 동의하시나요?
+            </p>
+            <div className="flex gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPublishCompleted(false)}
+                className={`flex-1 rounded-lg border py-2 font-bold ${!publishCompleted ? 'border-emerald-400 bg-emerald-600/20 text-emerald-200' : 'border-slate-700 bg-slate-950 text-slate-400'}`}
+              >
+                연재 등록 (80엔스 고정)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublishCompleted(true)}
+                className={`flex-1 rounded-lg border py-2 font-bold ${publishCompleted ? 'border-amber-400 bg-amber-500/20 text-amber-200' : 'border-slate-700 bg-slate-950 text-slate-400'}`}
+              >
+                완결본 (가격 직접 설정)
+              </button>
+            </div>
+            {publishCompleted && (
+              <div className="space-y-1 text-xs">
+                <label className="text-slate-300">완결본 판매가 (100엔스 단위 짝수)</label>
+                <input
+                  type="number"
+                  step={100}
+                  min={200}
+                  value={publishCustomPrice}
+                  onChange={(e) => setPublishCustomPrice(e.target.value)}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 font-bold text-amber-200"
+                />
+              </div>
+            )}
+            {publishNotice && <div className="text-xs font-semibold text-emerald-300">{publishNotice}</div>}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsPublishModalOpen(false)}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={publishSubmitting}
+                onClick={async () => {
+                  setPublishSubmitting(true);
+                  setPublishNotice('');
+                  try {
+                    const res = await fetch('/api/shop', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      credentials: 'include',
+                      body: JSON.stringify({
+                        action: 'PUBLISH',
+                        category: 'novel',
+                        title: currentProjectTitle,
+                        chapterNo: currentChapter,
+                        isCompleted: publishCompleted,
+                        customPriceEns: Number(publishCustomPrice),
+                        contentText: novelContent,
+                        agreedRevenueSplit: true,
+                      }),
+                    });
+                    const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
+                    if (!res.ok || !json.success) {
+                      setPublishNotice(json.error || '출판 등록 실패');
+                      return;
+                    }
+                    setPublishNotice(`✓ ${json.message || '출판 신청 완료'}`);
+                  } finally {
+                    setPublishSubmitting(false);
+                  }
+                }}
+                className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+              >
+                {publishSubmitting ? '등록 중...' : '동의 및 출판 등록'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <EnsChargeModal
         isOpen={isEnsChargeOpen}
         onClose={() => setIsEnsChargeOpen(false)}
