@@ -17,6 +17,8 @@ interface StoryboardPanelProps {
   globalTier: Tier;
   chapters?: ChapterInput[];
   initialChapterNumber?: number;
+  onEnsChange?: (nextBalance: number, nextEarned: number, canUseUltra: boolean) => void;
+  onNeedEnsCharge?: (msg?: string) => void;
 }
 
 interface CutSubtitleEntry {
@@ -308,7 +310,37 @@ export function StoryboardPanel({
   globalTier,
   chapters,
   initialChapterNumber = 5,
+  onEnsChange,
+  onNeedEnsCharge,
 }: StoryboardPanelProps) {
+  const consumeEnsBeforeAction = async (actionKey: string, memo: string): Promise<boolean> => {
+    try {
+      const ensRes = await fetch('/api/ens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'CONSUME', actionKey, memo }),
+      });
+      if (ensRes.status === 401) return true;
+      const ensJson = (await ensRes.json().catch(() => null)) as {
+        success?: boolean;
+        error?: string;
+        balanceEns?: number;
+        earnedEns?: number;
+        canUseUltra?: boolean;
+      } | null;
+      if (!ensRes.ok || !ensJson?.success) {
+        const errMsg = ensJson?.error || '엔스포인트가 부족합니다.';
+        setStatusNote(errMsg);
+        onNeedEnsCharge?.(errMsg);
+        return false;
+      }
+      onEnsChange?.(ensJson.balanceEns ?? 0, ensJson.earnedEns ?? 0, Boolean(ensJson.canUseUltra));
+      return true;
+    } catch {
+      return true;
+    }
+  };
   const chapterList =
     chapters && chapters.length > 0 ? chapters : FALLBACK_CHAPTERS;
 
@@ -546,6 +578,11 @@ export function StoryboardPanel({
     const refB64 = allowRef ? (overrideFaceRefB64 || charSnapshotsMap[char.id]?.faceFront || '') : '';
     setStatusNote(`[${char.name}] ${sheetType} 시트 생성 중... (시드 ${charSeed})`);
     try {
+      const allowed = await consumeEnsBeforeAction(
+        `img_${effectiveImageTier.toLowerCase()}_${resolution}`,
+        `캐릭터시트(${effectiveImageTier}/${resolution})`,
+      );
+      if (!allowed) return '';
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -904,6 +941,11 @@ export function StoryboardPanel({
     setLoadingScenarios(true);
     setStatusNote(`제${currentChapter.chapterNumber}장 시나리오 3안 생성 중...`);
     try {
+      const allowed = await consumeEnsBeforeAction(
+        `text_${effectiveScenarioTier.toLowerCase()}_meta`,
+        `시나리오3안(${effectiveScenarioTier})`,
+      );
+      if (!allowed) return;
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1014,6 +1056,19 @@ export function StoryboardPanel({
     });
 
     try {
+      const allowed = await consumeEnsBeforeAction(
+        `img_${targetTier.toLowerCase()}_${targetRes}`,
+        `웹툰컷(${targetTier}/${targetRes})`,
+      );
+      if (!allowed) {
+        setSlotStatusMap((prev) => {
+          const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+          const next: [SlotStatus, SlotStatus, SlotStatus] = [...cur] as [SlotStatus, SlotStatus, SlotStatus];
+          next[slotIdx] = 'IDLE';
+          return { ...prev, [slotKey]: next };
+        });
+        return;
+      }
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
