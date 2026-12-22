@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
     if (mode === 'ADMIN') {
       const isAdmin = await verifyChairmanRequest(req);
       if (!isAdmin) {
-        return NextResponse.json({ success: false, error: '협회장님 인증이 필요합니다.' }, { status: 401 });
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
       }
       const res = await db
         .prepare(
@@ -109,36 +109,32 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim().toUpperCase();
 
+    // 1. 관리자 권한 작업 (승인 / 반려 / 영구삭제)
     if (action === 'ADMIN_APPROVE' || action === 'ADMIN_REJECT' || action === 'ADMIN_DELETE') {
-      const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
-      if (!isAdmin) {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
         return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
       }
-      const itemId = String(body.itemId || '').trim();
-      if (!itemId) {
+      const targetItemId = String(body.itemId || '').trim();
+      if (!targetItemId) {
         return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
       }
+
       if (action === 'ADMIN_DELETE') {
-        await db.prepare(`DELETE FROM shop_items WHERE id = ?`).bind(itemId).run();
-        return NextResponse.json({ success: true, itemId, status: 'DELETED' });
+        await db.prepare(`DELETE FROM shop_items WHERE id = ?`).bind(targetItemId).run();
+        return NextResponse.json({ success: true, itemId: targetItemId, status: 'DELETED' });
       }
-      const nextStatus = action === 'ADMIN_APPROVE' ? 'APPROVED' : 'REJECTED';
-      const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
-      if (!isAdmin) {
-        return NextResponse.json({ success: false, error: '협회장님 인증이 필요합니다.' }, { status: 401 });
-      }
-      const itemId = String(body.itemId || '').trim();
-      if (!itemId) {
-        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
-      }
-      const nextStatus = action === 'ADMIN_APPROVE' ? 'APPROVED' : 'REJECTED';
+
+      const statusValue = action === 'ADMIN_APPROVE' ? 'APPROVED' : 'REJECTED';
       await db
         .prepare(`UPDATE shop_items SET status = ?, updated_at = datetime('now') WHERE id = ?`)
-        .bind(nextStatus, itemId)
+        .bind(statusValue, targetItemId)
         .run();
-      return NextResponse.json({ success: true, itemId, status: nextStatus });
+
+      return NextResponse.json({ success: true, itemId: targetItemId, status: statusValue });
     }
 
+    // 2. 로그인 유저 인증 확인
     const userSession = await getVerifiedUserFromRequest(req);
     if (!userSession) {
       return NextResponse.json(
@@ -147,6 +143,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 3. 출판 등록 (즉시 자동 승인)
     if (action === 'PUBLISH') {
       if (!body.agreedRevenueSplit) {
         return NextResponse.json(
@@ -213,6 +210,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // 4. 작품 열람 결제 (저자 본인 / 협회장 관리자 / 재열람자 0엔스 프리패스)
     if (action === 'UNLOCK') {
       const itemId = String(body.itemId || '').trim();
       if (!itemId) {
@@ -227,19 +225,21 @@ export async function POST(req: NextRequest) {
       }
 
       const isAuthor = item.author_email === userSession.email;
+      const isChairmanUser = await verifyChairmanRequest(req, String(body.passcode || ''));
       const existingPurchase = await db
         .prepare(`SELECT id FROM shop_purchases WHERE buyer_email = ? AND item_id = ?`)
         .bind(userSession.email, itemId)
         .first<{ id: number }>();
 
-      if (isAuthor || existingPurchase) {
-        const buyer = await ensureEnsUser(db, userSession.email, userSession.nickname);
+      // 저자 본인, 협회장 세션, 또는 이미 구매한 회원은 0엔스 프리패스
+      if (isAuthor || isChairmanUser || existingPurchase) {
+        const viewerUser = await ensureEnsUser(db, userSession.email, userSession.nickname);
         return NextResponse.json({
           success: true,
           reRead: true,
           paidEns: 0,
-          balanceEns: buyer.balance_ens,
-          earnedEns: buyer.earned_ens,
+          balanceEns: viewerUser.balance_ens,
+          earnedEns: viewerUser.earned_ens,
           item: {
             id: item.id,
             category: item.category,
