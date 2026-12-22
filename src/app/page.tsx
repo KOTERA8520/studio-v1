@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 import DaChatWidget from '@/components/DaChatWidget';
 import { StoryboardPanel } from '@/components/StoryboardPanel';
+import { EnsChargeModal } from '@/components/EnsChargeModal';
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const TOTAL_CHAPTERS = 30;
 const HOME_URL = 'https://ai.kotera.or.kr';
@@ -1111,6 +1112,13 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [driveUserName, setDriveUserName] = useState('');
   const [isChairman, setIsChairman] = useState(false);
   const [isDriveSyncing, setIsDriveSyncing] = useState(false);
+  const [ensEmail, setEnsEmail] = useState('');
+  const [ensBalance, setEnsBalance] = useState(0);
+  const [ensEarned, setEnsEarned] = useState(0);
+  const [ensCanUseUltra, setEnsCanUseUltra] = useState(false);
+  const [ensUltraMin, setEnsUltraMin] = useState(10_000);
+  const [ensChargeUrl, setEnsChargeUrl] = useState('https://goo.gl/forms/EtrQ7tyV5bN0BHnh1');
+  const [isEnsChargeOpen, setIsEnsChargeOpen] = useState(false);
   const [driveNotice, setDriveNotice] = useState('');
   const [lastDriveSavedLabel, setLastDriveSavedLabel] = useState('');
   const [generatingNovelChapter, setGeneratingNovelChapter] = useState<number | null>(null);
@@ -1789,6 +1797,38 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
     }
   };
 
+  const refreshEnsWallet = async () => {
+    try {
+      const res = await fetch('/api/ens', { cache: 'no-store', credentials: 'include' });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        loggedIn?: boolean;
+        email?: string;
+        balanceEns?: number;
+        earnedEns?: number;
+        canUseUltra?: boolean;
+        ultraMinBalance?: number;
+        chargeFormUrl?: string;
+      } | null;
+      if (!res.ok || !json?.success) return;
+      if (json.loggedIn) {
+        setEnsEmail(json.email || '');
+        setEnsBalance(json.balanceEns ?? 0);
+        setEnsEarned(json.earnedEns ?? 0);
+        setEnsCanUseUltra(Boolean(json.canUseUltra));
+      }
+      if (json.ultraMinBalance) setEnsUltraMin(json.ultraMinBalance);
+      if (json.chargeFormUrl) setEnsChargeUrl(json.chargeFormUrl);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    void refreshEnsWallet();
+  }, [isHydrated, driveConnected]);
+
   const handleSelectTier = (tier: ModelTier) => {
     if ((tier === 'PRO' || tier === 'ULTRA') && !canUseHighTiers) {
       openFriendlyPopup(
@@ -1797,6 +1837,16 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
         undefined,
         '🔒 스튜디오 작업실 입장 안내',
         '/api/drive/auth'
+      );
+      return;
+    }
+    if (tier === 'ULTRA' && !isChairman && !ensCanUseUltra && ensBalance < ensUltraMin) {
+      setIsEnsChargeOpen(true);
+      openFriendlyPopup(
+        '보유한 엔스 포인트가 10,000엔스(1만원) 미만이라 울트라를 이용할 수 없으니 프로 또는 플래시 모드를 이용해 주시기 바랍니다.',
+        selectedTier,
+        undefined,
+        '💎 울트라 모드 이용 조건 안내'
       );
       return;
     }
@@ -2608,6 +2658,32 @@ const handleGenerateOutline = async (
 
   const requestApi = async (step: string, payload: any, overrideTier?: ModelTier) => {
     const tierToUse = overrideTier || selectedTier;
+    const tierLower = tierToUse.toLowerCase();
+    if (driveConnected && ensEmail) {
+      const ensActionKey =
+        step === 'NOVEL' ? `text_${tierLower}_chapter` : `text_${tierLower}_meta`;
+      const ensRes = await fetch('/api/ens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'CONSUME', actionKey: ensActionKey, memo: `${step}(${tierToUse})` }),
+      });
+      const ensJson = (await ensRes.json().catch(() => null)) as {
+        success?: boolean;
+        code?: string;
+        error?: string;
+        balanceEns?: number;
+        earnedEns?: number;
+        canUseUltra?: boolean;
+      } | null;
+      if (!ensRes.ok || !ensJson?.success) {
+        setIsEnsChargeOpen(true);
+        throw new Error(ensJson?.error || '엔스포인트가 부족합니다.');
+      }
+      setEnsBalance(ensJson.balanceEns ?? ensBalance);
+      setEnsEarned(ensJson.earnedEns ?? ensEarned);
+      setEnsCanUseUltra(Boolean(ensJson.canUseUltra));
+    }
     const novelSteps = new Set([
       'OUTLINE',
       'WORLD_CHAR_PACKAGES',
@@ -3171,7 +3247,7 @@ const handleGenerateNovel = async (
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col font-sans">
-      <header className="border-b border-slate-800 bg-[#121824] px-4 sm:px-6 py-3 flex flex-col gap-2.5">
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#121824]/95 backdrop-blur px-4 sm:px-6 py-3 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center space-x-3 flex-wrap gap-y-2">
             <a
@@ -3220,6 +3296,20 @@ const handleGenerateNovel = async (
               </a>
             )}
 
+            <button
+              type="button"
+              onClick={() => setIsEnsChargeOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-amber-500/70 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-amber-200 shadow transition hover:bg-amber-950/50"
+              title="클릭하여 엔스포인트 잔액 상세 및 충전 신청"
+            >
+              <span>💎</span>
+              <span className="font-mono text-emerald-300">
+                {driveConnected ? `${ensBalance.toLocaleString()}엔스` : '로그인 연동'}
+              </span>
+              <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+                충전
+              </span>
+            </button>
             {userGradeInfo.badgeText && (
               <div className="px-2.5 py-1.5 rounded bg-amber-950/60 border border-amber-600/60 text-amber-200 font-bold text-xs">
                 {userGradeInfo.badgeText}
@@ -4946,6 +5036,20 @@ const handleGenerateNovel = async (
         </div>
 )}
 
+      <EnsChargeModal
+        isOpen={isEnsChargeOpen}
+        onClose={() => setIsEnsChargeOpen(false)}
+        email={ensEmail}
+        balanceEns={ensBalance}
+        earnedEns={ensEarned}
+        ultraMinBalance={ensUltraMin}
+        chargeFormUrl={ensChargeUrl}
+        onConverted={(nextBal, nextEarn) => {
+          setEnsBalance(nextBal);
+          setEnsEarned(nextEarn);
+          setEnsCanUseUltra(nextBal >= ensUltraMin);
+        }}
+      />
       <DaChatWidget
         daTitle={userGradeInfo.daTitle}
         isChairman={isChairman}
