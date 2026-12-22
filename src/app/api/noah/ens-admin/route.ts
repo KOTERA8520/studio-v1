@@ -1,0 +1,133 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  adjustEnsBalance,
+  getD1Database,
+  verifyChairmanRequest,
+  type EnsPointLogRow,
+  type EnsUserRow,
+} from '@/lib/ensPoints';
+
+export const runtime = 'edge';
+
+export async function GET(req: NextRequest) {
+  try {
+    const isAdmin = await verifyChairmanRequest(req);
+    if (!isAdmin) {
+      return NextResponse.json(
+        { success: false, error: '협회장님 인증이 필요합니다.' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const db = getD1Database(req);
+    if (!db) {
+      return NextResponse.json(
+        { success: false, error: 'D1 데이터베이스(DB) 바인딩이 연결되지 않았습니다.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const q = String(req.nextUrl.searchParams.get('q') || '').trim().toLowerCase();
+    const detailEmail = String(req.nextUrl.searchParams.get('detailEmail') || '').trim().toLowerCase();
+
+    const usersRes = q
+      ? await db
+          .prepare(
+            `SELECT email, nickname, balance_ens, earned_ens, created_at, updated_at FROM ens_users WHERE email LIKE ? ORDER BY updated_at DESC LIMIT 30`,
+          )
+          .bind(`%${q}%`)
+          .all<EnsUserRow>()
+      : await db
+          .prepare(
+            `SELECT email, nickname, balance_ens, earned_ens, created_at, updated_at FROM ens_users ORDER BY updated_at DESC LIMIT 30`,
+          )
+          .all<EnsUserRow>();
+
+    let logs: EnsPointLogRow[] = [];
+    if (detailEmail) {
+      const logRes = await db
+        .prepare(
+          `SELECT id, email, delta_ens, balance_after, reason, actor_email, created_at FROM ens_point_logs WHERE email = ? ORDER BY id DESC LIMIT 30`,
+        )
+        .bind(detailEmail)
+        .all<EnsPointLogRow>();
+      logs = logRes.results || [];
+    }
+
+    return NextResponse.json(
+      { success: true, users: usersRes.results || [], logs },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : '관리자 조회 오류' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
+    if (!isAdmin) {
+      return NextResponse.json(
+        { success: false, error: '협회장님 인증이 필요합니다.' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const db = getD1Database(req);
+    if (!db) {
+      return NextResponse.json(
+        { success: false, error: 'D1 데이터베이스(DB) 바인딩이 연결되지 않았습니다.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const email = String(body.email || '').trim().toLowerCase();
+    const deltaEns = Math.trunc(Number(body.deltaEns));
+    const reasonInput = String(body.reason || '').trim();
+    const defaultReason = deltaEns >= 0 ? '협회장님 수동 충전' : '협회장님 수동 차감(환불/정정)';
+    const reason = reasonInput || defaultReason;
+
+    if (!email || !email.includes('@')) {
+      return NextResponse.json(
+        { success: false, error: '충전/차감 대상 구글 이메일을 입력해 주세요.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (!Number.isFinite(deltaEns) || deltaEns === 0) {
+      return NextResponse.json(
+        { success: false, error: '0이 아닌 정수 엔스 금액(예: 10000 또는 -5000)을 입력해 주세요.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const result = await adjustEnsBalance(db, email, deltaEns, reason, 'CHAIRMAN');
+    if (!result.ok || !result.user) {
+      return NextResponse.json(
+        { success: false, error: result.error || '포인트 조정에 실패했습니다.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const logRes = await db
+      .prepare(
+        `SELECT id, email, delta_ens, balance_after, reason, actor_email, created_at FROM ens_point_logs WHERE email = ? ORDER BY id DESC LIMIT 30`,
+      )
+      .bind(email)
+      .all<EnsPointLogRow>();
+
+    return NextResponse.json(
+      { success: true, user: result.user, logs: logRes.results || [] },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : '관리자 포인트 조정 오류' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
