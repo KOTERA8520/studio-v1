@@ -307,8 +307,16 @@ export default function PublishingShopPage() {
             ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
                 {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
-                <div className="max-h-[60vh] overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200">
-                  {unlocked.contentText || '등록된 본문 파일이 준비 중입니다.'}
+                <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200">
+                  {unlocked.contentText?.startsWith('{') ? (
+                    <div className="space-y-2">
+                      {JSON.parse(unlocked.contentText).cuts.map((c: any, i: number) => (
+                        <img key={i} src={c.imageUrl} alt={`컷 ${i + 1}`} className="w-full rounded" />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap">{unlocked.contentText || '등록된 본문 파일이 준비 중입니다.'}</div>
+                  )}
                 </div>
               </div>
             )}
