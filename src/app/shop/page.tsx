@@ -48,6 +48,7 @@ export default function PublishingShopPage() {
   const [items, setItems] = useState<ShopItem[]>([]);
   const [purchasedIds, setPurchasedIds] = useState<string[]>([]);
   const [loggedInEmail, setLoggedInEmail] = useState('');
+  const [isChairman, setIsChairman] = useState(false);
   const [balanceEns, setBalanceEns] = useState(0);
   const [loading, setLoading] = useState(true);
   const [selectedItem, setSelectedItem] = useState<ShopItem | null>(null);
@@ -73,6 +74,7 @@ export default function PublishingShopPage() {
         setItems(shopJson.items || []);
         setPurchasedIds(shopJson.purchasedIds || []);
         setLoggedInEmail(shopJson.loggedInEmail || '');
+        setIsChairman(Boolean(shopJson.isChairman));
       }
       const ensJson = (await ensRes.json().catch(() => ({}))) as {
         success?: boolean;
@@ -206,11 +208,15 @@ export default function PublishingShopPage() {
                       <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}>
                         {meta.label} · {item.is_completed ? '완결본' : `제${item.chapter_no}장`}
                       </span>
-                      {owned && (
+                      {isChairman ? (
+                        <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-extrabold">
+                          👑 검수
+                        </span>
+                      ) : owned ? (
                         <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-bold text-white">
                           보유
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <div className="my-auto px-2 text-center font-serif text-lg font-extrabold leading-snug text-white drop-shadow">
                       {item.title}
@@ -266,7 +272,9 @@ export default function PublishingShopPage() {
             {!unlocked ? (
               <div className="space-y-4 py-6 text-center">
                 <p className="text-xs text-slate-300">
-                  상세 페이지 입장은 무료입니다. 아래 버튼을 누르셔야 열람권 결제가 진행되며 본문이 공개됩니다.
+                  {isChairman
+                    ? '👑 협회장님(총감독) 전용 관리자 프리패스 권한으로 엔스 차감 없이 본문이 즉시 공개됩니다.'
+                    : '상세 페이지 입장은 무료입니다. 아래 버튼을 누르셔야 열람권 결제가 진행되며 본문이 공개됩니다.'}
                 </p>
                 {notice && <div className="text-xs font-semibold text-rose-400">{notice}</div>}
                 <button
@@ -276,10 +284,12 @@ export default function PublishingShopPage() {
                   className="rounded-xl bg-emerald-500 px-6 py-3 text-sm font-extrabold text-slate-950 shadow-lg hover:bg-emerald-400 disabled:opacity-50"
                 >
                   {unlocking
-                    ? '결제 확인 중...'
-                    : selectedItem.author_email === loggedInEmail || purchasedIds.includes(selectedItem.id)
-                      ? '무료 재열람하기 (0엔스)'
-                      : `열람하기 · ${selectedItem.price_ens.toLocaleString()}엔스 결제`}
+                    ? '열람 확인 중...'
+                    : isChairman
+                      ? '👑 관리자 무료 검수 열람 (0엔스)'
+                      : selectedItem.author_email === loggedInEmail || purchasedIds.includes(selectedItem.id)
+                        ? '무료 재열람하기 (0엔스)'
+                        : `열람하기 · ${selectedItem.price_ens.toLocaleString()}엔스 결제`}
                 </button>
               </div>
             ) : (
