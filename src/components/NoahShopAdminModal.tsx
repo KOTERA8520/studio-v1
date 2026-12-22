@@ -57,7 +57,8 @@ export default function NoahShopAdminModal({
 
   if (!isOpen) return null;
 
-  const handleDecision = async (itemId: string, decision: 'ADMIN_APPROVE' | 'ADMIN_REJECT') => {
+  const handleDecision = async (itemId: string, decision: 'ADMIN_APPROVE' | 'ADMIN_REJECT' | 'ADMIN_DELETE') => {
+    if (decision === 'ADMIN_DELETE' && !window.confirm('해당 작품을 상점에서 영구 삭제하시겠습니까?')) return;
     const res = await fetch('/api/shop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -116,17 +117,10 @@ export default function NoahShopAdminModal({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void handleDecision(item.id, 'ADMIN_APPROVE')}
-                    className="rounded bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500"
+                    onClick={() => void handleDecision(item.id, 'ADMIN_DELETE')}
+                    className="rounded bg-rose-600 px-3 py-1 font-bold text-white hover:bg-rose-500"
                   >
-                    승인
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDecision(item.id, 'ADMIN_REJECT')}
-                    className="rounded bg-rose-900 px-3 py-1 font-bold text-rose-100 hover:bg-rose-800"
-                  >
-                    반려
+                    상점 영구 삭제
                   </button>
                 </div>
               </div>
