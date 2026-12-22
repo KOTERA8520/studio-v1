@@ -864,10 +864,10 @@ export async function POST(req: NextRequest) {
 
     if (step === 'NOVEL') {
       const chNum = Number(payload.chapterNumber || 1);
-      const text = await callGeminiTextWithPool({
-        apiKeys,
+      const chainResult = await runTierChain({
         tier,
-        model: modelUsed,
+        geminiKeys: apiKeys,
+        groqKeys,
         maxOutputTokens: NOVEL_TOKEN_LIMITS[tier],
         jsonMode: false,
         systemPrompt:
@@ -893,12 +893,16 @@ export async function POST(req: NextRequest) {
           .filter(Boolean)
           .join('\n\n'),
       });
+      modelUsed = chainResult.modelUsed;
 
       return NextResponse.json({
         success: true,
         tier,
-        modelUsed,
-        data: { content: text },
+        modelUsed: chainResult.modelUsed,
+        providerUsed: chainResult.providerUsed,
+        fallbackUsed: chainResult.fallbackUsed,
+        attempts: chainResult.attempts,
+        data: { content: chainResult.text },
       });
     }
 
