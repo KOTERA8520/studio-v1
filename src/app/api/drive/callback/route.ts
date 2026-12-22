@@ -81,10 +81,27 @@ function isSafeRedirectTarget(target: string | undefined, origin: string): boole
   }
 }
 
-async function fetchGoogleNickname(
+async function signUserEmailToken(email: string, secret: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret) as BufferSource,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`USER_EMAIL:${email}`) as BufferSource);
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function fetchGoogleProfile(
   accessToken: string,
   idToken?: string
-): Promise<string> {
+): Promise<{ nickname: string; email: string }> {
+  let nickname = '';
+  let email = '';
   try {
     const userRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -92,13 +109,15 @@ async function fetchGoogleNickname(
     if (userRes.ok) {
       const info: any = await userRes.json().catch(() => null);
       const rawName = String(info?.name || info?.given_name || '').trim();
-      if (rawName) return rawName.slice(0, 30);
+      const rawEmail = String(info?.email || '').trim().toLowerCase();
+      if (rawName) nickname = rawName.slice(0, 30);
+      if (rawEmail && rawEmail.includes('@')) email = rawEmail;
     }
   } catch {
     // fallback below
   }
 
-  if (idToken) {
+  if ((!nickname || !email) && idToken) {
     try {
       const payloadB64 = idToken.split('.')[1];
       if (payloadB64) {
@@ -109,15 +128,21 @@ async function fetchGoogleNickname(
         const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
         const jsonStr = new TextDecoder('utf-8').decode(bytes);
         const parsed: any = JSON.parse(jsonStr);
-        const rawName = String(parsed?.name || parsed?.given_name || '').trim();
-        if (rawName) return rawName.slice(0, 30);
+        if (!nickname) {
+          const rawName = String(parsed?.name || parsed?.given_name || '').trim();
+          if (rawName) nickname = rawName.slice(0, 30);
+        }
+        if (!email) {
+          const rawEmail = String(parsed?.email || '').trim().toLowerCase();
+          if (rawEmail && rawEmail.includes('@')) email = rawEmail;
+        }
       }
     } catch {
       // ignore
     }
   }
 
-  return '협회장님';
+  return { nickname: nickname || '회원님', email };
 }
 
 export async function GET(req: NextRequest) {
@@ -199,10 +224,11 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const nickname = await fetchGoogleNickname(
+    const profile = await fetchGoogleProfile(
       tokens.access_token,
       tokens.id_token
     );
+    const nickname = profile.nickname;
 
     const finalUrl = new URL(redirectDest);
     finalUrl.searchParams.set('drive', 'connected');
@@ -239,6 +265,21 @@ export async function GET(req: NextRequest) {
       ...cookieOptions,
       maxAge: persistentMaxAge,
     });
+
+    if (profile.email) {
+      const emailSignSecret =
+        readEnv(req, ['CHAIRMAN_COOKIE_SECRET', 'GOOGLE_CLIENT_SECRET', 'GDRIVE_CLIENT_SECRET']) ||
+        clientSecret;
+      const emailSig = await signUserEmailToken(profile.email, emailSignSecret);
+      res.cookies.set('nstudio_user_email', profile.email, {
+        ...cookieOptions,
+        maxAge: persistentMaxAge,
+      });
+      res.cookies.set('nstudio_user_email_sig', emailSig, {
+        ...cookieOptions,
+        maxAge: persistentMaxAge,
+      });
+    }
 
     if (tokens.refresh_token) {
       res.cookies.set('nstudio_gdrive_refresh', tokens.refresh_token, {
