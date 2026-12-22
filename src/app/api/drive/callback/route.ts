@@ -5,6 +5,7 @@ export const runtime = 'edge';
 
 interface GoogleTokenResponse {
   access_token?: string;
+  scope?: string;
   refresh_token?: string;
   id_token?: string;
   expires_in?: number;
@@ -230,8 +231,9 @@ export async function GET(req: NextRequest) {
     );
     const nickname = profile.nickname;
 
+    const hasDriveScope = String(tokens.scope || '').includes('drive');
     const finalUrl = new URL(redirectDest);
-    finalUrl.searchParams.set('drive', 'connected');
+    finalUrl.searchParams.set('drive', hasDriveScope ? 'connected' : 'partial_no_drive');
 
     const res = NextResponse.redirect(finalUrl.toString());
     const isSecure = finalUrl.protocol === 'https:' || origin.startsWith('https://');
