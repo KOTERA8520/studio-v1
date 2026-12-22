@@ -69,6 +69,7 @@ export default function PublishingShopPage() {
         items?: ShopItem[];
         purchasedIds?: string[];
         loggedInEmail?: string;
+        isChairman?: boolean;
       };
       if (shopJson.success) {
         setItems(shopJson.items || []);
@@ -119,7 +120,13 @@ export default function PublishingShopPage() {
         setPurchasedIds((prev) => [...prev, item.id]);
       }
       setUnlocked({ ...json.item, reRead: Boolean(json.reRead) });
-      setNotice(json.reRead ? '✓ 이미 구매한 작품입니다 (추가 차감 0엔스).' : `✓ ${item.price_ens.toLocaleString()}엔스 결제 완료 · 저자에게 50% 자동 적립됨.`);
+      setNotice(
+        isChairman
+          ? '👑 협회장님 전용 관리자 프리패스로 즉시 열람되었습니다 (0엔스 차감).'
+          : json.reRead
+            ? '✓ 이미 구매한 작품입니다 (추가 차감 0엔스).'
+            : `✓ ${item.price_ens.toLocaleString()}엔스 결제 완료 · 저자에게 50% 자동 적립됨.`,
+      );
     } catch {
       setNotice('열람 요청 중 통신 오류가 발생했습니다.');
     } finally {
@@ -141,6 +148,11 @@ export default function PublishingShopPage() {
             <h1 className="text-base font-extrabold text-amber-300">🏪 N스튜디오 출판 상점</h1>
           </div>
           <div className="flex items-center gap-2 text-xs">
+            {isChairman && (
+              <span className="rounded bg-amber-400 px-2 py-1 text-[11px] font-extrabold text-slate-950">
+                👑 협회장 모드
+              </span>
+            )}
             <div className="rounded-lg border border-amber-500/60 bg-slate-950 px-3 py-1.5 font-bold">
               💎 <span className="font-mono text-emerald-300">{loggedInEmail ? `${balanceEns.toLocaleString()}엔스` : '로그인 필요'}</span>
             </div>
