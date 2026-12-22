@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
 import NoahEnsAdminModal from '@/components/NoahEnsAdminModal';
+import NoahShopAdminModal from '@/components/NoahShopAdminModal';
 
 interface ChatAttachment {
   name: string;
@@ -498,6 +499,7 @@ export default function NoahCommandCenterPage() {
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [isEnsAdminOpen, setIsEnsAdminOpen] = useState(false);
+  const [isShopAdminOpen, setIsShopAdminOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
@@ -1466,6 +1468,13 @@ export default function NoahCommandCenterPage() {
           </button>
           <button
             type="button"
+            onClick={() => setIsShopAdminOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/70 text-xs font-bold transition shadow"
+          >
+            🏪 출판 승인
+          </button>
+          <button
+            type="button"
             onClick={() => persistSessionToDrive('MANUAL')}
             disabled={isManualSaving || isStreaming}
             className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-white border border-cyan-500/60 text-xs font-bold transition"
@@ -1975,6 +1984,11 @@ export default function NoahCommandCenterPage() {
       <NoahEnsAdminModal
         isOpen={isEnsAdminOpen}
         onClose={() => setIsEnsAdminOpen(false)}
+        passcode={passcode}
+      />
+      <NoahShopAdminModal
+        isOpen={isShopAdminOpen}
+        onClose={() => setIsShopAdminOpen(false)}
         passcode={passcode}
       />
     </div>
