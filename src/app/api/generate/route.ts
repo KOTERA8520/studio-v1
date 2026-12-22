@@ -764,10 +764,10 @@ export async function POST(req: NextRequest) {
 
     if (step === 'OUTLINE') {
       const totalChapters = Number(payload.totalChapters || 30);
-      const raw = await callGeminiTextWithPool({
-        apiKeys,
+      const chainResult = await runTierChain({
         tier,
-        model: modelUsed,
+        geminiKeys: apiKeys,
+        groqKeys,
         maxOutputTokens: maxTokens,
         jsonMode: true,
         systemPrompt:
@@ -785,12 +785,16 @@ export async function POST(req: NextRequest) {
           .filter(Boolean)
           .join('\n'),
       });
+      modelUsed = chainResult.modelUsed;
 
-      const parsed = parseJsonSafe(raw);
+      const parsed = parseJsonSafe(chainResult.text);
       return NextResponse.json({
         success: true,
         tier,
-        modelUsed,
+        modelUsed: chainResult.modelUsed,
+        providerUsed: chainResult.providerUsed,
+        fallbackUsed: chainResult.fallbackUsed,
+        attempts: chainResult.attempts,
         data: { outlines: Array.isArray(parsed?.outlines) ? parsed.outlines : [] },
       });
     }
@@ -826,10 +830,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (step === 'SERIES_TITLES') {
-      const raw = await callGeminiTextWithPool({
-        apiKeys,
+      const chainResult = await runTierChain({
         tier,
-        model: modelUsed,
+        geminiKeys: apiKeys,
+        groqKeys,
         maxOutputTokens: 1024,
         jsonMode: true,
         systemPrompt:
@@ -844,12 +848,16 @@ export async function POST(req: NextRequest) {
           .filter(Boolean)
           .join('\n'),
       });
+      modelUsed = chainResult.modelUsed;
 
-      const parsed = parseJsonSafe(raw);
+      const parsed = parseJsonSafe(chainResult.text);
       return NextResponse.json({
         success: true,
         tier,
-        modelUsed,
+        modelUsed: chainResult.modelUsed,
+        providerUsed: chainResult.providerUsed,
+        fallbackUsed: chainResult.fallbackUsed,
+        attempts: chainResult.attempts,
         data: { titles: Array.isArray(parsed?.titles) ? parsed.titles : [] },
       });
     }
