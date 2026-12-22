@@ -158,6 +158,7 @@ export async function POST(req: NextRequest) {
       const isCompleted = body.isCompleted ? 1 : 0;
       const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
       const contentText = typeof body.contentText === 'string' ? body.contentText.trim() : '';
+      const storyboardData = typeof body.storyboardData === 'string' ? body.storyboardData : '';
 
       if (!title) {
         return NextResponse.json({ success: false, error: '작품 제목이 필요합니다.' }, { status: 400 });
@@ -197,7 +198,7 @@ export async function POST(req: NextRequest) {
           isCompleted,
           chapterNo,
           priceEns,
-          contentText || null,
+          storyboardData || contentText || null,
         )
         .run();
 
