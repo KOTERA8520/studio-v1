@@ -80,6 +80,7 @@ export async function GET(req: NextRequest) {
     }
 
     const isChairmanSession = await verifyChairmanRequest(req);
+
     return NextResponse.json(
       {
         success: true,
@@ -111,7 +112,6 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim().toUpperCase();
 
-    // 1. 관리자 권한 작업 (승인 / 반려 / 영구삭제)
     if (action === 'ADMIN_APPROVE' || action === 'ADMIN_REJECT' || action === 'ADMIN_DELETE') {
       const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
       if (!isChairmanAuthorized) {
@@ -136,7 +136,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, itemId: targetItemId, status: statusValue });
     }
 
-    // 2. 로그인 유저 인증 확인
     const userSession = await getVerifiedUserFromRequest(req);
     if (!userSession) {
       return NextResponse.json(
@@ -145,7 +144,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. 출판 등록 (즉시 자동 승인)
     if (action === 'PUBLISH') {
       if (!body.agreedRevenueSplit) {
         return NextResponse.json(
@@ -212,7 +210,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 4. 작품 열람 결제 (저자 본인 / 협회장 관리자 / 재열람자 0엔스 프리패스)
     if (action === 'UNLOCK') {
       const itemId = String(body.itemId || '').trim();
       if (!itemId) {
@@ -233,7 +230,6 @@ export async function POST(req: NextRequest) {
         .bind(userSession.email, itemId)
         .first<{ id: number }>();
 
-      // 저자 본인, 협회장 세션, 또는 이미 구매한 회원은 0엔스 프리패스
       if (isAuthor || isChairmanUser || existingPurchase) {
         const viewerUser = await ensureEnsUser(db, userSession.email, userSession.nickname);
         return NextResponse.json({
