@@ -109,7 +109,20 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim().toUpperCase();
 
-    if (action === 'ADMIN_APPROVE' || action === 'ADMIN_REJECT') {
+    if (action === 'ADMIN_APPROVE' || action === 'ADMIN_REJECT' || action === 'ADMIN_DELETE') {
+      const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isAdmin) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      if (action === 'ADMIN_DELETE') {
+        await db.prepare(`DELETE FROM shop_items WHERE id = ?`).bind(itemId).run();
+        return NextResponse.json({ success: true, itemId, status: 'DELETED' });
+      }
+      const nextStatus = action === 'ADMIN_APPROVE' ? 'APPROVED' : 'REJECTED';
       const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
       if (!isAdmin) {
         return NextResponse.json({ success: false, error: '협회장님 인증이 필요합니다.' }, { status: 401 });
@@ -176,7 +189,7 @@ export async function POST(req: NextRequest) {
 
       await db
         .prepare(
-          `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+          `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED')`,
         )
         .bind(
           itemId,
@@ -195,8 +208,8 @@ export async function POST(req: NextRequest) {
         success: true,
         itemId,
         priceEns,
-        status: 'PENDING',
-        message: '출판 신청이 접수되었습니다. 협회장님 승인 후 상점에 즉시 노출됩니다.',
+        status: 'APPROVED',
+        message: '출판이 완료되었습니다! 출판 상점에 즉시 진열되었습니다.',
       });
     }
 
