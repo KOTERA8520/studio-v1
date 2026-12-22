@@ -4,11 +4,20 @@ export const runtime = 'edge';
 
 type TierKey = 'FLASH' | 'PRO' | 'ULTRA';
 
+type ProviderKind = 'groq' | 'gemini_relay';
+
+interface ModelRouteSpec {
+  provider: ProviderKind;
+  model: string;
+}
+
 const TIER_MODEL_MAP: Record<TierKey, string> = {
-  FLASH: 'gemini-3.1-flash-lite',
+  FLASH: 'qwen/qwen3.8-27b',
   PRO: 'gemini-3.8-flash',
   ULTRA: 'gemini-4-helium',
 };
+
+const GROQ_CHAT_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 
 const TIER_TOKEN_LIMITS: Record<TierKey, number> = {
   FLASH: 4096,
@@ -299,6 +308,149 @@ function sanitizeErrorText(raw: unknown): string {
     .trim();
 }
 
+function readEnvScalar(names: string[]): string {
+  const cfEnv = getCloudflareContextEnv();
+  for (const name of names) {
+    const v = String(cfEnv[name] ?? process.env[name] ?? '').trim();
+    if (v) return v;
+  }
+  return '';
+}
+
+function collectGroqApiKeys(): { keys: string[]; detectedEnvNames: string[] } {
+  const keys: string[] = [];
+  const detectedEnvNames: string[] = [];
+  const cfEnv = getCloudflareContextEnv();
+  for (const envName of ['GROQ_API_KEY', 'GROQ_API_KEYS', 'GROQ_API_KEY_1']) {
+    for (const rawValue of [cfEnv[envName], process.env[envName]]) {
+      const parts = parseKeyList(rawValue);
+      if (parts.length > 0 && !detectedEnvNames.includes(envName)) detectedEnvNames.push(envName);
+      for (const p of parts) if (!keys.includes(p)) keys.push(p);
+    }
+  }
+  return { keys, detectedEnvNames };
+}
+
+function getTierChain(tier: TierKey): ModelRouteSpec[] {
+  if (tier === 'ULTRA') {
+    return [
+      { provider: 'gemini_relay', model: cleanModelName(readEnvScalar(['ULTRA_PRIMARY_MODEL']), 'gemini-4-helium') },
+      { provider: 'gemini_relay', model: cleanModelName(readEnvScalar(['ULTRA_FALLBACK_MODEL', 'HYDROGEN_MODEL']), 'hydrogen') },
+    ];
+  }
+  if (tier === 'PRO') {
+    return [
+      { provider: 'gemini_relay', model: cleanModelName(readEnvScalar(['PRO_PRIMARY_MODEL']), 'gemini-3.8-flash') },
+      { provider: 'gemini_relay', model: cleanModelName(readEnvScalar(['PRO_FALLBACK_MODEL']), 'gemini-3.1-flash-lite') },
+    ];
+  }
+  return [
+    { provider: 'groq', model: cleanModelName(readEnvScalar(['FLASH_PRIMARY_MODEL']), 'qwen/qwen3.8-27b') },
+    { provider: 'groq', model: cleanModelName(readEnvScalar(['FLASH_FALLBACK_MODEL']), 'openai/gpt-oss-120b') },
+  ];
+}
+
+async function callGroqTextWithPool(params: {
+  apiKeys: string[];
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+  maxOutputTokens: number;
+  jsonMode?: boolean;
+  deadlineMs: number;
+}): Promise<string> {
+  const orderedKeys = getOrderedApiKeys(params.apiKeys).filter(Boolean);
+  if (!orderedKeys.length) throw new GeminiApiError('GROQ_API_KEY가 설정되지 않았습니다.', 400);
+  let lastError: Error | null = null;
+  for (const key of orderedKeys) {
+    const leftMs = params.deadlineMs - Date.now();
+    if (leftMs < 3500) break;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(45000, leftMs - 300));
+    try {
+      const res = await fetch(GROQ_CHAT_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: params.model,
+          temperature: 0.85,
+          max_tokens: params.maxOutputTokens,
+          ...(params.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          messages: [
+            { role: 'system', content: params.systemPrompt },
+            { role: 'user', content: params.userPrompt },
+          ],
+        }),
+      });
+      const data: any = await res.json().catch(() => null);
+      if (!res.ok) {
+        lastError = new GeminiApiError(sanitizeErrorText(data?.error?.message || `Groq HTTP ${res.status}`), res.status);
+        continue;
+      }
+      const text = String(data?.choices?.[0]?.message?.content || '').trim();
+      if (!text) {
+        lastError = new GeminiApiError(`Groq(${params.model}) 빈 응답`, 502);
+        continue;
+      }
+      return text;
+    } catch (err: any) {
+      const isAbort = err?.name === 'AbortError';
+      lastError = new GeminiApiError(isAbort ? `Groq(${params.model}) 타임아웃` : sanitizeErrorText(err?.message || err), isAbort ? 504 : 500);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError || new GeminiApiError('Groq 호출 실패', 500);
+}
+
+async function runTierChain(params: {
+  tier: TierKey;
+  geminiKeys: string[];
+  groqKeys: string[];
+  systemPrompt: string;
+  userPrompt: string;
+  maxOutputTokens: number;
+  jsonMode?: boolean;
+}) {
+  const chain = getTierChain(params.tier);
+  const deadlineMs = Date.now() + MAX_TOTAL_BUDGET_MS;
+  const attempts: Array<{ provider: ProviderKind; model: string; ok: boolean; error?: string }> = [];
+  let lastError: Error | null = null;
+  for (let i = 0; i < chain.length; i += 1) {
+    const spec = chain[i];
+    try {
+      const text =
+        spec.provider === 'groq'
+          ? await callGroqTextWithPool({
+              apiKeys: params.groqKeys,
+              model: spec.model,
+              systemPrompt: params.systemPrompt,
+              userPrompt: params.userPrompt,
+              maxOutputTokens: params.maxOutputTokens,
+              jsonMode: params.jsonMode,
+              deadlineMs,
+            })
+          : await callGeminiTextWithPool({
+              apiKeys: params.geminiKeys,
+              tier: params.tier,
+              model: spec.model,
+              systemPrompt: params.systemPrompt,
+              userPrompt: params.userPrompt,
+              maxOutputTokens: params.maxOutputTokens,
+              jsonMode: params.jsonMode,
+            });
+      attempts.push({ provider: spec.provider, model: spec.model, ok: true });
+      return { text, modelUsed: spec.model, providerUsed: spec.provider, fallbackUsed: i > 0, attempts };
+    } catch (err: any) {
+      const msg = sanitizeErrorText(err?.message || err);
+      attempts.push({ provider: spec.provider, model: spec.model, ok: false, error: msg });
+      lastError = err instanceof Error ? err : new Error(msg);
+    }
+  }
+  throw lastError || new GeminiApiError('폴백 체인 실패', 500);
+}
+
 async function callGeminiTextWithPool(params: {
   apiKeys: string[];
   tier: TierKey;
@@ -575,7 +727,24 @@ export async function POST(req: NextRequest) {
     const payload = body?.payload || {};
     const { keys: apiKeys, detectedEnvNames } = collectServerApiKeys();
 
-    if (apiKeys.length === 0) {
+    const { keys: groqKeys, detectedEnvNames: groqEnvNames } = collectGroqApiKeys();
+    const tierChain = getTierChain(tier);
+    modelUsed = tierChain[0].model;
+
+    if (tierChain[0].provider === 'groq' && groqKeys.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          tier,
+          modelUsed,
+          detectedEnvNames: groqEnvNames,
+          error: 'FLASH 티어용 GROQ_API_KEY가 서버 환경 변수에 설정되지 않았습니다.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (tierChain[0].provider === 'gemini_relay' && apiKeys.length === 0) {
       return NextResponse.json(
         {
           success: false,
