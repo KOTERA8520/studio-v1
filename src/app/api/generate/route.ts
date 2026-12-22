@@ -800,10 +800,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (step === 'WORLD_CHAR_PACKAGES') {
-      const raw = await callGeminiTextWithPool({
-        apiKeys,
+      const chainResult = await runTierChain({
         tier,
-        model: modelUsed,
+        geminiKeys: apiKeys,
+        groqKeys,
         maxOutputTokens: maxTokens,
         jsonMode: true,
         systemPrompt:
@@ -819,12 +819,16 @@ export async function POST(req: NextRequest) {
           .filter(Boolean)
           .join('\n'),
       });
+      modelUsed = chainResult.modelUsed;
 
-      const parsed = parseJsonSafe(raw);
+      const parsed = parseJsonSafe(chainResult.text);
       return NextResponse.json({
         success: true,
         tier,
-        modelUsed,
+        modelUsed: chainResult.modelUsed,
+        providerUsed: chainResult.providerUsed,
+        fallbackUsed: chainResult.fallbackUsed,
+        attempts: chainResult.attempts,
         data: { packages: Array.isArray(parsed?.packages) ? parsed.packages : [] },
       });
     }
