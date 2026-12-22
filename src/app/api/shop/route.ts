@@ -169,7 +169,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      let priceEns: number = ENS_SHOP_PRICES[category];
+      let priceEns: number = ENS_SHOP_PRICES[category] || 100;
       if (isCompleted === 1) {
         const customPrice = Math.trunc(Number(body.customPriceEns || 0));
         if (!Number.isFinite(customPrice) || customPrice < 200 || customPrice % 100 !== 0) {
