@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
         rawCat === 'webtoon' || rawCat === 'shortform' ? rawCat : 'novel';
       const title = String(body.title || '').trim().slice(0, 80);
       const isCompleted = body.isCompleted ? 1 : 0;
-      const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo || 1)));
+      const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
       const contentText = typeof body.contentText === 'string' ? body.contentText.trim() : '';
 
       if (!title) {
