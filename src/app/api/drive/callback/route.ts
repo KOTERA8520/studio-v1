@@ -260,8 +260,13 @@ export async function GET(req: NextRequest) {
       cookieOptions.domain = cookieDomain;
     }
 
-    res.cookies.set('nstudio_gdrive_access', tokens.access_token, cookieOptions);
-    res.cookies.set('nstudio_drive_token', tokens.access_token, cookieOptions);
+    if (hasDriveScope) {
+      res.cookies.set('nstudio_gdrive_access', tokens.access_token, cookieOptions);
+      res.cookies.set('nstudio_drive_token', tokens.access_token, cookieOptions);
+    } else {
+      res.cookies.set('nstudio_gdrive_access', '', { ...cookieOptions, maxAge: 0 });
+      res.cookies.set('nstudio_drive_token', '', { ...cookieOptions, maxAge: 0 });
+    }
 
     res.cookies.set('nstudio_user_name', encodeURIComponent(nickname), {
       ...cookieOptions,
@@ -283,7 +288,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    if (tokens.refresh_token) {
+    if (hasDriveScope && tokens.refresh_token) {
       res.cookies.set('nstudio_gdrive_refresh', tokens.refresh_token, {
         ...cookieOptions,
         maxAge: persistentMaxAge,
