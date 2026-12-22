@@ -1391,9 +1391,11 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
 
   useEffect(() => {
     let isDriveConnectedFromUrl = false;
+    let isMissingDriveScopeFromUrl = false;
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const statusParam = params.get('drive');
+      isMissingDriveScopeFromUrl = statusParam === 'partial_no_drive';
       isDriveConnectedFromUrl =
         statusParam === 'connected' ||
         statusParam === 'success' ||
@@ -1450,7 +1452,16 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
       setDriveConnected(finalDrive);
       driveConnectedRef.current = finalDrive;
 
-      if (isDriveConnectedFromUrl && typeof window !== 'undefined') {
+      if (isMissingDriveScopeFromUrl && typeof window !== 'undefined') {
+        window.history.replaceState({}, '', window.location.pathname);
+        openFriendlyPopup(
+          '구글 동의 화면에서 [Google Drive 파일 확인·수정·생성·삭제] 체크박스를 선택하지 않으셔서 작품 저장·불러오기가 제한됩니다. 아래 버튼을 눌러 다시 입장하신 뒤 체크박스를 꼭 선택해 주세요!',
+          'FLASH',
+          undefined,
+          '☑️ Google Drive 권한 체크 필요',
+          '/api/drive/auth'
+        );
+      } else if (isDriveConnectedFromUrl && typeof window !== 'undefined') {
         setDriveNotice(
           '구글 드라이브 계정이 연결되었습니다. [구글드라이브에서 불러오기]로 저장된 프로젝트를 선택해 이어가세요.'
         );
@@ -3295,6 +3306,7 @@ const handleGenerateNovel = async (
             ) : (
               <a
                 href="/api/drive/auth"
+                title="구글 동의 화면에서 Google Drive 체크박스를 선택해야 작품 저장이 가능합니다"
                 className="text-xs px-3 py-1.5 rounded border font-bold transition bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-400 shadow"
               >
                 스튜디오 작업실 입장하기
@@ -5023,7 +5035,10 @@ const handleGenerateNovel = async (
             )}
 
 {modalState.authUrl && (
-              <div className="pt-1">
+              <div className="pt-1 space-y-1.5">
+                <div className="rounded border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                  ☑️ 구글 동의 화면에서 [Google Drive 파일] 체크박스를 반드시 체크해 주세요.
+                </div>
                 <a
                   href={modalState.authUrl}
                   className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition"
