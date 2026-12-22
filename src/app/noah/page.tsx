@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
+import NoahEnsAdminModal from '@/components/NoahEnsAdminModal';
 
 interface ChatAttachment {
   name: string;
@@ -496,6 +497,7 @@ export default function NoahCommandCenterPage() {
   const [instructionSavedNotice, setInstructionSavedNotice] = useState('');
   const [isSysPanelOpen, setIsSysPanelOpen] = useState(false);
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
+  const [isEnsAdminOpen, setIsEnsAdminOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
@@ -1457,6 +1459,13 @@ export default function NoahCommandCenterPage() {
           </a>
           <button
             type="button"
+            onClick={() => setIsEnsAdminOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 border border-amber-400/70 text-xs font-bold transition shadow"
+          >
+            💎 엔스포인트 관리
+          </button>
+          <button
+            type="button"
             onClick={() => persistSessionToDrive('MANUAL')}
             disabled={isManualSaving || isStreaming}
             className="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-white border border-cyan-500/60 text-xs font-bold transition"
@@ -1961,6 +1970,11 @@ export default function NoahCommandCenterPage() {
       <NoahGithubPatchModal
         isOpen={isPatchModalOpen}
         onClose={() => setIsPatchModalOpen(false)}
+        passcode={passcode}
+      />
+      <NoahEnsAdminModal
+        isOpen={isEnsAdminOpen}
+        onClose={() => setIsEnsAdminOpen(false)}
         passcode={passcode}
       />
     </div>
