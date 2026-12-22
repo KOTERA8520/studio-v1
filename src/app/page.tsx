@@ -5183,7 +5183,11 @@ const handleGenerateNovel = async (
                       setPublishNotice(json.error || '출판 등록 실패');
                       return;
                     }
-                    setPublishNotice(`✓ ${json.message || '출판 신청 완료'}`);
+                    setPublishNotice(`✓ ${json.message || '출판 완료!'}`);
+                    setTimeout(() => {
+                      setIsPublishModalOpen(false);
+                      setPublishNotice('');
+                    }, 1200);
                   } finally {
                     setPublishSubmitting(false);
                   }
