@@ -109,20 +109,7 @@ interface PersistedWorkspaceState {
   confirmedSlotsMap: Record<string, [boolean, boolean, boolean]>;
 }
 
-const FALLBACK_CHAPTERS: ChapterInput[] = [
-  {
-    chapterNumber: 5,
-    title: '제5장 · 문 너머의 기척',
-    content:
-      '폐허가 된 아파트 복도 끝에서 쇠사슬 끌리는 소리가 울렸다. 딸의 손을 꼭 잡은 채 숨을 죽였다.',
-  },
-  {
-    chapterNumber: 6,
-    title: '제6장 · 붉은 비상등',
-    content:
-      '정전된 계단실에 붉은 비상등만 깜빡였다. 첫 번째 방어선이 무너지고 있었다.',
-  },
-];
+const FALLBACK_CHAPTERS: ChapterInput[] = [];
 
 const IDB_NAME = 'nstudio_storyboard_snapshots_v1';
 const IDB_STORE = 'snapshots';
@@ -341,8 +328,16 @@ export function StoryboardPanel({
       return true;
     }
   };
-  const chapterList =
-    chapters && chapters.length > 0 ? chapters : FALLBACK_CHAPTERS;
+  const hasSourceChapters = Boolean(chapters && chapters.length > 0);
+  const chapterList: ChapterInput[] = hasSourceChapters
+    ? chapters!
+    : [
+        {
+          chapterNumber: initialChapterNumber || 1,
+          title: `제${initialChapterNumber || 1}장 (1단계 원고 대기)`,
+          content: '',
+        },
+      ];
 
   const [selectedChapterNum, setSelectedChapterNum] = useState<number>(() =>
     chapterList.some((c) => c.chapterNumber === initialChapterNumber)
@@ -412,17 +407,7 @@ export function StoryboardPanel({
     [projectTitle],
   );
   const [charPanelOpen, setCharPanelOpen] = useState<boolean>(false);
-  const [characters, setCharacters] = useState<CharacterBibleItem[]>([
-    {
-      id: 'char_main_1',
-      name: '동식',
-      role: '주인공(아버지)',
-      identityPrompt: 'Korean man in his mid-50s, heavy 120kg stocky obese build, tired diabetic facial puffiness, receding hairline with graying temples, weary eyes, stubble',
-      defaultWardrobe: 'stained off-white ribbed tank top, dark loose trousers, worn sneakers',
-      seed: 55120001,
-      sheets: makeEmptySheets(),
-    },
-  ]);
+  const [characters, setCharacters] = useState<CharacterBibleItem[]>([]);
   const [chapterWardrobeMap, setChapterWardrobeMap] = useState<Record<number, Record<string, string>>>({});
   const [charSnapshotsMap, setCharSnapshotsMap] = useState<Record<string, Record<string, string>>>({});
   const [charGeneratingKey, setCharGeneratingKey] = useState<string>('');
@@ -724,6 +709,12 @@ export function StoryboardPanel({
     );
     setStatusNote(`[${char.name}] ${sheetType} 시트 확정 잠금 완료 (1~30장 공통 유지).`);
   };
+
+  useEffect(() => {
+    if (typeof initialChapterNumber === 'number' && initialChapterNumber > 0) {
+      setSelectedChapterNum(initialChapterNumber);
+    }
+  }, [initialChapterNumber]);
 
   const activeQueueCount = useRef<number>(0);
   const pendingQueue = useRef<(() => Promise<void>)[]>([]);
