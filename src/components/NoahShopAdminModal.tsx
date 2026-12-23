@@ -108,6 +108,25 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
+  const handleClearAudio = async (itemId: string, title: string) => {
+    if (!window.confirm(`《${title}》에 저장된 음성파일(audio_base64·스냅샷)을 비우시겠습니까?`)) {
+      return;
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ action: 'ADMIN_CLEAR_AUDIO', itemId, passcode }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '음성파일 비우기 실패');
+      return;
+    }
+    setNotice(`✓ 《${title}》 음성파일 정리 완료`);
+    void loadItems();
+  };
+
   const handleRevisionDecision = async (itemId: string, decision: 'APPROVE' | 'REJECT') => {
     let adminReason = '';
     if (decision === 'REJECT') {
@@ -389,6 +408,13 @@ export default function NoahShopAdminModal({
                       🚨 즉시 차단+통보
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => void handleClearAudio(item.id, item.title)}
+                    className="rounded border border-cyan-700 bg-cyan-950 px-2.5 py-1 font-bold text-cyan-200 hover:bg-cyan-900"
+                  >
+                    음성비우기
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleAction(item.id, 'ADMIN_DELETE')}
