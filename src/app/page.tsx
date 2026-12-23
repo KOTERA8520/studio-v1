@@ -4638,11 +4638,12 @@ const handleGenerateNovel = async (
                       setTtsNotice('');
                       try {
                         const idempKey = `${currentChapter}_${Date.now()}`;
-                        const res = await fetch('/api/tts', {
+                        const res = await fetch('/api/ens', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           credentials: 'include',
                           body: JSON.stringify({
+                            action: 'TTS',
                             text: novelContent,
                             chapterNo: currentChapter,
                             voiceType,
