@@ -211,6 +211,3 @@ export default function NoahShopAdminModal({
     </div>
   );
 }
-```[cite: 8]
-
-커밋·배포 후 내 집무실에서 **출판관리** 열었을 때 목록이 뜨는지, 혹시 401/에러 문구가 뜨는지 바로 확인해 주세요.
