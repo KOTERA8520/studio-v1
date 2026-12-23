@@ -266,6 +266,12 @@ export default function PublishingShopPage() {
       : `data:audio/mpeg;base64,${unlocked.audioBase64}`
     : '';
 
+  const audioSrc = unlocked?.audioBase64
+    ? unlocked.audioBase64.startsWith('data:')
+      ? unlocked.audioBase64
+      : `data:audio/mpeg;base64,${unlocked.audioBase64}`
+    : '';
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-20 border-b border-slate-800 bg-[#121824]/95 px-4 py-3 backdrop-blur">
