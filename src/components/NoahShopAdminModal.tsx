@@ -189,6 +189,34 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
+  const handleBulkClearAudio = async () => {
+    if (selectedIds.length === 0) {
+      setNotice('음성파일을 일괄 비울 항목을 먼저 선택해 주세요.');
+      return;
+    }
+    if (!window.confirm(`선택한 ${selectedIds.length}개 작품의 음성파일(audio_base64·스냅샷)을 일괄 비우시겠습니까?`)) {
+      return;
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        action: 'ADMIN_CLEAR_AUDIO',
+        itemIds: selectedIds,
+        passcode,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; clearedCount?: number };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '음성 일괄 비우기 실패');
+      return;
+    }
+    setNotice(`✓ ${json.clearedCount || selectedIds.length}개 작품 음성파일 일괄 정리 완료`);
+    setSelectedIds([]);
+    void loadItems();
+  };
+
   const handlePurgeHidden = async () => {
     const hiddenTargets = items.filter(
       (it) => (it.status === 'HIDDEN' || it.status === 'BANNED') && (selectedIds.length === 0 || selectedIds.includes(it.id)),
@@ -289,6 +317,13 @@ export default function NoahShopAdminModal({
               className="rounded bg-cyan-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-cyan-500"
             >
               선택 일괄변경 ({selectedIds.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBulkClearAudio()}
+              className="rounded border border-cyan-700 bg-cyan-950 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900"
+            >
+              선택 음성일괄비우기 ({selectedIds.length})
             </button>
             <button
               type="button"
