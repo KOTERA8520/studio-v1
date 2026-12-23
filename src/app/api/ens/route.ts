@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ENS_ACTION_COSTS,
+  ENS_SHOP_PRICES,
   adjustEnsBalance,
   ensureEnsUser,
   getD1Database,
@@ -300,6 +301,38 @@ export async function POST(req: NextRequest) {
 
       const mergedMp3 = concatBytes(audioChunks);
       const mp3Base64 = encodeBytesToBase64(mergedMp3);
+      const audioDataUrl = `data:audio/mpeg;base64,${mp3Base64}`;
+      const MAX_D1_AUDIO_B64_LEN = 2_400_000;
+      const rawTitle = String(body.title || '').trim().slice(0, 60);
+      const voiceTitle = rawTitle ? `${rawTitle} · 제${chapterNo}장 보이스북` : `웹소설 제${chapterNo}장 보이스북`;
+      const voiceItemId = `shop_novelVoice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const voicePriceEns = ENS_SHOP_PRICES.novelVoice ?? 300;
+      let publishedItemId: string | null = null;
+      let publishWarning = '';
+      if (mp3Base64.length <= MAX_D1_AUDIO_B64_LEN) {
+        try {
+          await db
+            .prepare(
+              `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, 'novelVoice', ?, ?, ?, 0, ?, ?, ?, ?, 'APPROVED', 1)`,
+            )
+            .bind(
+              voiceItemId,
+              voiceTitle,
+              userSession.email,
+              userSession.nickname,
+              chapterNo,
+              voicePriceEns,
+              rawText.slice(0, 6000) || null,
+              mp3Base64,
+            )
+            .run();
+          publishedItemId = voiceItemId;
+        } catch (pubErr) {
+          publishWarning = pubErr instanceof Error ? pubErr.message : '출판상점 자동 등록 실패';
+        }
+      } else {
+        publishWarning = '오디오 용량이 커서 출판상점 자동 DB 적재를 건너뛰었습니다.';
+      }
 
       return NextResponse.json(
         {
@@ -310,7 +343,9 @@ export async function POST(req: NextRequest) {
           chunkCount: chunks.length,
           charCount: rawText.length,
           voiceName,
-          audioDataUrl: `data:audio/mpeg;base64,${mp3Base64}`,
+          audioDataUrl,
+          publishedItemId,
+          publishWarning,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
