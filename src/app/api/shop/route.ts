@@ -133,7 +133,11 @@ export async function POST(req: NextRequest) {
       action === 'ADMIN_CANCEL_APPROVE' ||
       action === 'ADMIN_CANCEL_REJECT' ||
       action === 'ADMIN_BAN' ||
-      action === 'ADMIN_DELETE'
+      action === 'ADMIN_DELETE' ||
+      action === 'ADMIN_SET_STATUS' ||
+      action === 'ADMIN_PURGE_HIDDEN' ||
+      action === 'ADMIN_APPROVE_REVISION' ||
+      action === 'ADMIN_REJECT_REVISION'
     ) {
       const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
       if (!isChairmanAuthorized) {
