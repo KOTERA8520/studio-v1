@@ -199,34 +199,41 @@ export async function POST(req: NextRequest) {
       }
 
       if (action === 'ADMIN_CLEAR_AUDIO') {
-        const row = await db
-          .prepare(`SELECT id, archive_snapshot FROM shop_items WHERE id = ?`)
-          .bind(targetItemId)
-          .first<{ id: string; archive_snapshot: string | null }>();
-        if (!row) {
-          return NextResponse.json({ success: false, error: '해당 작품을 찾을 수 없습니다.' }, { status: 404 });
+        const rawIds = Array.isArray(body.itemIds) ? body.itemIds : targetItemId ? [targetItemId] : [];
+        const itemIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
+        if (itemIds.length === 0) {
+          return NextResponse.json({ success: false, error: '음성을 비울 대상을 선택해 주세요.' }, { status: 400 });
         }
-        let cleanedSnapshot = row.archive_snapshot;
-        if (row.archive_snapshot) {
-          try {
-            const parsed = JSON.parse(row.archive_snapshot) as Record<string, unknown>;
-            parsed.audio_base64 = null;
-            cleanedSnapshot = JSON.stringify(parsed);
-          } catch {
-            cleanedSnapshot = null;
+        let clearedCount = 0;
+        for (const id of itemIds) {
+          const row = await db
+            .prepare(`SELECT id, archive_snapshot FROM shop_items WHERE id = ?`)
+            .bind(id)
+            .first<{ id: string; archive_snapshot: string | null }>();
+          if (!row) continue;
+          let cleanedSnapshot: string | null = null;
+          if (row.archive_snapshot) {
+            try {
+              const parsed = JSON.parse(row.archive_snapshot) as Record<string, unknown>;
+              parsed.audio_base64 = null;
+              cleanedSnapshot = JSON.stringify(parsed);
+            } catch {
+              cleanedSnapshot = null;
+            }
           }
+          const res = await db
+            .prepare(
+              `UPDATE shop_items
+               SET audio_base64 = NULL,
+                   archive_snapshot = ?,
+                   updated_at = datetime('now')
+               WHERE id = ?`,
+            )
+            .bind(cleanedSnapshot, id)
+            .run();
+          clearedCount += Number(res?.meta?.changes || 0);
         }
-        await db
-          .prepare(
-            `UPDATE shop_items
-             SET audio_base64 = NULL,
-                 archive_snapshot = ?,
-                 updated_at = datetime('now')
-             WHERE id = ?`,
-          )
-          .bind(cleanedSnapshot, targetItemId)
-          .run();
-        return NextResponse.json({ success: true, itemId: targetItemId, audioCleared: true });
+        return NextResponse.json({ success: true, itemIds, clearedCount, audioCleared: true });
       }
 
       if (action === 'ADMIN_APPROVE_REVISION') {
