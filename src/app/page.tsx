@@ -4649,16 +4649,22 @@ const handleGenerateNovel = async (
                             idempotencyKey: idempKey,
                           }),
                         });
-                        const json = (await res.json().catch(() => ({}))) as {
+                        const rawText = await res.text();
+                        let json: {
                           success?: boolean;
                           audioDataUrl?: string;
                           balanceEns?: number;
                           chunkCount?: number;
                           error?: string;
-                        };
+                        } = {};
+                        try {
+                          json = JSON.parse(rawText);
+                        } catch {
+                          // non-JSON response
+                        }
                         if (typeof json.balanceEns === 'number') setEnsBalance(json.balanceEns);
                         if (!res.ok || !json.success || !json.audioDataUrl) {
-                          setTtsNotice(json.error || '보이스북 생성 실패');
+                          setTtsNotice(json.error || `보이스북 생성 실패 (HTTP ${res.status}: ${rawText.slice(0, 120)})`);
                           return;
                         }
                         setTtsAudioUrl(json.audioDataUrl);
