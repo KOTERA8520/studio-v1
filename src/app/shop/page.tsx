@@ -210,7 +210,11 @@ export default function PublishingShopPage() {
           audioBase64: unlocked?.audioBase64 ?? null,
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; message?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        message?: string;
+      };
       if (!res.ok || !json.success) {
         setNotice(json.error || '교체 요청 접수 실패');
         return;
@@ -243,7 +247,11 @@ export default function PublishingShopPage() {
           resubmitNote: note,
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; message?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        message?: string;
+      };
       if (!res.ok || !json.success) {
         setNotice(json.error || '재요청 메모 전송 실패');
         return;
@@ -259,12 +267,6 @@ export default function PublishingShopPage() {
   const selectedMeta = selectedItem
     ? CATEGORY_META[selectedItem.category] || CATEGORY_META.novel
     : CATEGORY_META.novel;
-
-  const audioSrc = unlocked?.audioBase64
-    ? unlocked.audioBase64.startsWith('data:')
-      ? unlocked.audioBase64
-      : `data:audio/mpeg;base64,${unlocked.audioBase64}`
-    : '';
 
   const audioSrc = unlocked?.audioBase64
     ? unlocked.audioBase64.startsWith('data:')
@@ -292,7 +294,10 @@ export default function PublishingShopPage() {
               </span>
             )}
             <div className="rounded-lg border border-amber-500/60 bg-slate-950 px-3 py-1.5 font-bold">
-              💎 <span className="font-mono text-emerald-300">{loggedInEmail ? `${balanceEns.toLocaleString()}엔스` : '로그인 필요'}</span>
+              💎{' '}
+              <span className="font-mono text-emerald-300">
+                {loggedInEmail ? `${balanceEns.toLocaleString()}엔스` : '로그인 필요'}
+              </span>
             </div>
             <a
               href="https://goo.gl/forms/EtrQ7tyV5bN0BHnh1"
@@ -332,6 +337,12 @@ export default function PublishingShopPage() {
           ))}
         </div>
 
+        {notice && (
+          <div className="rounded-xl border border-amber-500/40 bg-slate-900/90 px-4 py-2.5 text-xs font-semibold text-amber-200">
+            {notice}
+          </div>
+        )}
+
         {loading ? (
           <div className="py-16 text-center text-sm text-slate-400">작품 목록을 불러오는 중입니다...</div>
         ) : items.length === 0 ? (
@@ -344,16 +355,15 @@ export default function PublishingShopPage() {
               const meta = CATEGORY_META[item.category] || CATEGORY_META.novel;
               const owned = item.author_email === loggedInEmail || purchasedIds.includes(item.id);
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
                     setSelectedItem(item);
                     setUnlocked(null);
                     setNotice('');
                   }}
-                  role="button"
-                  tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
@@ -370,7 +380,7 @@ export default function PublishingShopPage() {
                         {meta.label} · {item.is_completed ? '완결본' : `제${item.chapter_no}장`}
                       </span>
                       {isChairman ? (
-                        <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-extrabold">
+                        <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
                           👑 검수
                         </span>
                       ) : owned ? (
@@ -496,18 +506,18 @@ export default function PublishingShopPage() {
             ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
                 {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
-                {audioSrc && (
-                  <audio controls src={audioSrc} className="w-full" />
-                )}
+                {audioSrc && <audio controls src={audioSrc} className="w-full" />}
                 <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200">
                   {unlocked.contentText?.startsWith('{') ? (
                     <div className="space-y-2">
-                      {JSON.parse(unlocked.contentText).cuts.map((c: any, i: number) => (
+                      {JSON.parse(unlocked.contentText).cuts.map((c: { imageUrl: string }, i: number) => (
                         <img key={i} src={c.imageUrl} alt={`컷 ${i + 1}`} className="w-full rounded" />
                       ))}
                     </div>
                   ) : (
-                    <div className="whitespace-pre-wrap">{unlocked.contentText || '등록된 본문 파일이 준비 중입니다.'}</div>
+                    <div className="whitespace-pre-wrap">
+                      {unlocked.contentText || '등록된 본문 파일이 준비 중입니다.'}
+                    </div>
                   )}
                 </div>
               </div>
@@ -530,7 +540,11 @@ export default function PublishingShopPage() {
                 <h3 className="text-base font-extrabold text-indigo-300">📦 상품상자 교체 요청 / 재요청</h3>
                 <p className="text-[11px] text-slate-400">{revisionModalItem.title}</p>
               </div>
-              <button type="button" onClick={() => setRevisionModalItem(null)} className="text-sm font-bold text-slate-400 hover:text-white">
+              <button
+                type="button"
+                onClick={() => setRevisionModalItem(null)}
+                className="text-sm font-bold text-slate-400 hover:text-white"
+              >
                 ✕
               </button>
             </div>
