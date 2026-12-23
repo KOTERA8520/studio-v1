@@ -309,29 +309,30 @@ export async function POST(req: NextRequest) {
       const voicePriceEns = ENS_SHOP_PRICES.novelVoice ?? 300;
       let publishedItemId: string | null = null;
       let publishWarning = '';
-      if (mp3Base64.length <= MAX_D1_AUDIO_B64_LEN) {
-        try {
-          await db
-            .prepare(
-              `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, 'novelVoice', ?, ?, ?, 0, ?, ?, ?, ?, 'APPROVED', 1)`,
-            )
-            .bind(
-              voiceItemId,
-              voiceTitle,
-              userSession.email,
-              userSession.nickname,
-              chapterNo,
-              voicePriceEns,
-              rawText.slice(0, 6000) || null,
-              mp3Base64,
-            )
-            .run();
-          publishedItemId = voiceItemId;
-        } catch (pubErr) {
-          publishWarning = pubErr instanceof Error ? pubErr.message : '출판상점 자동 등록 실패';
+      const fitsD1Audio = mp3Base64.length <= MAX_D1_AUDIO_B64_LEN;
+      const audioToStore = fitsD1Audio ? mp3Base64 : null;
+      try {
+        await db
+          .prepare(
+            `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, 'novelVoice', ?, ?, ?, 0, ?, ?, ?, ?, 'APPROVED', 1)`,
+          )
+          .bind(
+            voiceItemId,
+            voiceTitle,
+            userSession.email,
+            userSession.nickname,
+            chapterNo,
+            voicePriceEns,
+            rawText.slice(0, 6000) || null,
+            audioToStore,
+          )
+          .run();
+        publishedItemId = voiceItemId;
+        if (!fitsD1Audio) {
+          publishWarning = '오디오 용량이 커서 본문 오디오는 비워 두고 상품 메타데이터만 먼저 적재했습니다. 상점 병합/교체로 오디오를 연결하세요.';
         }
-      } else {
-        publishWarning = '오디오 용량이 커서 출판상점 자동 DB 적재를 건너뛰었습니다.';
+      } catch (pubErr) {
+        publishWarning = pubErr instanceof Error ? pubErr.message : '출판상점 자동 등록 실패';
       }
 
       return NextResponse.json(
