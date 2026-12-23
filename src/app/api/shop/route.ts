@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
       }
       const res = await db
         .prepare(
-          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(revision_status, 'NONE') AS revision_status, COALESCE(cancel_reason, '') AS cancel_reason, COALESCE(admin_reason, '') AS admin_reason, COALESCE(resubmit_note, '') AS resubmit_note, COALESCE(pending_ens, 0) AS pending_ens, COALESCE(refunded_at, '') AS refunded_at, created_at, updated_at FROM shop_items ORDER BY CASE WHEN revision_status IN ('PENDING', 'RESUBMITTED') THEN 0 WHEN status = 'CANCEL_REQUESTED' THEN 1 ELSE 2 END, created_at DESC LIMIT 100`,
+          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(revision_status, 'NONE') AS revision_status, COALESCE(cancel_reason, '') AS cancel_reason, COALESCE(admin_reason, '') AS admin_reason, COALESCE(resubmit_note, '') AS resubmit_note, COALESCE(pending_ens, 0) AS pending_ens, COALESCE(refunded_at, '') AS refunded_at, COALESCE(LENGTH(audio_base64), 0) AS audio_bytes, CASE WHEN archive_snapshot LIKE '%"audio_base64":"data:%' OR archive_snapshot LIKE '%"audio_base64":"%base64,%' THEN 1 ELSE 0 END AS has_snapshot_audio, created_at, updated_at FROM shop_items ORDER BY CASE WHEN revision_status IN ('PENDING', 'RESUBMITTED') THEN 0 WHEN status = 'CANCEL_REQUESTED' THEN 1 ELSE 2 END, created_at DESC LIMIT 100`,
         )
         .all<ShopItemRow>();
       return NextResponse.json(
@@ -136,6 +136,7 @@ export async function POST(req: NextRequest) {
       action === 'ADMIN_DELETE' ||
       action === 'ADMIN_SET_STATUS' ||
       action === 'ADMIN_PURGE_HIDDEN' ||
+      action === 'ADMIN_PURGE_ORPHAN_VOICE' ||
       action === 'ADMIN_CLEAR_AUDIO' ||
       action === 'ADMIN_APPROVE_REVISION' ||
       action === 'ADMIN_REJECT_REVISION'
@@ -196,6 +197,31 @@ export async function POST(req: NextRequest) {
           deletedCount += Number(res?.meta?.changes || 0);
         }
         return NextResponse.json({ success: true, deletedCount, status: 'PURGED' });
+      }
+
+      if (action === 'ADMIN_PURGE_ORPHAN_VOICE') {
+        const delVoice = await db
+          .prepare(
+            `DELETE FROM shop_items
+             WHERE category = 'novelVoice'
+               AND status != 'APPROVED'
+               AND COALESCE(revision_status, 'NONE') != 'PENDING'`,
+          )
+          .run();
+        const clearedSnapshot = await db
+          .prepare(
+            `UPDATE shop_items
+             SET archive_snapshot = NULL,
+                 updated_at = datetime('now')
+             WHERE archive_snapshot IS NOT NULL
+               AND COALESCE(revision_status, 'NONE') IN ('REJECTED', 'APPROVED', 'NONE')`,
+          )
+          .run();
+        return NextResponse.json({
+          success: true,
+          deletedVoiceCount: Number(delVoice?.meta?.changes || 0),
+          clearedSnapshotCount: Number(clearedSnapshot?.meta?.changes || 0),
+        });
       }
 
       if (action === 'ADMIN_CLEAR_AUDIO') {
