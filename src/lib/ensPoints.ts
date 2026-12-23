@@ -9,6 +9,7 @@ export const ENS_ULTRA_LOCK_MESSAGE =
 
 export const ENS_SHOP_PRICES = {
   novel: 80,
+  novelVoice: 300,
   webtoon: 100,
   shortform: 200,
 } as const;
@@ -32,6 +33,8 @@ export const ENS_ACTION_COSTS = {
   vid_pro_720p: 1600,
   vid_ultra_360p: 2000,
   vid_ultra_720p: 3000,
+  VOICE_CHAPTER_3000: 200,
+  tts_novel_chapter: 200,
 } as const;
 
 export type EnsActionKey = keyof typeof ENS_ACTION_COSTS;
