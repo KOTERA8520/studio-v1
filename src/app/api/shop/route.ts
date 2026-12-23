@@ -136,6 +136,7 @@ export async function POST(req: NextRequest) {
       action === 'ADMIN_DELETE' ||
       action === 'ADMIN_SET_STATUS' ||
       action === 'ADMIN_PURGE_HIDDEN' ||
+      action === 'ADMIN_CLEAR_AUDIO' ||
       action === 'ADMIN_APPROVE_REVISION' ||
       action === 'ADMIN_REJECT_REVISION'
     ) {
@@ -197,6 +198,37 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, deletedCount, status: 'PURGED' });
       }
 
+      if (action === 'ADMIN_CLEAR_AUDIO') {
+        const row = await db
+          .prepare(`SELECT id, archive_snapshot FROM shop_items WHERE id = ?`)
+          .bind(targetItemId)
+          .first<{ id: string; archive_snapshot: string | null }>();
+        if (!row) {
+          return NextResponse.json({ success: false, error: '해당 작품을 찾을 수 없습니다.' }, { status: 404 });
+        }
+        let cleanedSnapshot = row.archive_snapshot;
+        if (row.archive_snapshot) {
+          try {
+            const parsed = JSON.parse(row.archive_snapshot) as Record<string, unknown>;
+            parsed.audio_base64 = null;
+            cleanedSnapshot = JSON.stringify(parsed);
+          } catch {
+            cleanedSnapshot = null;
+          }
+        }
+        await db
+          .prepare(
+            `UPDATE shop_items
+             SET audio_base64 = NULL,
+                 archive_snapshot = ?,
+                 updated_at = datetime('now')
+             WHERE id = ?`,
+          )
+          .bind(cleanedSnapshot, targetItemId)
+          .run();
+        return NextResponse.json({ success: true, itemId: targetItemId, audioCleared: true });
+      }
+
       if (action === 'ADMIN_APPROVE_REVISION') {
         const row = await db
           .prepare(`SELECT id, title, content_text, audio_base64, archive_snapshot, COALESCE(revision, 1) AS revision FROM shop_items WHERE id = ?`)
@@ -207,11 +239,13 @@ export async function POST(req: NextRequest) {
         }
         let snapContent: string | null = null;
         let snapAudio: string | null = null;
+        let sourceVoiceItemId: string | null = null;
         if (row.archive_snapshot) {
           try {
-            const parsed = JSON.parse(row.archive_snapshot) as { content_text?: string | null; audio_base64?: string | null };
+            const parsed = JSON.parse(row.archive_snapshot) as { content_text?: string | null; audio_base64?: string | null; sourceVoiceItemId?: string | null };
             snapContent = typeof parsed.content_text === 'string' ? parsed.content_text : null;
             snapAudio = typeof parsed.audio_base64 === 'string' ? parsed.audio_base64 : null;
+            sourceVoiceItemId = typeof parsed.sourceVoiceItemId === 'string' && parsed.sourceVoiceItemId.trim() ? parsed.sourceVoiceItemId.trim() : null;
           } catch {
             // ignore invalid snapshot json
           }
@@ -225,6 +259,7 @@ export async function POST(req: NextRequest) {
              SET revision = ?,
                  content_text = ?,
                  audio_base64 = ?,
+                 archive_snapshot = NULL,
                  status = 'APPROVED',
                  revision_status = 'APPROVED',
                  pending_ens = 0,
@@ -233,6 +268,12 @@ export async function POST(req: NextRequest) {
           )
           .bind(nextRev, nextContent, nextAudio, targetItemId)
           .run();
+        if (sourceVoiceItemId && sourceVoiceItemId !== targetItemId && body.cleanupSourceVoice !== false) {
+          await db
+            .prepare(`DELETE FROM shop_items WHERE id = ? AND category = 'novelVoice'`) 
+            .bind(sourceVoiceItemId)
+            .run();
+        }
         return NextResponse.json({ success: true, itemId: targetItemId, revision: nextRev, status: 'APPROVED' });
       }
 
