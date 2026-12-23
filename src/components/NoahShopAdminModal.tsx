@@ -19,6 +19,8 @@ interface AdminShopItem {
   resubmit_note?: string;
   pending_ens?: number;
   refunded_at?: string;
+  audio_bytes?: number;
+  has_snapshot_audio?: number;
   created_at: string;
 }
 
@@ -217,6 +219,33 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
+  const handlePurgeOrphanVoice = async () => {
+    if (!window.confirm('미채택·비승인 상태의 보이스북(novelVoice) 행과 반려/완료된 미채택 스냅샷을 일괄 정리하시겠습니까?')) {
+      return;
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_VOICE', itemId: items[0]?.id || 'bulk', passcode }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      success?: boolean;
+      error?: string;
+      deletedVoiceCount?: number;
+      clearedSnapshotCount?: number;
+    };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '미채택 쓰레기 정리 실패');
+      return;
+    }
+    setNotice(
+      `✓ 미채택 보이스북 ${json.deletedVoiceCount || 0}건 삭제 · 스냅샷 ${json.clearedSnapshotCount || 0}건 정리 완료`,
+    );
+    setSelectedIds([]);
+    void loadItems();
+  };
+
   const handlePurgeHidden = async () => {
     const hiddenTargets = items.filter(
       (it) => (it.status === 'HIDDEN' || it.status === 'BANNED') && (selectedIds.length === 0 || selectedIds.includes(it.id)),
@@ -327,6 +356,13 @@ export default function NoahShopAdminModal({
             </button>
             <button
               type="button"
+              onClick={() => void handlePurgeOrphanVoice()}
+              className="rounded border border-amber-600 bg-amber-950 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-900"
+            >
+              미채택 쓰레기 일괄정리
+            </button>
+            <button
+              type="button"
               onClick={() => void handlePurgeHidden()}
               className="rounded border border-rose-700 bg-rose-950 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-900"
             >
@@ -380,6 +416,16 @@ export default function NoahShopAdminModal({
                     )}
                     {item.refunded_at && (
                       <span className="ml-2 text-cyan-300">환원완료</span>
+                    )}
+                    <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-cyan-200">
+                      {Number(item.audio_bytes || 0) > 0
+                        ? `🔊 음성 ${Math.max(1, Math.round(Number(item.audio_bytes) / 1024)).toLocaleString()}KB`
+                        : '음성없음'}
+                    </span>
+                    {Number(item.has_snapshot_audio || 0) > 0 && (
+                      <span className="ml-1.5 rounded bg-amber-950 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                        📦 미채택스냅샷
+                      </span>
                     )}
                   </div>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
