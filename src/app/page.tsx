@@ -1121,6 +1121,10 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [ensChargeUrl, setEnsChargeUrl] = useState('https://goo.gl/forms/EtrQ7tyV5bN0BHnh1');
   const [isEnsChargeOpen, setIsEnsChargeOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
+  const [voiceType, setVoiceType] = useState<'male' | 'female' | 'calm'>('male');
+  const [isTtsLoading, setIsTtsLoading] = useState(false);
+  const [ttsAudioUrl, setTtsAudioUrl] = useState('');
+  const [ttsNotice, setTtsNotice] = useState('');
   const [publishCompleted, setPublishCompleted] = useState(false);
   const [publishCustomPrice, setPublishCustomPrice] = useState('1000');
   const [publishSubmitting, setPublishSubmitting] = useState(false);
@@ -4599,6 +4603,90 @@ const handleGenerateNovel = async (
               </div>
             </div>
 
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-950 border border-indigo-800/60 rounded-lg p-3 space-y-2 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-indigo-300">
+                  🎙️ 보이스북 MP3 제작 (제{currentChapter}장 · 200엔스)
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={voiceType}
+                    onChange={(e) => setVoiceType(e.target.value as 'male' | 'female' | 'calm')}
+                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                  >
+                    <option value="male">남성 내레이션</option>
+                    <option value="female">여성 내레이션</option>
+                    <option value="calm">차분한 내레이션</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={isTtsLoading}
+                    onClick={async () => {
+                      if (!isCurrentChapterConfirmed) {
+                        openFriendlyPopup(
+                          '지금 장을 확정하셔야 보이스북을 제작하실 수 있습니다.',
+                          selectedTier,
+                          undefined,
+                          '🎙️ 보이스북 제작 안내'
+                        );
+                        return;
+                      }
+                      setIsTtsLoading(true);
+                      setTtsNotice('');
+                      try {
+                        const idempKey = `${currentChapter}_${Date.now()}`;
+                        const res = await fetch('/api/tts', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          body: JSON.stringify({
+                            text: novelContent,
+                            chapterNo: currentChapter,
+                            voiceType,
+                            idempotencyKey: idempKey,
+                          }),
+                        });
+                        const json = (await res.json().catch(() => ({}))) as {
+                          success?: boolean;
+                          audioDataUrl?: string;
+                          balanceEns?: number;
+                          chunkCount?: number;
+                          error?: string;
+                        };
+                        if (typeof json.balanceEns === 'number') setEnsBalance(json.balanceEns);
+                        if (!res.ok || !json.success || !json.audioDataUrl) {
+                          setTtsNotice(json.error || '보이스북 생성 실패');
+                          return;
+                        }
+                        setTtsAudioUrl(json.audioDataUrl);
+                        setTtsNotice(`✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
+                      } finally {
+                        setIsTtsLoading(false);
+                      }
+                    }}
+                    className="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1 text-[11px] font-bold text-white transition"
+                  >
+                    {isTtsLoading ? 'MP3 생성 중...' : '🎙️ 보이스북 제작 (200엔스)'}
+                  </button>
+                </div>
+              </div>
+              {ttsNotice && <div className="text-[11px] font-semibold text-emerald-300">{ttsNotice}</div>}
+              {ttsAudioUrl && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <audio controls src={ttsAudioUrl} className="h-9 flex-1 min-w-[200px]" />
+                  <a
+                    href={ttsAudioUrl}
+                    download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}
+                    className="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    🎧 MP3 다운로드
+                  </a>
+                </div>
+              )}
+            </div>
             <div className="flex-1 bg-slate-950 border border-slate-800 rounded p-3 flex flex-col space-y-2 min-h-[340px]">
               <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2 flex-wrap">
                 <span className="text-xs text-slate-400 font-medium">
