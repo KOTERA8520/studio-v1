@@ -100,7 +100,7 @@ export default function NoahShopAdminModal({
 
   return (
     <div
-      onClick={onClose}
+      onClick={() => onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
     >
       <div
@@ -114,7 +114,7 @@ export default function NoahShopAdminModal({
               취소 요청 건은 기존 독자 보호를 위해 [취소 승인(판매중지)] 처리되며, 저품질/위반작은 즉시 차단 + 사유 통보됩니다.
             </p>
           </div>
-          <button type="button" onClick={onClose} className="text-sm font-bold text-slate-400 hover:text-white">
+          <button type="button" onClick={() => onClose()} className="text-sm font-bold text-slate-400 hover:text-white">
             ✕
           </button>
         </div>
@@ -145,10 +145,10 @@ export default function NoahShopAdminModal({
                     <span
                       className={
                         item.status === 'APPROVED'
-                          ? 'text-emerald-300 font-bold'
+                          ? 'font-bold text-emerald-300'
                           : item.status === 'CANCEL_REQUESTED'
-                            ? 'text-amber-300 font-bold'
-                            : 'text-rose-300 font-bold'
+                            ? 'font-bold text-amber-300'
+                            : 'font-bold text-rose-300'
                       }
                     >
                       {item.status}
