@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
       }
       const res = await db
         .prepare(
-          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, COALESCE(admin_reason, '') AS admin_reason, created_at, updated_at FROM shop_items ORDER BY CASE WHEN status = 'CANCEL_REQUESTED' THEN 0 ELSE 1 END, created_at DESC LIMIT 100`,
+          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(revision_status, 'NONE') AS revision_status, COALESCE(cancel_reason, '') AS cancel_reason, COALESCE(admin_reason, '') AS admin_reason, COALESCE(resubmit_note, '') AS resubmit_note, COALESCE(pending_ens, 0) AS pending_ens, COALESCE(refunded_at, '') AS refunded_at, created_at, updated_at FROM shop_items ORDER BY CASE WHEN revision_status IN ('PENDING', 'RESUBMITTED') THEN 0 WHEN status = 'CANCEL_REQUESTED' THEN 1 ELSE 2 END, created_at DESC LIMIT 100`,
         )
         .all<ShopItemRow>();
       return NextResponse.json(
