@@ -457,23 +457,40 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (action === 'REQUEST_REVISION') {
-      const itemId = String(body.itemId || '').trim();
-      const reason = String(body.reason || '').trim().slice(0, 200);
-      const costEns = Math.max(0, Math.trunc(Number(body.costEns || 0)));
+    if (action === 'REQUEST_REVISION' || action === 'ATTACH_VOICEBOOK') {
+      const itemId = String(body.targetItemId || body.itemId || '').trim();
+      const reason = String(body.reason || (action === 'ATTACH_VOICEBOOK' ? '보이스북(TTS) 병합 요청' : '')).trim().slice(0, 200);
+      const rawCost = body.costEns ?? body.depositEns ?? (action === 'ATTACH_VOICEBOOK' ? 100 : 0);
+      const costEns = Math.max(0, Math.trunc(Number(rawCost || 0)));
+      const incomingAudio = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const sourceVoiceItemId = String(body.sourceVoiceItemId || '').trim();
+
       if (!itemId || reason.length < 2) {
-        return NextResponse.json({ success: false, error: '상품 ID와 교체 사유(2자 이상)를 입력해 주세요.' }, { status: 400 });
+        return NextResponse.json({ success: false, error: '상품 ID와 교체/병합 사유(2자 이상)를 입력해 주세요.' }, { status: 400 });
       }
       const existing = await db
-        .prepare(`SELECT id, author_email, title FROM shop_items WHERE id = ?`)
+        .prepare(`SELECT id, author_email, title, content_text, audio_base64 FROM shop_items WHERE id = ?`)
         .bind(itemId)
-        .first<{ id: string; author_email: string; title: string }>();
+        .first<{ id: string; author_email: string; title: string; content_text: string | null; audio_base64: string | null }>();
       if (!existing) {
         return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
       }
       if (existing.author_email !== userSession.email) {
-        return NextResponse.json({ success: false, error: '작성자 본인만 교체를 요청할 수 있습니다.' }, { status: 403 });
+        return NextResponse.json({ success: false, error: '작성자 본인만 교체 또는 보이스북 연결을 요청할 수 있습니다.' }, { status: 403 });
       }
+
+      let resolvedAudio = incomingAudio;
+      if (!resolvedAudio && sourceVoiceItemId) {
+        const voiceRow = await db
+          .prepare(`SELECT audio_base64 FROM shop_items WHERE id = ? AND author_email = ?`)
+          .bind(sourceVoiceItemId, userSession.email)
+          .first<{ audio_base64: string | null }>();
+        resolvedAudio = String(voiceRow?.audio_base64 || '').trim();
+      }
+      if (action === 'ATTACH_VOICEBOOK' && !resolvedAudio) {
+        return NextResponse.json({ success: false, error: '연결할 보이스북 오디오 데이터가 없습니다.' }, { status: 400 });
+      }
+
       if (costEns > 0) {
         const deduct = await db
           .prepare(`UPDATE ens_users SET balance_ens = balance_ens - ?, updated_at = datetime('now') WHERE email = ? AND balance_ens >= ?`)
@@ -489,8 +506,10 @@ export async function POST(req: NextRequest) {
           .run();
       }
       const snapshotJson = JSON.stringify({
-        content_text: typeof body.contentText === 'string' ? body.contentText : null,
-        audio_base64: typeof body.audioBase64 === 'string' ? body.audioBase64 : null,
+        content_text: typeof body.contentText === 'string' && body.contentText.trim() ? body.contentText.trim() : existing.content_text,
+        audio_base64: resolvedAudio || existing.audio_base64 || null,
+        mergeMode: action === 'ATTACH_VOICEBOOK' ? 'VOICEBOOK_ATTACH' : 'REVISION',
+        sourceVoiceItemId: sourceVoiceItemId || null,
         requestedAt: new Date().toISOString(),
       });
       await db
@@ -507,7 +526,14 @@ export async function POST(req: NextRequest) {
         )
         .bind(reason, costEns, snapshotJson, itemId)
         .run();
-      return NextResponse.json({ success: true, itemId, revisionStatus: 'PENDING', pendingEns: costEns, message: '상품상자 교체 승인 요청이 접수되었습니다.' });
+      return NextResponse.json({
+        success: true,
+        itemId,
+        revisionStatus: 'PENDING',
+        pendingEns: costEns,
+        mergedAudio: Boolean(resolvedAudio),
+        message: action === 'ATTACH_VOICEBOOK' ? '보이스북 병합 승인 요청이 접수되었습니다.' : '상품상자 교체 승인 요청이 접수되었습니다.',
+      });
     }
 
     if (action === 'RESUBMIT_REVISION') {
