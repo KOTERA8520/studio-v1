@@ -61,6 +61,12 @@ export default function PublishingShopPage() {
   const [unlocked, setUnlocked] = useState<UnlockedContent | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [notice, setNotice] = useState('');
+  const [revisionModalItem, setRevisionModalItem] = useState<ShopItem | null>(null);
+  const [revisionReason, setRevisionReason] = useState('');
+  const [revisionCostEns, setRevisionCostEns] = useState(0);
+  const [resubmitNote, setResubmitNote] = useState('');
+  const [attachVoiceBook, setAttachVoiceBook] = useState(false);
+  const [submittingRevision, setSubmittingRevision] = useState(false);
 
   const loadShop = async (cat: typeof filterCat) => {
     setLoading(true);
@@ -137,6 +143,116 @@ export default function PublishingShopPage() {
       setNotice('열람 요청 중 통신 오류가 발생했습니다.');
     } finally {
       setUnlocking(false);
+    }
+  };
+
+  const handleChairmanQuickAction = async (item: ShopItem, action: 'HIDDEN' | 'DELETE') => {
+    setNotice('');
+    if (action === 'DELETE' && !window.confirm(`《${item.title}》 상품을 영구 삭제하시겠습니까?`)) {
+      return;
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(
+        action === 'DELETE'
+          ? { action: 'ADMIN_DELETE', itemId: item.id }
+          : { action: 'ADMIN_SET_STATUS', itemIds: [item.id], nextStatus: 'HIDDEN' },
+      ),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '관리자 조치에 실패했습니다.');
+      return;
+    }
+    setNotice(
+      action === 'DELETE'
+        ? `✓ 《${item.title}》 영구 삭제 완료`
+        : `✓ 《${item.title}》 임시창고(HIDDEN) 이동 완료`,
+    );
+    if (selectedItem?.id === item.id) {
+      setSelectedItem(null);
+      setUnlocked(null);
+    }
+    await loadShop(filterCat);
+  };
+
+  const openRevisionModal = (item: ShopItem) => {
+    setRevisionModalItem(item);
+    setRevisionReason('');
+    setRevisionCostEns(0);
+    setResubmitNote('');
+    setAttachVoiceBook(false);
+  };
+
+  const handleRequestRevision = async () => {
+    if (!revisionModalItem) return;
+    const reason = revisionReason.trim();
+    if (reason.length < 2) {
+      setNotice('교체 사유를 2자 이상 입력해 주세요.');
+      return;
+    }
+    const totalDeposit = Math.max(0, Math.trunc(revisionCostEns)) + (attachVoiceBook ? 100 : 0);
+    setSubmittingRevision(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'REQUEST_REVISION',
+          itemId: revisionModalItem.id,
+          reason,
+          costEns: totalDeposit,
+          contentText: unlocked?.contentText ?? null,
+          audioBase64: unlocked?.audioBase64 ?? null,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; message?: string };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '교체 요청 접수 실패');
+        return;
+      }
+      setNotice(json.message || '✓ 교체 승인 요청이 접수되었습니다.');
+      setRevisionModalItem(null);
+      await loadShop(filterCat);
+    } finally {
+      setSubmittingRevision(false);
+    }
+  };
+
+  const handleResubmitRevision = async () => {
+    if (!revisionModalItem) return;
+    const note = resubmitNote.trim();
+    if (note.length < 2) {
+      setNotice('재요청 메모를 2자 이상 입력해 주세요.');
+      return;
+    }
+    setSubmittingRevision(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'RESUBMIT_REVISION',
+          itemId: revisionModalItem.id,
+          resubmitNote: note,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; message?: string };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '재요청 메모 전송 실패');
+        return;
+      }
+      setNotice(json.message || '✓ 재요청 메모가 전달되었습니다.');
+      setRevisionModalItem(null);
+      await loadShop(filterCat);
+    } finally {
+      setSubmittingRevision(false);
     }
   };
 
@@ -230,7 +346,17 @@ export default function PublishingShopPage() {
                     setUnlocked(null);
                     setNotice('');
                   }}
-                  className={`flex flex-col overflow-hidden rounded-2xl border text-left shadow-lg transition hover:-translate-y-0.5 hover:shadow-2xl ${meta.panelCls}`}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedItem(item);
+                      setUnlocked(null);
+                      setNotice('');
+                    }
+                  }}
+                  className={`flex cursor-pointer flex-col overflow-hidden rounded-2xl border text-left shadow-lg transition hover:-translate-y-0.5 hover:shadow-2xl ${meta.panelCls}`}
                 >
                   <div className="flex aspect-[4/5] w-full flex-col justify-between p-4">
                     <div className="flex items-center justify-between gap-2">
@@ -257,7 +383,47 @@ export default function PublishingShopPage() {
                       </span>
                     </div>
                   </div>
-                </button>
+                  {(isChairman || item.author_email === loggedInEmail) && (
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-white/15 bg-black/40 px-3 py-2 text-[11px]">
+                      {item.author_email === loggedInEmail && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRevisionModal(item);
+                          }}
+                          className="rounded bg-indigo-500 px-2 py-1 font-bold text-white hover:bg-indigo-400"
+                        >
+                          교체/재요청
+                        </button>
+                      )}
+                      {isChairman && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleChairmanQuickAction(item, 'HIDDEN');
+                            }}
+                            className="rounded bg-amber-500 px-2 py-1 font-bold text-slate-950 hover:bg-amber-400"
+                          >
+                            임시창고
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleChairmanQuickAction(item, 'DELETE');
+                            }}
+                            className="rounded bg-rose-600 px-2 py-1 font-bold text-white hover:bg-rose-500"
+                          >
+                            삭제
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -340,6 +506,96 @@ export default function PublishingShopPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {revisionModalItem && (
+        <div
+          onClick={() => setRevisionModalItem(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg space-y-3 rounded-2xl border border-indigo-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div>
+                <h3 className="text-base font-extrabold text-indigo-300">📦 상품상자 교체 요청 / 재요청</h3>
+                <p className="text-[11px] text-slate-400">{revisionModalItem.title}</p>
+              </div>
+              <button type="button" onClick={() => setRevisionModalItem(null)} className="text-sm font-bold text-slate-400 hover:text-white">
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="block font-semibold text-slate-300">
+                1줄 교체 사유 (반려 시 예치 엔스 자동 환원)
+                <input
+                  type="text"
+                  value={revisionReason}
+                  onChange={(e) => setRevisionReason(e.target.value)}
+                  placeholder="예: 오탈자 수정 및 2장 음성 교체"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </label>
+
+              <label className="block font-semibold text-slate-300">
+                교체 예치 엔스 (선택)
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={revisionCostEns}
+                  onChange={(e) => setRevisionCostEns(Math.max(0, Number(e.target.value || 0)))}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </label>
+
+              <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[11px] text-indigo-200">
+                <input
+                  type="checkbox"
+                  checked={attachVoiceBook}
+                  onChange={(e) => setAttachVoiceBook(e.target.checked)}
+                />
+                <span>보이스북(TTS) 연결 (+100엔스 예치 · 판매 수익 50:50 정산 안내)</span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={submittingRevision}
+                  onClick={() => void handleRequestRevision()}
+                  className="rounded-lg bg-indigo-500 px-3.5 py-2 font-bold text-white hover:bg-indigo-400 disabled:opacity-50"
+                >
+                  교체 승인 요청
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-slate-800 pt-3 text-xs">
+              <label className="block font-semibold text-cyan-300">
+                반려 후 재요청 메모
+                <input
+                  type="text"
+                  value={resubmitNote}
+                  onChange={(e) => setResubmitNote(e.target.value)}
+                  placeholder="예: 반려 사유 반영해 수정본 재검토 부탁드립니다."
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+              </label>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={submittingRevision}
+                  onClick={() => void handleResubmitRevision()}
+                  className="rounded-lg bg-cyan-600 px-3.5 py-2 font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
+                >
+                  재요청 메모 전송
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
