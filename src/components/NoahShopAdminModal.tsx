@@ -13,8 +13,12 @@ interface AdminShopItem {
   price_ens: number;
   status: string;
   revision?: number;
+  revision_status?: string;
   cancel_reason?: string;
   admin_reason?: string;
+  resubmit_note?: string;
+  pending_ens?: number;
+  refunded_at?: string;
   created_at: string;
 }
 
@@ -32,6 +36,9 @@ export default function NoahShopAdminModal({
   const [items, setItems] = useState<AdminShopItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
 
   const loadItems = async () => {
     setLoading(true);
@@ -97,8 +104,111 @@ export default function NoahShopAdminModal({
             ? '✓ 즉시 차단 및 저자 인앱 통보 완료'
             : '✓ 영구 삭제 완료',
     );
+    setSelectedIds((prev) => prev.filter((id) => id !== itemId));
     void loadItems();
   };
+
+  const handleRevisionDecision = async (itemId: string, decision: 'APPROVE' | 'REJECT') => {
+    let adminReason = '';
+    if (decision === 'REJECT') {
+      const input = window.prompt('교체 반려 사유를 입력해 주세요 (예치 엔스 자동 환원):');
+      if (input === null) return;
+      adminReason = input.trim() || '교체 요청이 반려되었습니다.';
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        action: decision === 'APPROVE' ? 'ADMIN_APPROVE_REVISION' : 'ADMIN_REJECT_REVISION',
+        itemId,
+        adminReason,
+        passcode,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      success?: boolean;
+      error?: string;
+      refundedEns?: number;
+      revision?: number;
+    };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '교체 검토 처리 실패');
+      return;
+    }
+    setNotice(
+      decision === 'APPROVE'
+        ? `✓ 교체 승인 및 v${json.revision || ''} 반영 완료`
+        : `✓ 교체 반려 완료 (환원: ${(json.refundedEns || 0).toLocaleString()}엔스)`,
+    );
+    void loadItems();
+  };
+
+  const handleBulkStatusApply = async () => {
+    if (selectedIds.length === 0) {
+      setNotice('일괄 변경할 항목을 먼저 선택해 주세요.');
+      return;
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        action: 'ADMIN_SET_STATUS',
+        itemIds: selectedIds,
+        nextStatus: bulkRadioStatus,
+        passcode,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; updatedCount?: number };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '일괄 상태 변경 실패');
+      return;
+    }
+    setNotice(`✓ ${json.updatedCount || selectedIds.length}개 항목을 ${bulkRadioStatus} 상태로 변경했습니다.`);
+    setSelectedIds([]);
+    void loadItems();
+  };
+
+  const handlePurgeHidden = async () => {
+    const hiddenTargets = items.filter(
+      (it) => (it.status === 'HIDDEN' || it.status === 'BANNED') && (selectedIds.length === 0 || selectedIds.includes(it.id)),
+    );
+    const targetIds = hiddenTargets.map((it) => it.id);
+    if (targetIds.length === 0) {
+      setNotice('임시창고(HIDDEN) 또는 차단(BANNED) 항목이 없습니다.');
+      return;
+    }
+    if (!window.confirm(`임시창고/차단 항목 ${targetIds.length}개를 영구 삭제(휴지통 비우기)하시겠습니까?`)) {
+      return;
+    }
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        action: 'ADMIN_PURGE_HIDDEN',
+        itemIds: targetIds,
+        passcode,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; deletedCount?: number };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '휴지통 비우기 실패');
+      return;
+    }
+    setNotice(`✓ 임시창고/차단 ${json.deletedCount || targetIds.length}개 영구 삭제 완료`);
+    setSelectedIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+    void loadItems();
+  };
+
+  const filteredItems = items.filter((item) => {
+    if (statusFilter === 'ALL') return true;
+    if (statusFilter === 'REVISION') {
+      return item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED' || item.revision_status === 'REJECTED';
+    }
+    return item.status === statusFilter;
+  });
 
   return (
     <div
@@ -121,6 +231,56 @@ export default function NoahShopAdminModal({
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              { id: 'ALL', label: '전체' },
+              { id: 'APPROVED', label: '출판중' },
+              { id: 'REVISION', label: '교체검토' },
+              { id: 'HIDDEN', label: '임시창고' },
+              { id: 'BANNED', label: '차단' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`rounded px-2.5 py-1 font-bold transition ${
+                  statusFilter === tab.id ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(['APPROVED', 'HIDDEN', 'BANNED'] as const).map((st) => (
+              <label key={st} className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-slate-200">
+                <input
+                  type="radio"
+                  name="bulkStatusRadio"
+                  checked={bulkRadioStatus === st}
+                  onChange={() => setBulkRadioStatus(st)}
+                />
+                <span>{st === 'APPROVED' ? '출판중' : st === 'HIDDEN' ? '임시창고' : '차단'}</span>
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => void handleBulkStatusApply()}
+              className="rounded bg-cyan-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-cyan-500"
+            >
+              선택 일괄변경 ({selectedIds.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePurgeHidden()}
+              className="rounded border border-rose-700 bg-rose-950 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-900"
+            >
+              휴지통 비우기
+            </button>
+          </div>
+        </div>
+
         {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
 
         <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
@@ -129,45 +289,79 @@ export default function NoahShopAdminModal({
           ) : items.length === 0 ? (
             <div className="py-10 text-center text-slate-400">출판된 작품이 없습니다.</div>
           ) : (
-            items.map((item) => (
+            filteredItems.map((item) => (
               <div
                 key={item.id}
-                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 ${
-                  item.status === 'CANCEL_REQUESTED'
+                className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3 ${
+                  item.status === 'CANCEL_REQUESTED' || item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED'
                     ? 'border-amber-400/70 bg-amber-950/20'
                     : 'border-slate-800 bg-slate-950'
                 }`}
               >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="font-bold text-white">
-                    [{item.category.toUpperCase()}] {item.title} ({item.is_completed ? '완결' : `${item.chapter_no}장`} · v{item.revision || 1})
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-white">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(item.id)}
+                      onChange={(e) =>
+                        setSelectedIds((prev) =>
+                          e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
+                        )
+                      }
+                    />
+                    <span>
+                      [{item.category.toUpperCase()}] {item.title} ({item.is_completed ? '완결' : `${item.chapter_no}장`} · v{item.revision || 1})
+                    </span>
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {item.author_name} ({item.author_email}) · {item.price_ens.toLocaleString()}엔스 · 상태:{' '}
-                    <span
-                      className={
-                        item.status === 'APPROVED'
-                          ? 'font-bold text-emerald-300'
-                          : item.status === 'CANCEL_REQUESTED'
-                            ? 'font-bold text-amber-300'
-                            : 'font-bold text-rose-300'
-                      }
-                    >
-                      {item.status}
-                    </span>
+                    <span className="font-bold text-emerald-300">{item.status}</span>
+                    {item.revision_status && item.revision_status !== 'NONE' && (
+                      <span className="ml-2 rounded bg-indigo-950 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                        교체:{item.revision_status}
+                      </span>
+                    )}
+                    {Number(item.pending_ens || 0) > 0 && (
+                      <span className="ml-2 text-amber-300">예치 {Number(item.pending_ens).toLocaleString()}엔스</span>
+                    )}
+                    {item.refunded_at && (
+                      <span className="ml-2 text-cyan-300">환원완료</span>
+                    )}
                   </div>
-                  {item.cancel_reason && (
-                    <div className="text-[11px] font-semibold text-amber-200">
-                      취소 요청 사유: {item.cancel_reason}
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    <div className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]">
+                      <span className="font-bold text-amber-300">요청 사유: </span>
+                      <span className="text-slate-200">{item.cancel_reason || '-'}</span>
                     </div>
-                  )}
-                  {item.admin_reason && (
-                    <div className="text-[11px] font-semibold text-rose-300">
-                      관리자 조치 사유: {item.admin_reason}
+                    <div className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]">
+                      <span className="font-bold text-rose-300">반려 사유: </span>
+                      <span className="text-slate-200">{item.admin_reason || '-'}</span>
                     </div>
-                  )}
+                    <div className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]">
+                      <span className="font-bold text-cyan-300">재요청 메모: </span>
+                      <span className="text-slate-200">{item.resubmit_note || '-'}</span>
+                    </div>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {(item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevisionDecision(item.id, 'APPROVE')}
+                        className="rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500"
+                      >
+                        교체 승인
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevisionDecision(item.id, 'REJECT')}
+                        className="rounded bg-amber-600 px-2.5 py-1 font-bold text-slate-950 hover:bg-amber-500"
+                      >
+                        교체 반려+환원
+                      </button>
+                    </>
+                  )}
                   {item.status === 'CANCEL_REQUESTED' && (
                     <>
                       <button
