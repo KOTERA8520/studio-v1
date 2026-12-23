@@ -4670,7 +4670,7 @@ const handleGenerateNovel = async (
                           return;
                         }
                         setTtsAudioUrl(json.audioDataUrl);
-                        setTtsNotice((json as { publishedItemId?: string | null }).publishedItemId ? `✓ 제${currentChapter}장 보이스북 완성 및 출판상점 자동 등록 완료! (${json.chunkCount || 1}구간 · 200엔스 차감)` : `✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
+                        setTtsNotice((json as { publishedItemId?: string | null }).publishedItemId ? `✓ 제${currentChapter}장 보이스북 완성 및 상품상자 반영 완료! (${json.chunkCount || 1}구간 · 200엔스 차감)` : `✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
                       } finally {
                         setIsTtsLoading(false);
                       }
