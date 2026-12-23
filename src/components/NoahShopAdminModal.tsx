@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 
 interface AdminShopItem {
   id: string;
-  category: 'novel' | 'webtoon' | 'shortform';
+  category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
   title: string;
   author_email: string;
   author_name: string;
@@ -43,10 +43,12 @@ export default function NoahShopAdminModal({
         error?: string;
       };
       if (!res.ok || !json.success) {
-        setNotice(json.error || '출판 목록 조회 실패');
+        setNotice(json.error || `출판 목록 조회 실패 (HTTP ${res.status})`);
         return;
       }
       setItems(json.items || []);
+    } catch {
+      setNotice('출판 목록 조회 중 통신 오류가 발생했습니다.');
     } finally {
       setLoading(false);
     }
@@ -109,7 +111,7 @@ export default function NoahShopAdminModal({
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
-            <h2 className="text-base font-bold text-emerald-300">🏪 출판 상점 관리 (취소 승인 · 즉시 차단)</h2>
+            <h2 className="text-base font-bold text-emerald-300">🏪 출판관리 (취소 승인 · 즉시 차단)</h2>
             <p className="text-[11px] text-slate-400">
               취소 요청 건은 기존 독자 보호를 위해 [취소 승인(판매중지)] 처리되며, 저품질/위반작은 즉시 차단 + 사유 통보됩니다.
             </p>
@@ -209,3 +211,6 @@ export default function NoahShopAdminModal({
     </div>
   );
 }
+```[cite: 8]
+
+커밋·배포 후 내 집무실에서 **출판관리** 열었을 때 목록이 뜨는지, 혹시 401/에러 문구가 뜨는지 바로 확인해 주세요.
