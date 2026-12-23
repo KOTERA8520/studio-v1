@@ -273,6 +273,72 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === 'REVISE') {
+      const itemId = String(body.itemId || '').trim();
+      const nextContent = typeof body.contentText === 'string' ? body.contentText.trim() : '';
+      const nextTitle = String(body.title || '').trim().slice(0, 80);
+      if (!itemId || !nextContent) {
+        return NextResponse.json({ success: false, error: '작품 ID와 수정 본문이 필요합니다.' }, { status: 400 });
+      }
+      const existing = await db
+        .prepare(`SELECT id, author_email, title, COALESCE(revision, 1) AS revision FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; author_email: string; title: string; revision: number }>();
+      if (!existing) {
+        return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      if (existing.author_email !== userSession.email) {
+        return NextResponse.json({ success: false, error: '작성자 본인만 개정판을 등록할 수 있습니다.' }, { status: 403 });
+      }
+
+      const nextRev = existing.revision + 1;
+      await db
+        .prepare(
+          `UPDATE shop_items SET title = ?, content_text = ?, revision = ?, updated_at = datetime('now') WHERE id = ?`,
+        )
+        .bind(nextTitle || existing.title, nextContent, nextRev, itemId)
+        .run();
+
+      return NextResponse.json({
+        success: true,
+        itemId,
+        revision: nextRev,
+        message: `✓ v${nextRev} 개정판이 동일 상품 박스에 반영되었습니다. 기존 구매 독자도 무상 열람 가능합니다.`,
+      });
+    }
+
+    if (action === 'REQUEST_CANCEL') {
+      const itemId = String(body.itemId || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 200);
+      if (!itemId || reason.length < 2) {
+        return NextResponse.json({ success: false, error: '출판 취소 사유를 입력해 주세요.' }, { status: 400 });
+      }
+      const existing = await db
+        .prepare(`SELECT id, author_email FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; author_email: string }>();
+      if (!existing) {
+        return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      if (existing.author_email !== userSession.email) {
+        return NextResponse.json({ success: false, error: '작성자 본인만 출판 취소를 요청할 수 있습니다.' }, { status: 403 });
+      }
+
+      await db
+        .prepare(
+          `UPDATE shop_items SET status = 'CANCEL_REQUESTED', cancel_reason = ?, updated_at = datetime('now') WHERE id = ?`,
+        )
+        .bind(reason, itemId)
+        .run();
+
+      return NextResponse.json({
+        success: true,
+        itemId,
+        status: 'CANCEL_REQUESTED',
+        message: '출판 취소 요청이 편집실에 접수되었습니다. 승인 전까지 기존 독자는 정상 열람 가능합니다.',
+      });
+    }
+
     if (action === 'UNLOCK') {
       const itemId = String(body.itemId || '').trim();
       if (!itemId) {
@@ -344,17 +410,61 @@ export async function POST(req: NextRequest) {
         );
       }
 
----
+      await db
+        .prepare(
+          `INSERT INTO shop_purchases (buyer_email, item_id, paid_ens, author_share_ens, platform_share_ens) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(userSession.email, itemId, price, authorShare, platformShare)
+        .run();
 
-### 3️⃣ 부분 패치: `src/app/page.tsx` *(1단계 보이스북 상점 출판 버튼 추가)*
+      await db
+        .prepare(
+          `UPDATE ens_users SET earned_ens = earned_ens + ?, updated_at = datetime('now') WHERE email = ?`,
+        )
+        .bind(authorShare, item.author_email)
+        .run();
 
-* **대상 파일 경로:** `src/app/page.tsx`
-* **커밋 메시지:** `feat: 1단계 보이스북 생성 직후 출판상점(300엔스 오디오북) 등록 버튼 추가`
+      const buyerAfter = await ensureEnsUser(db, userSession.email, userSession.nickname);
+      const authorAfter = await ensureEnsUser(db, item.author_email, item.author_name);
 
-```json
-[
-  {
-    "search": "              {ttsAudioUrl && (\n                <div className=\"flex flex-wrap items-center gap-2 pt-1\">\n                  <audio controls src={ttsAudioUrl} className=\"h-9 flex-1 min-w-[200px]\" />\n                  <a\n                    href={ttsAudioUrl}\n                    download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}\n                    className=\"rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white\"\n                  >\n                    🎧 MP3 다운로드\n                  </a>\n                </div>\n              )}",
-    "replace": "              {ttsAudioUrl && (\n                <div className=\"space-y-2 pt-1\">\n                  <div className=\"flex flex-wrap items-center gap-2\">\n                    <audio controls src={ttsAudioUrl} className=\"h-9 flex-1 min-w-[200px]\" />\n                    <a\n                      href={ttsAudioUrl}\n                      download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}\n                      className=\"rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white\"\n                    >\n                      🎧 MP3 다운로드\n                    </a>\n                    <button\n                      type=\"button\"\n                      onClick={async () => {\n                        if (!window.confirm(`《${currentProjectTitle} (제${currentChapter}장 보이스북)》을(를) 출판상점에 오디오북(300엔스)으로 등록하시겠습니까? (수익배분 50:50)`)) return;\n                        setTtsNotice('오디오북 상점 등록 중...');\n                        try {\n                          const res = await fetch('/api/shop', {\n                            method: 'POST',\n                            headers: { 'Content-Type': 'application/json' },\n                            credentials: 'include',\n                            body: JSON.stringify({\n                              action: 'PUBLISH',\n                              category: 'novelVoice',\n                              title: `${currentProjectTitle} (제${currentChapter}장 보이스북)`,\n                              chapterNo: currentChapter,\n                              isCompleted: 0,\n                              contentText: novelContent,\n                              audioBase64: ttsAudioUrl,\n                              agreedRevenueSplit: true,\n                            }),\n                          });\n                          const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };\n                          if (!res.ok || !json.success) {\n                            setTtsNotice(json.error || '오디오북 상점 등록 실패');\n                            return;\n                          }\n                          setTtsNotice('✓ 오디오북이 출판상점에 성공적으로 등록되었습니다!');\n                        } catch {\n                          setTtsNotice('오디오북 상점 등록 통신 오류');\n                        }\n                      }}\n                      className=\"rounded bg-amber-500 hover:bg-amber-400 px-3.5 py-1.5 text-[11px] font-extrabold text-slate-950\"\n                    >\n                      🎧 오디오북 출판하기 (300엔스)\n                    </button>\n                  </div>\n                </div>\n              )}"
+      await db
+        .prepare(
+          `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(userSession.email, -price, buyerAfter.balance_ens, `출판상점 열람: ${item.title}`, userSession.email)
+        .run();
+
+      await db
+        .prepare(
+          `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(item.author_email, authorShare, authorAfter.balance_ens, `출판상점 수익(50%): ${item.title}`, userSession.email)
+        .run();
+
+      return NextResponse.json({
+        success: true,
+        reRead: false,
+        paidEns: price,
+        authorShareEns: authorShare,
+        balanceEns: buyerAfter.balance_ens,
+        earnedEns: buyerAfter.earned_ens,
+        item: {
+          id: item.id,
+          category: item.category,
+          title: item.title,
+          chapterNo: item.chapter_no,
+          contentText: item.content_text,
+          audioBase64: item.audio_base64,
+          driveFileId: item.drive_file_id,
+        },
+      });
+    }
+
+    return NextResponse.json({ success: false, error: '지원하지 않는 action입니다.' }, { status: 400 });
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : '출판 상점 처리 오류' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
   }
-]
+}
