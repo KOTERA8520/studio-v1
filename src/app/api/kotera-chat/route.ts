@@ -5,8 +5,11 @@ import { buildLawKnowledgeContext } from '../../../lib/kotera-law-knowledge';
 export const runtime = 'edge';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_PRIMARY_MODEL = 'openai/gpt-oss-120b';
-const GROQ_FALLBACK_MODEL = 'openai/gpt-oss-20b';
+const GROQ_MODEL_CHAIN = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+];
 
 const RESTRICTED_RESPONSE =
   '지금 질문에 대해서는 답변이 제한되니 양해해 주시기 바랍니다.\n\n' +
@@ -446,26 +449,35 @@ function buildLearnedKbContext(entries: LearnedKbEntry[]): string {
   return `\n### [협회장 직접 등록·학습 지식베이스 — 최우선 준용]\n${lines.join('\n')}\n`;
 }
 
-function getGroqApiKey(): string {
+function collectGroqApiKeys(): string[] {
   const cfEnv = getCloudflareContextEnv();
-  const candidates = [
+  const g = globalThis as any;
+  const rawList = [
     cfEnv.GROQ_API_KEY,
-    cfEnv.NEXT_PUBLIC_GROQ_API_KEY,
+    cfEnv.GROQ_API_KEY_1,
+    cfEnv.GROQ_API_KEY_2,
+    cfEnv.GROQ_KEY,
     process.env.GROQ_API_KEY,
-    process.env.NEXT_PUBLIC_GROQ_API_KEY,
-    (globalThis as any).GROQ_API_KEY,
-    (globalThis as any).process?.env?.GROQ_API_KEY,
-    (globalThis as any).__ENV__?.GROQ_API_KEY,
+    process.env.GROQ_API_KEY_1,
+    process.env.GROQ_API_KEY_2,
+    process.env.GROQ_KEY,
+    g.GROQ_API_KEY,
+    g.process?.env?.GROQ_API_KEY,
   ];
-  for (const c of candidates) {
-    if (typeof c === 'string' && c.trim().startsWith('gsk_')) {
-      return c.trim();
-    }
-    if (typeof c === 'string' && c.trim().length > 10) {
-      return c.trim();
+  const out: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item.trim();
+    if (cleaned.length >= 10 && !out.includes(cleaned)) {
+      out.push(cleaned);
     }
   }
-  return '';
+  return out;
+}
+
+function getGroqApiKey(): string {
+  const keys = collectGroqApiKeys();
+  return keys[0] || '';
 }
 
 async function sendGroqRequest(
@@ -506,9 +518,9 @@ async function sendGroqRequest(
 async function callGroqChatSafe(
   systemPrompt: string,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
-): Promise<{ reply: string | null; reason: string }> {
-  const apiKey = getGroqApiKey();
-  if (!apiKey) return { reply: null, reason: 'GROQ_API_KEY_MISSING' };
+): Promise<{ reply: string | null; reason: string; modelUsed?: string }> {
+  const apiKeys = collectGroqApiKeys();
+  if (apiKeys.length === 0) return { reply: null, reason: 'GROQ_API_KEY_MISSING' };
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -518,14 +530,25 @@ async function callGroqChatSafe(
     })),
   ];
 
-  const primary = await sendGroqRequest(apiKey, GROQ_PRIMARY_MODEL, messages);
-  if (primary.text) return { reply: primary.text, reason: 'OK' };
+  const failReasons: string[] = [];
+  for (let mIdx = 0; mIdx < GROQ_MODEL_CHAIN.length; mIdx++) {
+    const targetModel = GROQ_MODEL_CHAIN[mIdx];
+    for (let kIdx = 0; kIdx < apiKeys.length; kIdx++) {
+      const activeKey = apiKeys[kIdx];
+      const outcome = await sendGroqRequest(activeKey, targetModel, messages);
+      if (outcome.text) {
+        return { reply: outcome.text, reason: 'OK', modelUsed: targetModel };
+      }
+      failReasons.push(`${targetModel}[k${kIdx}]:${outcome.reason}`);
+      if (outcome.reason.includes('429')) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
+  }
 
-  console.warn('[kotera-chat] 주력 모델(120B) 응답 실패 -> 20B 초고속 모델로 자동 전환:', primary.reason);
-  const fallback = await sendGroqRequest(apiKey, GROQ_FALLBACK_MODEL, messages);
   return {
-    reply: fallback.text,
-    reason: fallback.text ? 'OK' : `${primary.reason}/${fallback.reason}`,
+    reply: null,
+    reason: failReasons.slice(-2).join(' / ') || 'ALL_FALLBACKS_FAILED',
   };
 }
 
