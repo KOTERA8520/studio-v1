@@ -158,6 +158,120 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, itemId: targetItemId, status: 'DELETED' });
       }
 
+      if (action === 'ADMIN_SET_STATUS') {
+        const rawIds = Array.isArray(body.itemIds) ? body.itemIds : targetItemId ? [targetItemId] : [];
+        const itemIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
+        const nextStatus = String(body.nextStatus || '').trim().toUpperCase();
+        if (itemIds.length === 0 || !['APPROVED', 'HIDDEN', 'BANNED'].includes(nextStatus)) {
+          return NextResponse.json({ success: false, error: '대상 상품과 상태 값이 올바르지 않습니다.' }, { status: 400 });
+        }
+        let updatedCount = 0;
+        for (const id of itemIds) {
+          const res = await db
+            .prepare(`UPDATE shop_items SET status = ?, updated_at = datetime('now') WHERE id = ?`)
+            .bind(nextStatus, id)
+            .run();
+          updatedCount += Number(res?.meta?.changes || 0);
+        }
+        return NextResponse.json({ success: true, itemIds, updatedCount, status: nextStatus });
+      }
+
+      if (action === 'ADMIN_PURGE_HIDDEN') {
+        const rawIds = Array.isArray(body.itemIds) ? body.itemIds : targetItemId ? [targetItemId] : [];
+        const itemIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
+        if (itemIds.length === 0) {
+          return NextResponse.json({ success: false, error: '완전 삭제할 임시창고 항목을 선택해 주세요.' }, { status: 400 });
+        }
+        let deletedCount = 0;
+        for (const id of itemIds) {
+          const res = await db
+            .prepare(`DELETE FROM shop_items WHERE id = ? AND status IN ('HIDDEN', 'BANNED')`)
+            .bind(id)
+            .run();
+          deletedCount += Number(res?.meta?.changes || 0);
+        }
+        return NextResponse.json({ success: true, deletedCount, status: 'PURGED' });
+      }
+
+      if (action === 'ADMIN_APPROVE_REVISION') {
+        const row = await db
+          .prepare(`SELECT id, title, content_text, audio_base64, archive_snapshot, COALESCE(revision, 1) AS revision FROM shop_items WHERE id = ?`)
+          .bind(targetItemId)
+          .first<{ id: string; title: string; content_text: string | null; audio_base64: string | null; archive_snapshot: string | null; revision: number }>();
+        if (!row) {
+          return NextResponse.json({ success: false, error: '해당 작품을 찾을 수 없습니다.' }, { status: 404 });
+        }
+        let snapContent: string | null = null;
+        let snapAudio: string | null = null;
+        if (row.archive_snapshot) {
+          try {
+            const parsed = JSON.parse(row.archive_snapshot) as { content_text?: string | null; audio_base64?: string | null };
+            snapContent = typeof parsed.content_text === 'string' ? parsed.content_text : null;
+            snapAudio = typeof parsed.audio_base64 === 'string' ? parsed.audio_base64 : null;
+          } catch {
+            // ignore invalid snapshot json
+          }
+        }
+        const nextContent = typeof body.contentText === 'string' && body.contentText.trim() ? body.contentText.trim() : snapContent ?? row.content_text;
+        const nextAudio = typeof body.audioBase64 === 'string' && body.audioBase64.trim() ? body.audioBase64.trim() : snapAudio ?? row.audio_base64;
+        const nextRev = Number(row.revision || 1) + 1;
+        await db
+          .prepare(
+            `UPDATE shop_items
+             SET revision = ?,
+                 content_text = ?,
+                 audio_base64 = ?,
+                 status = 'APPROVED',
+                 revision_status = 'APPROVED',
+                 pending_ens = 0,
+                 updated_at = datetime('now')
+             WHERE id = ?`,
+          )
+          .bind(nextRev, nextContent, nextAudio, targetItemId)
+          .run();
+        return NextResponse.json({ success: true, itemId: targetItemId, revision: nextRev, status: 'APPROVED' });
+      }
+
+      if (action === 'ADMIN_REJECT_REVISION') {
+        const adminReason = String(body.adminReason || body.reason || '교체 요청이 반려되었습니다.').trim().slice(0, 200);
+        const row = await db
+          .prepare(`SELECT id, title, author_email, author_name, COALESCE(pending_ens, 0) AS pending_ens, COALESCE(refunded_at, '') AS refunded_at FROM shop_items WHERE id = ?`)
+          .bind(targetItemId)
+          .first<{ id: string; title: string; author_email: string; author_name: string; pending_ens: number; refunded_at: string }>();
+        if (!row) {
+          return NextResponse.json({ success: false, error: '해당 작품을 찾을 수 없습니다.' }, { status: 404 });
+        }
+        const refundAmount = Math.max(0, Math.trunc(Number(row.pending_ens || 0)));
+        let refundedEns = 0;
+        if (row.author_email && refundAmount > 0 && !row.refunded_at) {
+          const authorUser = await ensureEnsUser(db, row.author_email, row.author_name);
+          await db
+            .prepare(`UPDATE ens_users SET balance_ens = balance_ens + ?, updated_at = datetime('now') WHERE email = ?`)
+            .bind(refundAmount, row.author_email)
+            .run();
+          const afterUser = await ensureEnsUser(db, row.author_email, row.author_name);
+          await db
+            .prepare(`INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, 'ADMIN')`)
+            .bind(row.author_email, refundAmount, afterUser.balance_ens, `[교체 반려 환원] 《${row.title}》 — 사유: ${adminReason}`)
+            .run();
+          refundedEns = refundAmount;
+          void authorUser;
+        }
+        await db
+          .prepare(
+            `UPDATE shop_items
+             SET admin_reason = ?,
+                 revision_status = 'REJECTED',
+                 pending_ens = 0,
+                 refunded_at = CASE WHEN ? > 0 AND COALESCE(refunded_at, '') = '' THEN datetime('now') ELSE refunded_at END,
+                 updated_at = datetime('now')
+             WHERE id = ?`,
+          )
+          .bind(adminReason, refundedEns, targetItemId)
+          .run();
+        return NextResponse.json({ success: true, itemId: targetItemId, refundedEns, status: 'REJECTED' });
+      }
+
       if (action === 'ADMIN_CANCEL_APPROVE') {
         await db
           .prepare(`UPDATE shop_items SET status = 'HIDDEN', cancel_reason = '저자 요청에 의한 판매 중지 승인', updated_at = datetime('now') WHERE id = ?`)
@@ -337,6 +451,88 @@ export async function POST(req: NextRequest) {
         status: 'CANCEL_REQUESTED',
         message: '출판 취소 요청이 편집실에 접수되었습니다. 승인 전까지 기존 독자는 정상 열람 가능합니다.',
       });
+    }
+
+    if (action === 'REQUEST_REVISION') {
+      const itemId = String(body.itemId || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 200);
+      const costEns = Math.max(0, Math.trunc(Number(body.costEns || 0)));
+      if (!itemId || reason.length < 2) {
+        return NextResponse.json({ success: false, error: '상품 ID와 교체 사유(2자 이상)를 입력해 주세요.' }, { status: 400 });
+      }
+      const existing = await db
+        .prepare(`SELECT id, author_email, title FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; author_email: string; title: string }>();
+      if (!existing) {
+        return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      if (existing.author_email !== userSession.email) {
+        return NextResponse.json({ success: false, error: '작성자 본인만 교체를 요청할 수 있습니다.' }, { status: 403 });
+      }
+      if (costEns > 0) {
+        const deduct = await db
+          .prepare(`UPDATE ens_users SET balance_ens = balance_ens - ?, updated_at = datetime('now') WHERE email = ? AND balance_ens >= ?`)
+          .bind(costEns, userSession.email, costEns)
+          .run();
+        if ((deduct.meta?.changes ?? 0) === 0) {
+          return NextResponse.json({ success: false, code: 'INSUFFICIENT_ENS', error: `교체 예치 엔스가 부족합니다. (필요: ${costEns.toLocaleString()}엔스)` }, { status: 402 });
+        }
+        const afterDeduct = await ensureEnsUser(db, userSession.email, userSession.nickname);
+        await db
+          .prepare(`INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`)
+          .bind(userSession.email, -costEns, afterDeduct.balance_ens, `[교체 승인 예치] 《${existing.title}》 — ${reason}`, userSession.email)
+          .run();
+      }
+      const snapshotJson = JSON.stringify({
+        content_text: typeof body.contentText === 'string' ? body.contentText : null,
+        audio_base64: typeof body.audioBase64 === 'string' ? body.audioBase64 : null,
+        requestedAt: new Date().toISOString(),
+      });
+      await db
+        .prepare(
+          `UPDATE shop_items
+           SET revision_status = 'PENDING',
+               cancel_reason = ?,
+               resubmit_note = '',
+               pending_ens = ?,
+               refunded_at = '',
+               archive_snapshot = ?,
+               updated_at = datetime('now')
+           WHERE id = ?`,
+        )
+        .bind(reason, costEns, snapshotJson, itemId)
+        .run();
+      return NextResponse.json({ success: true, itemId, revisionStatus: 'PENDING', pendingEns: costEns, message: '상품상자 교체 승인 요청이 접수되었습니다.' });
+    }
+
+    if (action === 'RESUBMIT_REVISION') {
+      const itemId = String(body.itemId || '').trim();
+      const note = String(body.resubmitNote || body.reason || '').trim().slice(0, 200);
+      if (!itemId || note.length < 2) {
+        return NextResponse.json({ success: false, error: '재요청 메모를 입력해 주세요.' }, { status: 400 });
+      }
+      const existing = await db
+        .prepare(`SELECT id, author_email FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; author_email: string }>();
+      if (!existing) {
+        return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      if (existing.author_email !== userSession.email) {
+        return NextResponse.json({ success: false, error: '작성자 본인만 재요청할 수 있습니다.' }, { status: 403 });
+      }
+      await db
+        .prepare(
+          `UPDATE shop_items
+           SET revision_status = 'RESUBMITTED',
+               resubmit_note = ?,
+               updated_at = datetime('now')
+           WHERE id = ?`,
+        )
+        .bind(note, itemId)
+        .run();
+      return NextResponse.json({ success: true, itemId, revisionStatus: 'RESUBMITTED', message: '재요청 메모가 전달되었습니다.' });
     }
 
     if (action === 'UNLOCK') {
