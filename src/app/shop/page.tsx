@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 
 interface ShopItem {
   id: string;
-  category: 'novel' | 'webtoon' | 'shortform';
+  category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
   title: string;
   author_email: string;
   author_name: string;
@@ -17,10 +17,11 @@ interface ShopItem {
 
 interface UnlockedContent {
   id: string;
-  category: 'novel' | 'webtoon' | 'shortform';
+  category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
   title: string;
   chapterNo: number;
   contentText: string | null;
+  audioBase64?: string | null;
   driveFileId: string | null;
   reRead: boolean;
 }
@@ -30,6 +31,11 @@ const CATEGORY_META = {
     label: '웹소설',
     panelCls: 'bg-gradient-to-br from-emerald-700 via-emerald-800 to-emerald-950 border-emerald-400/70',
     badgeCls: 'bg-emerald-950/80 text-emerald-200 border-emerald-400/50',
+  },
+  novelVoice: {
+    label: '보이스북',
+    panelCls: 'bg-gradient-to-br from-indigo-700 via-indigo-900 to-slate-950 border-indigo-400/70',
+    badgeCls: 'bg-indigo-950/80 text-indigo-200 border-indigo-400/50',
   },
   webtoon: {
     label: '웹툰',
@@ -44,7 +50,7 @@ const CATEGORY_META = {
 } as const;
 
 export default function PublishingShopPage() {
-  const [filterCat, setFilterCat] = useState<'all' | 'novel' | 'webtoon' | 'shortform'>('all');
+  const [filterCat, setFilterCat] = useState<'all' | 'novel' | 'novelVoice' | 'webtoon' | 'shortform'>('all');
   const [items, setItems] = useState<ShopItem[]>([]);
   const [purchasedIds, setPurchasedIds] = useState<string[]>([]);
   const [loggedInEmail, setLoggedInEmail] = useState('');
@@ -134,6 +140,16 @@ export default function PublishingShopPage() {
     }
   };
 
+  const selectedMeta = selectedItem
+    ? CATEGORY_META[selectedItem.category] || CATEGORY_META.novel
+    : CATEGORY_META.novel;
+
+  const audioSrc = unlocked?.audioBase64
+    ? unlocked.audioBase64.startsWith('data:')
+      ? unlocked.audioBase64
+      : `data:audio/mpeg;base64,${unlocked.audioBase64}`
+    : '';
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-20 border-b border-slate-800 bg-[#121824]/95 px-4 py-3 backdrop-blur">
@@ -174,6 +190,7 @@ export default function PublishingShopPage() {
             [
               { id: 'all', label: '전체' },
               { id: 'novel', label: '웹소설 (초록)' },
+              { id: 'novelVoice', label: '보이스북 (인디고)' },
               { id: 'webtoon', label: '웹툰 (파랑)' },
               { id: 'shortform', label: '숏폼 드라마 (어두운 골드)' },
             ] as const
@@ -262,7 +279,7 @@ export default function PublishingShopPage() {
             <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
                 <div className="text-[11px] font-bold text-amber-300">
-                  {CATEGORY_META[selectedItem.category].label} · {selectedItem.is_completed ? '완결본' : `연재 제${selectedItem.chapter_no}장`}
+                  {selectedMeta.label} · {selectedItem.is_completed ? '완결본' : `연재 제${selectedItem.chapter_no}장`}
                 </div>
                 <h2 className="text-lg font-extrabold text-white">{selectedItem.title}</h2>
                 <div className="text-xs text-slate-400">
@@ -307,6 +324,9 @@ export default function PublishingShopPage() {
             ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
                 {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
+                {audioSrc && (
+                  <audio controls src={audioSrc} className="w-full" />
+                )}
                 <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200">
                   {unlocked.contentText?.startsWith('{') ? (
                     <div className="space-y-2">
