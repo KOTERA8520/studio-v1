@@ -530,6 +530,7 @@ async function callGroqChatSafe(
   ];
 
   const failReasons: string[] = [];
+  const deadKeys = new Set<number>();
   for (let mIdx = 0; mIdx < GROQ_MODEL_CHAIN.length; mIdx++) {
     const targetModel = GROQ_MODEL_CHAIN[mIdx];
     for (let kIdx = 0; kIdx < apiKeys.length; kIdx++) {
@@ -620,7 +621,7 @@ function buildKoteraHelperSystemPrompt(
   2. 법령·지침 답변 시 조문/항목명과 기준일을 함께 밝혀 신뢰도를 높이고, 세부 사업별 공고문이 우선 적용될 수 있으므로 최종 신청 전 해당 연도 공고문 및 협회(02-572-8520) 확인을 권고하십시오.
   3. 허위 서류 작성 등 불법적 편법을 안내하지 않도록 적법한 요건 준수를 전제로 설명하며, 단행본 원문 전체 복제 요청은 저작권 보호를 위해 정중히 거절하십시오.
 - **[규칙 5 — 위젯 가독성 및 완결성 (필수)]:**
-  1. 상담 창구는 표(| 열1 | 열2 | + | --- | --- |)와 \`###\`, \`**\`, \`---\` 같은 마크다운 기호를 출력하지 마십시오. 대신 제목은 \`[제목]\` 또는 \`1.\`, \`2.\` 번호로, 세부 항목은 \`•\` 기호와 줄바꿈으로 깔끔하게 작성하십시오.
+  1. 상담 창구는 마크다운 표(| 열1 | 열2 | + | --- | --- |)와 \`###\`, \`**\`, \`---\` 같은 마크다운 기호를 출력하지 마십시오. 대신 제목은 \`[제목]\` 또는 \`1.\`, \`2.\` 번호로, 세부 항목은 \`•\` 기호와 줄바꿈으로 깔끔하게 작성하십시오.
   2. 답변은 핵심 위주로 600~1,000자 내외로 간결하게 구성하고, 절대 문장 중간에 끊기지 않도록 반드시 끝인사까지 완결 지으십시오.
 
 ## 4. 검증된 협회 공식 팩트 베이스
@@ -973,7 +974,8 @@ export async function POST(req: NextRequest) {
 
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
-    const learnedKb = await loadLearnedKbFromGitHub().catch(() => ({
+    const learnedKb = await Promise.race([
+      loadLearnedKbFromGitHub().catch(() => ({
       entries: [] as LearnedKbEntry[],
     }));
     const learnedKbContext = buildLearnedKbContext(learnedKb.entries);
