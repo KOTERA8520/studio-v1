@@ -975,9 +975,11 @@ export async function POST(req: NextRequest) {
     const bookContext = buildBookKnowledgeContext(rawMessage, safeHistoryForSearch);
     const lawContext = buildLawKnowledgeContext(rawMessage, safeHistoryForSearch);
     const learnedKb = await Promise.race([
-      loadLearnedKbFromGitHub().catch(() => ({
-      entries: [] as LearnedKbEntry[],
-    }));
+      loadLearnedKbFromGitHub().catch(() => ({ entries: [] as LearnedKbEntry[] })),
+      new Promise<{ entries: LearnedKbEntry[] }>((resolve) =>
+        setTimeout(() => resolve({ entries: [] }), 3000)
+      ),
+    ]);
     const learnedKbContext = buildLearnedKbContext(learnedKb.entries);
 
     if (isRestrictedQuery(rawMessage)) {
