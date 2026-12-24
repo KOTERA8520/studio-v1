@@ -347,6 +347,45 @@ async function callDaWithDualModelFallback(
   const modelsToTry = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
   let lastErr: Error | null = null;
 
+  const groqKey = readServerEnv(['GROQ_API_KEY', 'GROQ_API_KEY_1', 'GROQ_API_KEY_2', 'GROQ_KEY']);
+  if (groqKey) {
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...contents.map((c) => ({
+        role: c.role === 'model' ? ('assistant' as const) : ('user' as const),
+        content: c.parts.map((p) => p.text).join('\n'),
+      })),
+    ];
+    for (const model of modelsToTry) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 25000);
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({ model, temperature: 0.65, max_tokens: 4096, messages }),
+        });
+        const data: any = await res.json().catch(() => null);
+        if (!res.ok) {
+          lastErr = new Error(data?.error?.message || `Groq HTTP ${res.status}`);
+          if (res.status === 429 || res.status === 503) await new Promise((r) => setTimeout(r, 800));
+          continue;
+        }
+        const text = String(data?.choices?.[0]?.message?.content || '').replace(/<br\s*\/?>/gi, ' / ').trim();
+        if (text) return text;
+        lastErr = new Error('Groq 응답 본문이 비어 있습니다.');
+      } catch (err: any) {
+        lastErr = err?.name === 'AbortError' ? new Error('Groq 타임아웃') : err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
   for (const model of modelsToTry) {
     const path = model.startsWith('gemini-') ? `v1beta/models/${encodeURIComponent(model)}:generateContent` : 'groq';
     const endpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
@@ -533,7 +572,7 @@ export async function POST(req: NextRequest) {
       gradeKey: gradeInfo.gradeKey,
       gradeLabel: gradeInfo.gradeLabel,
       daTitle: gradeInfo.daTitle,
-      reply,
+      reply: reply.replace(/<br\s*\/?>/gi, ' / '),
     });
   } catch (err: any) {
     return NextResponse.json(
