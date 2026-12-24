@@ -4,8 +4,8 @@ import { cookies } from 'next/headers';
 export const runtime = 'edge';
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
-const PRIMARY_MODEL = 'gemini-3.5-flash';
-const FALLBACK_MODEL = 'gemini-3.8-flash';
+const PRIMARY_MODEL = 'qwen/qwen3.8-27b';
+const FALLBACK_MODEL = 'openai/gpt-oss-120b';
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
@@ -344,11 +344,11 @@ async function callDaWithDualModelFallback(
 
   const offset = Math.floor(Math.random() * keys.length);
   const ordered = [...keys.slice(offset), ...keys.slice(0, offset)];
-  const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
+  const modelsToTry = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
   let lastErr: Error | null = null;
 
   for (const model of modelsToTry) {
-    const path = `v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const path = model.startsWith('gemini-') ? `v1beta/models/${encodeURIComponent(model)}:generateContent` : 'groq';
     const endpoint = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
     for (const key of ordered) {
       try {
