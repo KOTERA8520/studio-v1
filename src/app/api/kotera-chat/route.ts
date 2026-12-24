@@ -1051,7 +1051,7 @@ export async function POST(req: NextRequest) {
       reply = `회원님, 한국기술개발협회(KOTERA) 상담 센터입니다.\n\n현재 인공지능 서버 점검 중이나, 2026년 매칭펀딩 R&D 기획지원사업 및 제109기 기업R&D지도사 과정은 정상 접수 중입니다.\n\n• 매칭펀딩 지원사업 공고: https://cafe.daum.net/policyfund/HhFz/800\n• 제109기 교육연수 공고: https://cafe.daum.net/policyfund/HhFz/801\n• 사무국 직통: 02-572-8520 / info@kotera.or.kr\n\n문의사항을 남겨주시거나 사무국으로 연락 주시면 전문위원이 즉시 안내해 드리겠습니다.\n\n(${diag})`;
     }
     return NextResponse.json(
-      { success: true, persona: 'AI기업R&D지도사 도우미', reply },
+      { success: true, persona: 'AI기업R&D지도사 도우미', reply: reply.replace(/<br\s*\/?>/gi, ' / ') },
       { status: 200, headers: cors }
     );
   } catch (err: any) {
