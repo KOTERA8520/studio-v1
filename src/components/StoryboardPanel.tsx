@@ -736,14 +736,38 @@ export function StoryboardPanel({
     }
   };
 
-  const handleGenerateFourPanelSheet = async (char?: CharacterBibleItem) => {
-    if (!char) return;
+  const handleGenerateFourPanelSheet = async (targetChar?: CharacterBibleItem) => {
+    const list = targetChar ? [targetChar] : characters;
+    if (list.length === 0) {
+      setStatusNote('먼저 [+ 인물 추가] 또는 [✨ 원문에서 인물 추출]로 등장인물을 등록해 주세요.');
+      return;
+    }
     setCharPanelOpen(true);
-    const faceSnap = await handleGenerateCharacterSheet(char, 'faceFront');
-    await handleGenerateCharacterSheet(char, 'faceSide', faceSnap);
-    await handleGenerateCharacterSheet(char, 'bodyFront');
-    await handleGenerateCharacterSheet(char, 'bodyBack', faceSnap);
-    setStatusNote(`[${char.name}] 4종 개별 시트(동일 시드 + 정면 참조) 생성 완료. 검수 후 [확정]을 누르세요.`);
+    let generatedCount = 0;
+    for (const ch of list) {
+      let faceSnap = charSnapshotsMap[ch.id]?.faceFront || '';
+      if (!ch.sheets.faceFront?.confirmed && !faceSnap && !ch.sheets.faceFront?.imageUrl) {
+        faceSnap = await handleGenerateCharacterSheet(ch, 'faceFront');
+        if (faceSnap) generatedCount += 1;
+      }
+      if (!ch.sheets.faceSide?.confirmed && !charSnapshotsMap[ch.id]?.faceSide && !ch.sheets.faceSide?.imageUrl) {
+        const res = await handleGenerateCharacterSheet(ch, 'faceSide', faceSnap);
+        if (res) generatedCount += 1;
+      }
+      if (!ch.sheets.bodyFront?.confirmed && !charSnapshotsMap[ch.id]?.bodyFront && !ch.sheets.bodyFront?.imageUrl) {
+        const res = await handleGenerateCharacterSheet(ch, 'bodyFront');
+        if (res) generatedCount += 1;
+      }
+      if (!ch.sheets.bodyBack?.confirmed && !charSnapshotsMap[ch.id]?.bodyBack && !ch.sheets.bodyBack?.imageUrl) {
+        const res = await handleGenerateCharacterSheet(ch, 'bodyBack', faceSnap);
+        if (res) generatedCount += 1;
+      }
+    }
+    setStatusNote(
+      generatedCount > 0
+        ? `전체 ${list.length}명 미생성 4종 시트(${generatedCount}장) 일괄 생성 완료! 검수 후 [확정]을 누르세요.`
+        : `모든 등장인물(${list.length}명)의 4종 시트가 이미 생성되어 있습니다.`,
+    );
   };
 
   const handleMaskBodyFrontFace = async (char: CharacterBibleItem) => {
@@ -1213,18 +1237,26 @@ export function StoryboardPanel({
 
     const slotKey = `${scenarioIdx}-${cut.index}`;
     const slotLine = getCutSubtitleLines(cut)[slotIdx] || '';
-    const lockedCharacterTokens = characters
-      .filter((ch) => ch.identityPrompt.trim())
+    const beatContext = `${slotLine} ${cut.dialogue} ${cut.actionDesc} ${cut.visualPrompt}`.toLowerCase();
+    const matchedChars = characters.filter((ch) => {
+      const full = ch.name.trim().toLowerCase();
+      const firstToken = full.split(/\s+/)[0] || '';
+      return (full && beatContext.includes(full)) || (firstToken.length >= 2 && beatContext.includes(firstToken));
+    });
+    const activeCharsForBeat = (matchedChars.length > 0 ? matchedChars : characters.slice(0, 1)).slice(0, 2);
+    const characterRoster = activeCharsForBeat
+      .filter((ch) => ch.identityPrompt.trim() || ch.defaultWardrobe.trim())
       .map((ch) => {
         const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe;
-        return `${ch.name} (FIXED identity: ${ch.identityPrompt.trim()}${outfit ? `; Ch.${selectedChapterNum} outfit: ${outfit.trim()}` : ''})`;
+        const idDesc = ch.identityPrompt.trim().length > 6 ? ch.identityPrompt.trim() : '';
+        return `${ch.name}${idDesc ? ` (${idDesc})` : ''}${outfit ? ` wearing ${outfit.trim()}` : ''}`;
       })
-      .join(' | ');
-    const faceRefCandidate = characters.find(
+      .join('; ');
+    const faceRefCandidate = activeCharsForBeat.find(
       (ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || ''),
     );
     const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
-    const slotPrompt = `${lockedCharacterTokens ? `[CHARACTER LOCK: ${lockedCharacterTokens}] ` : ''}${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
+    const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
 
     setSlotStatusMap((prev) => {
       const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
@@ -1281,6 +1313,7 @@ export function StoryboardPanel({
           sceneContext: currentChapter.title,
           cutIndex: cut.index,
           slotIndex: slotIdx,
+          characterRoster,
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
@@ -1503,7 +1536,7 @@ export function StoryboardPanel({
     const lines = getCutSubtitleLines(cut).slice(0, 3);
     const st = cut.subtitleStyle;
     const slotHeight = height / 3;
-    const captionBarHeight = Math.max(92, Math.round(st.fontSize * 2.1));
+    const captionBarHeight = Math.max(114, Math.round(st.fontSize * 2.75));
 
     ctx.fillStyle = '#020617';
     ctx.fillRect(0, offsetY, width, height);
@@ -1588,7 +1621,7 @@ export function StoryboardPanel({
           }
         }
         if (cur.trim()) wrapped.push(cur.trim());
-        const finalLines = wrapped.length > 3 ? [...wrapped.slice(0, 2), `${wrapped[2].slice(0, 14)}…`] : wrapped;
+        const finalLines = wrapped.length > 4 ? [...wrapped.slice(0, 3), `${wrapped[3].slice(0, 14)}…`] : wrapped;
         const lh = baseFont * 1.22;
         const startY = barTop + captionBarHeight / 2 - ((finalLines.length - 1) * lh) / 2;
         finalLines.forEach((wl, wIdx) => {
@@ -2065,10 +2098,10 @@ export function StoryboardPanel({
             <button
               type="button"
               disabled={charGeneratingKey !== ''}
-              onClick={() => void handleGenerateFourPanelSheet(characters[0])}
+              onClick={() => void handleGenerateFourPanelSheet()}
               className="rounded-md border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
             >
-              4종 시트 일괄 생성
+              전체 인물 4종 시트 일괄 생성
             </button>
             <button
               type="button"
@@ -2101,9 +2134,19 @@ export function StoryboardPanel({
                         placeholder="역할"
                       />
                     </div>
-                    <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${confirmedCount === 4 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
-                      시트 확정 {confirmedCount}/4
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={charGeneratingKey !== ''}
+                        onClick={() => void handleGenerateFourPanelSheet(ch)}
+                        className="rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                      >
+                        이 인물 4종 생성
+                      </button>
+                      <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${confirmedCount === 4 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
+                        시트 확정 {confirmedCount}/4
+                      </span>
+                    </div>
                   </div>
                   <input
                     value={ch.identityPrompt}
