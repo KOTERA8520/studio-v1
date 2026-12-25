@@ -1461,17 +1461,13 @@ export default function NoahCommandCenterPage() {
           </a>
           <button
             type="button"
-            onClick={() => setIsEnsAdminOpen(true)}
-            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 border border-amber-400/70 text-xs font-bold transition shadow"
-          >
-            💎 엔스포인트 관리
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsShopAdminOpen(true)}
+            onClick={() => {
+              setIsEnsAdminOpen(false);
+              setIsShopAdminOpen(true);
+            }}
             className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/70 text-xs font-bold transition shadow"
           >
-            🏪 출판 관리
+            🎬 엔스튜디오 관리
           </button>
           <button
             type="button"
@@ -1643,12 +1639,13 @@ export default function NoahCommandCenterPage() {
             <button
               type="button"
               onClick={() => {
+                setIsEnsAdminOpen(false);
                 setIsShopAdminOpen(true);
                 setIsMobileSidebarOpen(false);
               }}
               className="w-full p-1.5 rounded bg-emerald-700/80 border border-emerald-400/60 text-white text-[11px] font-bold"
             >
-              🏪 출판 관리
+              🎬 엔스튜디오 관리
             </button>
             <a
               href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
@@ -1991,6 +1988,34 @@ export default function NoahCommandCenterPage() {
         onClose={() => setIsPatchModalOpen(false)}
         passcode={passcode}
       />
+      {(isShopAdminOpen || isEnsAdminOpen) && (
+        <div className="fixed top-3 left-1/2 z-[70] -translate-x-1/2 flex items-center gap-1 rounded-full border border-emerald-400/70 bg-slate-950/95 p-1 shadow-2xl backdrop-blur">
+          <button
+            type="button"
+            onClick={() => {
+              setIsEnsAdminOpen(false);
+              setIsShopAdminOpen(true);
+            }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+              isShopAdminOpen ? 'bg-emerald-600 text-white shadow' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            🏪 출판 · 용량 관리
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsShopAdminOpen(false);
+              setIsEnsAdminOpen(true);
+            }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+              isEnsAdminOpen ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            💎 엔스포인트 관리
+          </button>
+        </div>
+      )}
       <NoahEnsAdminModal
         isOpen={isEnsAdminOpen}
         onClose={() => setIsEnsAdminOpen(false)}
