@@ -1313,7 +1313,6 @@ export function StoryboardPanel({
           sceneContext: `${currentChapter.title} | ${String(currentChapter.content || '').replace(/\s+/g, ' ').slice(0, 280)}`,
           beatText: slotLine,
           actionDesc: cut.actionDesc,
-          expressionDesc: cut.expressionDesc,
           cameraAngle: cut.cameraAngle,
           cutIndex: cut.index,
           slotIndex: slotIdx,
