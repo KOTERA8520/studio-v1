@@ -356,12 +356,21 @@ interface ChapterOutlineItem {
   summary: string;
 }
 
+interface AppliedVariableLog {
+  id: string;
+  title: string;
+  directive: string;
+  appliedAt: string;
+  version: number;
+}
+
 interface ChapterArchiveEntry {
   content: string;
   version: number;
   updatedAt: string;
   confirmed?: boolean;
   confirmedAt?: string;
+  appliedVariables?: AppliedVariableLog[];
 }
 
 interface CharacterProfile {
@@ -1221,8 +1230,11 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [varsNotice, setVarsNotice] = useState('');
   const [selectedVarIds, setSelectedVarIds] = useState<string[]>([]);
   const [selectedVarTitles, setSelectedVarTitles] = useState<string[]>([]);
+  const [selectedVarDirectives, setSelectedVarDirectives] = useState<Record<string, string>>({});
   const [isVarRepoModalOpen, setIsVarRepoModalOpen] = useState(false);
   const [isVarApplyModalOpen, setIsVarApplyModalOpen] = useState(false);
+  const [varRepoTab, setVarRepoTab] = useState<'LIST' | 'HISTORY'>('LIST');
+  const [expandedVarNoteId, setExpandedVarNoteId] = useState<string | null>(null);
   const [editingVarId, setEditingVarId] = useState<string | null>(null);
   const [varTitleInput, setVarTitleInput] = useState('');
   const [varContentInput, setVarContentInput] = useState('');
@@ -1349,20 +1361,55 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     };
   }, []);
 
-  const persistVarSelection = (projId: string | null, ch: number, ids: string[], titles: string[]) => {
+  const persistVarSelection = (
+    projId: string | null,
+    ch: number,
+    ids: string[],
+    titles: string[],
+    directives: Record<string, string> = selectedVarDirectives,
+  ) => {
     try {
-      localStorage.setItem(getVarSelStorageKey(projId, ch), JSON.stringify({ ids, titles }));
+      localStorage.setItem(
+        getVarSelStorageKey(projId, ch),
+        JSON.stringify({ ids, titles, directives }),
+      );
     } catch {
       // ignore storage error
     }
   };
 
+  const loadVarSelectionForChapter = (projId: string | null, ch: number) => {
+    try {
+      const raw = localStorage.getItem(getVarSelStorageKey(projId, ch));
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          ids?: string[];
+          titles?: string[];
+          directives?: Record<string, string>;
+        };
+        setSelectedVarIds(Array.isArray(parsed.ids) ? parsed.ids.filter((x) => typeof x === 'string') : []);
+        setSelectedVarTitles(Array.isArray(parsed.titles) ? parsed.titles.filter((x) => typeof x === 'string') : []);
+        setSelectedVarDirectives(parsed.directives && typeof parsed.directives === 'object' ? parsed.directives : {});
+        return;
+      }
+    } catch {
+      // ignore storage error
+    }
+    setSelectedVarIds([]);
+    setSelectedVarTitles([]);
+    setSelectedVarDirectives({});
+  };
+
   const clearVarSelectionForChapter = (projId: string | null, ch: number) => {
     setSelectedVarIds([]);
     setSelectedVarTitles([]);
+    setSelectedVarDirectives({});
     setIfVariable('');
     try {
-      localStorage.setItem(getVarSelStorageKey(projId, ch), JSON.stringify({ ids: [], titles: [] }));
+      localStorage.setItem(
+        getVarSelStorageKey(projId, ch),
+        JSON.stringify({ ids: [], titles: [], directives: {} }),
+      );
     } catch {
       // ignore storage error
     }
@@ -1417,8 +1464,9 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     void loadVariableNotes();
   }, [isHydrated, driveConnected]);
 
-  const handleOpenVarRepo = async () => {
+  const handleOpenVarRepo = async (initialTab: 'LIST' | 'HISTORY' = 'LIST') => {
     setVarsNotice('');
+    setVarRepoTab(initialTab);
     setIsVarRepoModalOpen(true);
     await loadVariableNotes();
   };
@@ -1550,9 +1598,20 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     const nextTitles = nextIds
       .map((id) => (id === item.id ? item.title : variableNotes.find((n) => n.id === id)?.title || ''))
       .filter(Boolean);
+    const nextDirectives = { ...selectedVarDirectives };
+    if (exists) {
+      delete nextDirectives[item.id];
+    }
     setSelectedVarIds(nextIds);
     setSelectedVarTitles(nextTitles);
-    persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles);
+    setSelectedVarDirectives(nextDirectives);
+    persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles, nextDirectives);
+  };
+
+  const handleUpdateVarDirective = (varId: string, directive: string) => {
+    const nextDirectives = { ...selectedVarDirectives, [varId]: directive };
+    setSelectedVarDirectives(nextDirectives);
+    persistVarSelection(activeProjectId, currentChapter, selectedVarIds, selectedVarTitles, nextDirectives);
   };
 
   const buildSelectedVariablesPrompt = (): string => {
@@ -1562,10 +1621,34 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     for (const id of selectedVarIds) {
       const found = variableNotes.find((n) => n.id === id);
       if (!found) continue;
-      blocks.push(`[가변요소 #${idx}: ${found.title}]\n${found.content}`);
+      const dir = (selectedVarDirectives[id] || '').trim();
+      const dirLine = dir ? `\n- 작가 활용 지침(최우선 준수): ${dir}` : '';
+      blocks.push(`[가변요소 #${idx}: ${found.title}]\n- 원석 내용: ${found.content}${dirLine}`);
       idx += 1;
     }
     return blocks.join('\n\n');
+  };
+
+  const buildAppliedVariableLogs = (ver: number): AppliedVariableLog[] => {
+    if (selectedVarIds.length === 0) return [];
+    const appliedAt = new Date().toLocaleString('ko-KR', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const logs: AppliedVariableLog[] = [];
+    selectedVarIds.forEach((id, idx) => {
+      const title = variableNotes.find((n) => n.id === id)?.title || selectedVarTitles[idx] || '가변요소';
+      logs.push({
+        id,
+        title,
+        directive: (selectedVarDirectives[id] || '').trim(),
+        appliedAt,
+        version: ver,
+      });
+    });
+    return logs;
   };
 
   const hydrateEditorFromProject = (proj: ProjectWorkspaceData) => {
@@ -1611,20 +1694,7 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     setBulkCharText({});
     setShowTopBulkWorldBox(false);
     setTopBulkWorldText('');
-    try {
-      const selRaw = localStorage.getItem(getVarSelStorageKey(norm.id, norm.currentChapter));
-      if (selRaw) {
-        const parsed = JSON.parse(selRaw) as { ids?: string[]; titles?: string[] };
-        setSelectedVarIds(Array.isArray(parsed.ids) ? parsed.ids.filter((x) => typeof x === 'string') : []);
-        setSelectedVarTitles(Array.isArray(parsed.titles) ? parsed.titles.filter((x) => typeof x === 'string') : []);
-      } else {
-        setSelectedVarIds([]);
-        setSelectedVarTitles([]);
-      }
-    } catch {
-      setSelectedVarIds([]);
-      setSelectedVarTitles([]);
-    }
+    loadVarSelectionForChapter(norm.id, norm.currentChapter);
     setCopiedNovel(false);
     lastAutoSaveFingerprintRef.current = JSON.stringify(norm);
   };
@@ -3024,7 +3094,8 @@ const handleGenerateOutline = async (
     chapterNum: number,
     contentText: string,
     versionNum: number,
-    markConfirmed?: boolean
+    markConfirmed?: boolean,
+    appliedVarsOverride?: AppliedVariableLog[]
   ) => {
     if (!contentText.trim() && markConfirmed !== false) return;
     setChapterArchive((prev) => {
@@ -3048,6 +3119,8 @@ const handleGenerateOutline = async (
                 second: '2-digit',
               })
             : existing?.confirmedAt,
+          appliedVariables:
+            appliedVarsOverride !== undefined ? appliedVarsOverride : existing?.appliedVariables,
         },
       };
     });
@@ -3076,7 +3149,7 @@ const handleGenerateOutline = async (
     const outlineItem = outlineList.find((o) => o.chapter === clamped);
 
     if (clamped !== currentChapter) {
-      clearVarSelectionForChapter(activeProjectId, clamped);
+      loadVarSelectionForChapter(activeProjectId, clamped);
     }
     setCurrentChapter(clamped);
     setTtsAudioUrl(chapterTtsMap[clamped]?.audioDataUrl || '');
@@ -3305,13 +3378,14 @@ const handleGenerateNovel = async (
 
       const fullText = `${chapterHeader}\n\n${cleanedBody}`;
 
+      const appliedLogs = buildAppliedVariableLogs(nextVer);
       if (targetChapter !== currentChapter) {
-        clearVarSelectionForChapter(activeProjectId, targetChapter);
+        loadVarSelectionForChapter(activeProjectId, targetChapter);
       }
       setCurrentChapter(targetChapter);
       setChapterVersion(nextVer);
       setNovelContent(fullText);
-      saveChapterToArchive(targetChapter, fullText, nextVer, false);
+      saveChapterToArchive(targetChapter, fullText, nextVer, false, appliedLogs);
     } catch (e: any) {
       openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
         handleGenerateNovel(mode, nextTier)
@@ -3344,7 +3418,7 @@ const handleGenerateNovel = async (
         {
           novelContent,
           protagonistSetting: protagonist,
-          ifEvent: ifVariable.trim(),
+          ifEvent: buildSelectedVariablesPrompt() || ifVariable.trim(),
           chapterNumber: currentChapter,
         },
         tierToUse
@@ -3642,6 +3716,14 @@ const handleGenerateNovel = async (
             >
               🏪 출판 상점
             </a>
+            <button
+              type="button"
+              onClick={() => void handleOpenVarRepo('LIST')}
+              className="text-xs bg-cyan-900 hover:bg-cyan-800 text-cyan-100 border border-cyan-500/70 px-3 py-1.5 rounded font-extrabold transition"
+              title="소설·웹툰·숏폼 전 영역에서 활용하는 저자 가변요소 저장소"
+            >
+              🗂️ 가변요소함 ({variableNotes.length})
+            </button>
             <button
               onClick={handleOpenDriveLoadModal}
               className="text-xs bg-cyan-700 hover:bg-cyan-600 text-white border border-cyan-400/50 px-3 py-1.5 rounded font-semibold transition"
@@ -4750,7 +4832,7 @@ const handleGenerateNovel = async (
                   </span>
                   <button
                     type="button"
-                    onClick={() => void handleOpenVarRepo()}
+                    onClick={() => void handleOpenVarRepo('LIST')}
                     className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-[11px] font-bold transition"
                   >
                     가변요소 저장소
@@ -4762,6 +4844,13 @@ const handleGenerateNovel = async (
                   >
                     가변요소 적용
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenVarRepo('HISTORY')}
+                    className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-200 text-[11px] font-semibold transition"
+                  >
+                    적용 이력
+                  </button>
                 </div>
                 {currentOutline && (
                   <span className="text-[11px] text-slate-400 truncate max-w-md">
@@ -4771,7 +4860,7 @@ const handleGenerateNovel = async (
               </div>
               {selectedVarIds.length === 0 ? (
                 <div className="text-[11px] text-slate-500">
-                  선택된 가변요소가 없습니다. [가변요소 적용]에서 원석 메모를 중복 선택해 이번 장에 반영할 수 있습니다.
+                  선택된 가변요소가 없습니다. [가변요소 적용]에서 원석 메모와 활용 지침을 지정해 이번 장에 반영할 수 있습니다.
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -4780,12 +4869,26 @@ const handleGenerateNovel = async (
                       variableNotes.find((n) => n.id === vid)?.title ||
                       selectedVarTitles[idx] ||
                       '가변요소';
+                    const dirText = (selectedVarDirectives[vid] || '').trim();
+                    const appliedMatch = (chapterArchive[currentChapter]?.appliedVariables || []).find(
+                      (a) => a.id === vid && (a.directive || '').trim() === dirText,
+                    );
                     return (
                       <span
                         key={vid}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/60 bg-cyan-950/60 px-2.5 py-1 text-[11px] font-semibold text-cyan-200"
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                          appliedMatch
+                            ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200'
+                            : 'border-amber-500/70 border-dashed bg-amber-950/40 text-amber-100'
+                        }`}
                       >
+                        <span className="text-[10px]">{appliedMatch ? '🟢반영됨' : '🟡대기'}</span>
                         <span>{labelTitle}</span>
+                        {dirText && (
+                          <span className="max-w-[140px] truncate rounded bg-black/35 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                            지침: {dirText}
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -4793,11 +4896,14 @@ const handleGenerateNovel = async (
                             const nextTitles = nextIds
                               .map((id) => variableNotes.find((n) => n.id === id)?.title || '')
                               .filter(Boolean);
+                            const nextDirectives = { ...selectedVarDirectives };
+                            delete nextDirectives[vid];
                             setSelectedVarIds(nextIds);
                             setSelectedVarTitles(nextTitles);
-                            persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles);
+                            setSelectedVarDirectives(nextDirectives);
+                            persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles, nextDirectives);
                           }}
-                          className="text-cyan-300 hover:text-white font-bold"
+                          className="text-slate-300 hover:text-white font-bold"
                         >
                           ✕
                         </button>
@@ -4811,6 +4917,14 @@ const handleGenerateNovel = async (
                   >
                     전체 해제
                   </button>
+                </div>
+              )}
+              {(chapterArchive[currentChapter]?.appliedVariables || []).length > 0 && (
+                <div className="rounded border border-emerald-900/60 bg-emerald-950/20 px-2.5 py-1.5 text-[10px] text-emerald-200/90">
+                  ✓ 제{currentChapter}장 최근 생성 반영 이력:{' '}
+                  {(chapterArchive[currentChapter]?.appliedVariables || [])
+                    .map((a) => (a.directive ? `${a.title}(${a.directive})` : a.title))
+                    .join(' · ')}
                 </div>
               )}
             </div>
@@ -6010,93 +6124,195 @@ const handleGenerateNovel = async (
               </button>
             </div>
 
-            <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
-              <input
-                type="text"
-                value={varTitleInput}
-                onChange={(e) => setVarTitleInput(e.target.value)}
-                placeholder="제목 (예: 비 오는 골목의 배신 장면)"
-                className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white placeholder:text-slate-500"
-              />
-              <textarea
-                rows={3}
-                value={varContentInput}
-                onChange={(e) => setVarContentInput(e.target.value)}
-                placeholder="내용 (장면, 반전, 대사, 설정 메모 등 자유롭게 입력)"
-                className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500"
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-emerald-300">{varsNotice}</span>
-                <div className="flex items-center gap-1.5">
-                  {editingVarId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingVarId(null);
-                        setVarTitleInput('');
-                        setVarContentInput('');
-                      }}
-                      className="rounded bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-slate-200"
-                    >
-                      수정 취소
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isVarSaving}
-                    onClick={() => void handleSaveVariableNote()}
-                    className="rounded bg-cyan-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
-                  >
-                    {isVarSaving ? '저장 중...' : editingVarId ? '수정 저장' : '신규 저장'}
-                  </button>
-                </div>
-              </div>
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setVarRepoTab('LIST')}
+                className={`rounded-lg border px-3 py-1.5 font-bold transition ${
+                  varRepoTab === 'LIST'
+                    ? 'border-cyan-400 bg-cyan-600/25 text-cyan-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                내 원석 목록 ({variableNotes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setVarRepoTab('HISTORY')}
+                className={`rounded-lg border px-3 py-1.5 font-bold transition ${
+                  varRepoTab === 'HISTORY'
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                장별 적용 이력
+              </button>
             </div>
 
-            <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
-              {isVarsLoading ? (
-                <div className="py-6 text-center text-slate-400">불러오는 중...</div>
-              ) : variableNotes.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-slate-800 py-8 text-center text-slate-400">
-                  저장된 가변요소가 없습니다. 위에서 첫 원석 메모를 작성해 보세요.
-                </div>
-              ) : (
-                variableNotes.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-bold text-slate-100">{item.title}</div>
-                      <div className="text-[10px] text-slate-500">
-                        수정: {String(item.updatedAt || item.createdAt || '').slice(0, 16)}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+            {varRepoTab === 'LIST' ? (
+              <>
+                <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
+                  <input
+                    type="text"
+                    value={varTitleInput}
+                    onChange={(e) => setVarTitleInput(e.target.value)}
+                    placeholder="제목 (예: 비 오는 골목의 배신 장면)"
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white placeholder:text-slate-500"
+                  />
+                  <textarea
+                    rows={3}
+                    value={varContentInput}
+                    onChange={(e) => setVarContentInput(e.target.value)}
+                    placeholder="내용 (장면, 반전, 대사, 설정 메모 등 자유롭게 입력)"
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-emerald-300">{varsNotice}</span>
+                    <div className="flex items-center gap-1.5">
+                      {editingVarId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingVarId(null);
+                            setVarTitleInput('');
+                            setVarContentInput('');
+                          }}
+                          className="rounded bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-slate-200"
+                        >
+                          수정 취소
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingVarId(item.id);
-                          setVarTitleInput(item.title);
-                          setVarContentInput(item.content);
-                          setVarsNotice('');
-                        }}
-                        className="rounded bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-slate-700"
+                        disabled={isVarSaving}
+                        onClick={() => void handleSaveVariableNote()}
+                        className="rounded bg-cyan-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
                       >
-                        수정
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteVariableNote(item.id, item.title)}
-                        className="rounded bg-rose-950 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900"
-                      >
-                        삭제
+                        {isVarSaving ? '저장 중...' : editingVarId ? '수정 저장' : '신규 저장'}
                       </button>
                     </div>
                   </div>
-                ))
-              )}
-            </div>
+                </div>
+
+                <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
+                  {isVarsLoading ? (
+                    <div className="py-6 text-center text-slate-400">불러오는 중...</div>
+                  ) : variableNotes.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-800 py-8 text-center text-slate-400">
+                      저장된 가변요소가 없습니다. 위에서 첫 원석 메모를 작성해 보세요.
+                    </div>
+                  ) : (
+                    variableNotes.map((item) => {
+                      const isExpanded = expandedVarNoteId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedVarNoteId(isExpanded ? null : item.id)}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="truncate font-bold text-slate-100 hover:text-cyan-300">
+                                {isExpanded ? '▼ ' : '▶ '}{item.title}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                수정: {String(item.updatedAt || item.createdAt || '').slice(0, 16)}
+                              </div>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingVarId(item.id);
+                                  setVarTitleInput(item.title);
+                                  setVarContentInput(item.content);
+                                  setVarsNotice('');
+                                }}
+                                className="rounded bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-slate-700"
+                              >
+                                수정
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteVariableNote(item.id, item.title)}
+                                className="rounded bg-rose-950 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900"
+                              >
+                                삭제
+                              </button>
+                            </div>
+                          </div>
+                          {isExpanded && (
+                            <div className="whitespace-pre-wrap rounded border border-slate-800 bg-slate-900/80 p-2.5 text-[11px] leading-relaxed text-slate-300">
+                              {item.content}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
+                {Object.entries(chapterArchive)
+                  .filter(([, entry]) => (entry?.appliedVariables || []).length > 0)
+                  .sort(([a], [b]) => Number(a) - Number(b)).length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-800 py-8 text-center text-slate-400">
+                    아직 소설 생성에 실제 반영된 가변요소 이력이 없습니다.
+                  </div>
+                ) : (
+                  Object.entries(chapterArchive)
+                    .filter(([, entry]) => (entry?.appliedVariables || []).length > 0)
+                    .sort(([a], [b]) => Number(a) - Number(b))
+                    .map(([chStr, entry]) => {
+                      const chNum = Number(chStr);
+                      return (
+                        <div
+                          key={`hist-${chNum}`}
+                          className="rounded-lg border border-emerald-800/60 bg-slate-950 p-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-emerald-300">
+                              제{chNum}장 (v{entry.version}) 반영 내역
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleSwitchChapter(chNum);
+                                setIsVarRepoModalOpen(false);
+                              }}
+                              className="rounded bg-slate-800 px-2 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-slate-700"
+                            >
+                              제{chNum}장 이동
+                            </button>
+                          </div>
+                          <div className="space-y-1.5">
+                            {(entry.appliedVariables || []).map((log, lIdx) => (
+                              <div
+                                key={`${chNum}-${log.id}-${lIdx}`}
+                                className="rounded border border-slate-800 bg-slate-900/80 p-2 text-[11px]"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-white">{log.title}</span>
+                                  <span className="text-[10px] text-slate-500">{log.appliedAt}</span>
+                                </div>
+                                {log.directive && (
+                                  <div className="mt-1 text-amber-200">
+                                    활용 지침: {log.directive}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 border-t border-slate-800 pt-2">
               {variableNotes.length > 0 && (
@@ -6151,26 +6367,56 @@ const handleGenerateNovel = async (
             <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
               {variableNotes.map((item) => {
                 const checked = selectedVarIds.includes(item.id);
+                const dirVal = selectedVarDirectives[item.id] || '';
                 return (
-                  <label
+                  <div
                     key={item.id}
-                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition ${
+                    className={`rounded-lg border p-3 transition space-y-2 ${
                       checked
                         ? 'border-cyan-400 bg-cyan-950/40'
                         : 'border-slate-800 bg-slate-950 hover:border-slate-700'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => handleToggleSelectVar(item)}
-                      className="mt-0.5 h-4 w-4 accent-cyan-500 shrink-0 cursor-pointer"
-                    />
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-bold text-white">{item.title}</div>
-                      <div className="line-clamp-2 text-[11px] text-slate-400">{item.content}</div>
-                    </div>
-                  </label>
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => handleToggleSelectVar(item)}
+                        className="mt-0.5 h-4 w-4 accent-cyan-500 shrink-0 cursor-pointer"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-white">{item.title}</div>
+                        <div className="line-clamp-2 text-[11px] text-slate-400">{item.content}</div>
+                      </div>
+                    </label>
+                    {checked && (
+                      <div className="pl-6 space-y-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {['대사로만 언급', '복선·암시로만 활용', '직접 사건으로 연출', '주인공 심리·독백에 반영'].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => handleUpdateVarDirective(item.id, preset)}
+                              className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition ${
+                                dirVal === preset
+                                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={dirVal}
+                          onChange={(e) => handleUpdateVarDirective(item.id, e.target.value)}
+                          placeholder="활용 지침 메모 (예: 실제 상황으로 연출하지 말고 대사 중에만 넌지시 표현)"
+                          className="w-full rounded border border-cyan-700/70 bg-slate-950 px-2.5 py-1.5 text-[11px] text-amber-100 placeholder:text-slate-500"
+                        />
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
