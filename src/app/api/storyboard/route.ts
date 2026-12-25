@@ -251,6 +251,14 @@ interface StyleProfile {
 
 const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
+    match: /oil|유화|impasto|canvas|classical/i,
+    profile: {
+      tokens:
+        'authentic classical oil painting on stretched canvas, thick visible impasto brushstrokes, palette knife texture, rich layered oil pigment, expressive painterly rendering, non-photographic fine art',
+      lighting: 'dramatic chiaroscuro painterly lighting, deep warm shadows, rich golden highlights',
+    },
+  },
+  {
     match: /graphic.?novel|ink|noir|hardboiled|shadow/i,
     profile: {
       tokens:
@@ -873,6 +881,7 @@ async function compileEnglishVisualPromptWithGroq(input: {
     'Prioritize exact setting, props, characters, physical action, facial expression, and camera framing stated in the beat.',
     'Output ONLY English descriptive phrases. Zero Korean, zero quotes, zero markdown, zero negative phrasing.',
     'Do NOT invent mountains, canyons, valleys, or stairs unless explicitly present in the beat.',
+    'Strictly depict THIS panel new action, location, and staging so consecutive chapters never look identical.',
   ].join(' ');
 
   const usr = [
@@ -895,7 +904,7 @@ async function compileEnglishVisualPromptWithGroq(input: {
             Authorization: `Bearer ${groqKey}`,
             'Content-Type': 'application/json',
           },
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(9000),
           body: JSON.stringify({
             model,
             temperature: 0.2,
@@ -983,7 +992,7 @@ async function generateCutImageWithBfl(
           output_format: 'jpeg',
           ...(safeSeed ? { seed: safeSeed } : {}),
           ...(rawRefB64
-            ? { image_prompt: rawRefB64, image_prompt_strength: 0.55 }
+            ? { image_prompt: rawRefB64, image_prompt_strength: 0.38 }
             : {}),
         }
       : {
