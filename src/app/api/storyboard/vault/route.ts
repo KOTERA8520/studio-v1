@@ -245,8 +245,34 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const validIds = new Set(slimChars.map((c) => String((c as { id?: unknown }).id || '')));
+      const existingSheetChars = await db
+        .prepare(`SELECT DISTINCT char_id FROM author_character_sheets WHERE author_email = ? AND project_title = ?`)
+        .bind(user.email, projectTitle)
+        .all<{ char_id: string }>();
+      for (const row of existingSheetChars.results || []) {
+        if (!validIds.has(row.char_id)) {
+          await db
+            .prepare(`DELETE FROM author_character_sheets WHERE author_email = ? AND project_title = ? AND char_id = ?`)
+            .bind(user.email, projectTitle, row.char_id)
+            .run();
+        }
+      }
+
       return NextResponse.json(
         { success: true, savedCount: slimChars.length },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (mode === 'RESET_CHAPTER_CUTS') {
+      const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
+      const del = await db
+        .prepare(`DELETE FROM author_webtoon_cut_imgs WHERE author_email = ? AND project_title = ? AND chapter_no = ?`)
+        .bind(user.email, projectTitle, chapterNo)
+        .run();
+      return NextResponse.json(
+        { success: true, deletedCuts: Number(del?.meta?.changes || 0) },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     }
