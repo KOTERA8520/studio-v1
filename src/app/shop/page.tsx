@@ -67,10 +67,7 @@ export default function PublishingShopPage() {
   const [unlocked, setUnlocked] = useState<UnlockedContent | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [notice, setNotice] = useState('');
-  const [revisionModalItem, setRevisionModalItem] = useState<ShopItem | null>(null);
-  const [revisionReason, setRevisionReason] = useState('');
-  const [resubmitNote, setResubmitNote] = useState('');
-  const [submittingRevision, setSubmittingRevision] = useState(false);
+
   const [audioPlaybackRate, setAudioPlaybackRate] = useState(1.0);
   const [voiceUnlocking, setVoiceUnlocking] = useState(false);
   const [isVoiceConfirmOpen, setIsVoiceConfirmOpen] = useState(false);
@@ -202,11 +199,7 @@ export default function PublishingShopPage() {
     await loadShop(filterCat);
   };
 
-  const openRevisionModal = (item: ShopItem) => {
-    setRevisionModalItem(item);
-    setRevisionReason('');
-    setResubmitNote('');
-  };
+
 
   const handleRequestRevision = async () => {
     if (!revisionModalItem) return;
@@ -652,14 +645,7 @@ export default function PublishingShopPage() {
                         <>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openRevisionModal(item);
-                            }}
-                            className="rounded bg-indigo-500 px-2 py-1 font-bold text-white hover:bg-indigo-400"
-                          >
-                            즉시 교체
-                          </button>
+
                           {!isChairman && (
                             <button
                               type="button"
@@ -1086,9 +1072,9 @@ export default function PublishingShopPage() {
         </div>
       )}
 
-      {revisionModalItem && (
+      {false && (
         <div
-          onClick={() => setRevisionModalItem(null)}
+          onClick={() => undefined}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
         >
           <div
