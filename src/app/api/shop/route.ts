@@ -217,6 +217,10 @@ export async function GET(req: NextRequest) {
 
     const mode = String(req.nextUrl.searchParams.get('mode') || 'PUBLIC').toUpperCase();
     const category = String(req.nextUrl.searchParams.get('category') || '').trim().toLowerCase();
+    const rawIds = String(req.nextUrl.searchParams.get('id') || '').trim();
+    const requestedIds = rawIds
+      ? Array.from(new Set(rawIds.split(',').map((v) => v.trim()).filter(Boolean)))
+      : [];
 
     if (mode === 'ADMIN') {
       const isAdmin = await verifyChairmanRequest(req, req.headers.get('x-chairman-passcode') || '');
@@ -240,18 +244,24 @@ export async function GET(req: NextRequest) {
     } catch {
       // ignore
     }
-    const itemsRes = validCat
-      ? await db
-          .prepare(
-            `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id WHERE s.status IN ('APPROVED', 'CANCEL_REQUESTED') AND s.category = ? ORDER BY s.created_at DESC LIMIT 100`,
-          )
-          .bind(validCat)
-          .all<ShopItemRow>()
-      : await db
-          .prepare(
-            `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id WHERE s.status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY s.created_at DESC LIMIT 100`,
-          )
-          .all<ShopItemRow>();
+    const whereClauses: string[] = ["s.status IN ('APPROVED', 'CANCEL_REQUESTED')"];
+    const bindParams: Array<string | number> = [];
+    if (validCat) {
+      whereClauses.push('s.category = ?');
+      bindParams.push(validCat);
+    }
+    if (requestedIds.length > 0) {
+      const placeholders = requestedIds.map(() => '?').join(', ');
+      whereClauses.push(`s.id IN (${placeholders})`);
+      bindParams.push(...requestedIds);
+    }
+    const queryLimit = requestedIds.length > 0 ? Math.min(requestedIds.length, 100) : 100;
+    const itemsRes = await db
+      .prepare(
+        `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id WHERE ${whereClauses.join(' AND ')} ORDER BY s.created_at DESC LIMIT ?`,
+      )
+      .bind(...bindParams, queryLimit)
+      .all<ShopItemRow>();
 
     const userSession = await getVerifiedUserFromRequest(req);
     let purchasedIds: string[] = [];
