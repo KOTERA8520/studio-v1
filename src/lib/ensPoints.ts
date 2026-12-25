@@ -9,6 +9,7 @@ export const ENS_ULTRA_LOCK_MESSAGE =
 
 export const ENS_SHOP_PRICES = {
   novel: 80,
+  novelVoiceAddon: 120,
   novelVoice: 300,
   webtoon: 100,
   shortform: 200,
