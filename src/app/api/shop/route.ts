@@ -63,13 +63,13 @@ export async function GET(req: NextRequest) {
     const itemsRes = validCat
       ? await db
           .prepare(
-            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, created_at, updated_at FROM shop_items WHERE status IN ('APPROVED', 'CANCEL_REQUESTED') AND category = ? ORDER BY created_at DESC LIMIT 100`,
+            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, created_at, updated_at FROM shop_items WHERE status IN ('APPROVED', 'CANCEL_REQUESTED') AND category = ? ORDER BY created_at DESC LIMIT 100`,
           )
           .bind(validCat)
           .all<ShopItemRow>()
       : await db
           .prepare(
-            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, created_at, updated_at FROM shop_items WHERE status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY created_at DESC LIMIT 100`,
+            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, created_at, updated_at FROM shop_items WHERE status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY created_at DESC LIMIT 100`,
           )
           .all<ShopItemRow>();
 
@@ -404,6 +404,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (action === 'CHECK_DUPLICATE') {
+      const rawCat = String(body.category || '').trim();
+      const category = rawCat === 'novelVoice' || rawCat === 'webtoon' || rawCat === 'shortform' ? rawCat : 'novel';
+      const title = String(body.title || '').trim().slice(0, 80);
+      const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
+      if (!title) {
+        return NextResponse.json({ success: true, exists: false, existingItem: null });
+      }
+      const dup = await db
+        .prepare(
+          `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND chapter_no = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
+        )
+        .bind(userSession.email, category, title, chapterNo)
+        .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>();
+      return NextResponse.json({
+        success: true,
+        exists: Boolean(dup),
+        existingItem: dup
+          ? {
+              id: dup.id,
+              title: dup.title,
+              chapterNo: dup.chapter_no,
+              isCompleted: dup.is_completed,
+              priceEns: dup.price_ens,
+              revision: dup.revision,
+              hasAudio: Boolean(dup.has_audio),
+            }
+          : null,
+      });
+    }
+
     if (action === 'PUBLISH') {
       if (!body.agreedRevenueSplit) {
         return NextResponse.json(
@@ -417,10 +448,19 @@ export async function POST(req: NextRequest) {
       const isCompleted = body.isCompleted ? 1 : 0;
       const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
       const contentText = typeof body.contentText === 'string' ? body.contentText.trim() : '';
-      const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const rawAudioInput = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const audioBase64 = rawAudioInput.replace(/^data:audio\/[^;]+;base64,/i, '');
+      const publishMode = String(body.publishMode || '').trim().toUpperCase();
+      const targetItemId = String(body.targetItemId || '').trim();
 
       if (!title) {
         return NextResponse.json({ success: false, error: '작품 제목이 필요합니다.' }, { status: 400 });
+      }
+      if (audioBase64.length > 1_900_000) {
+        return NextResponse.json(
+          { success: false, error: '보이스북 음성 용량이 저장 한도(약 1.9MB)를 초과했습니다. 본문 길이를 줄여 다시 제작해 주세요.' },
+          { status: 400 },
+        );
       }
 
       let priceEns: number = (ENS_SHOP_PRICES as Record<string, number>)[category] || 100;
@@ -435,9 +475,71 @@ export async function POST(req: NextRequest) {
         priceEns = customPrice;
       }
 
-      const itemId = `shop_${category}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await ensureEnsUser(db, userSession.email, userSession.nickname);
 
+      if (publishMode === 'REPLACE' && targetItemId) {
+        const existing = await db
+          .prepare(`SELECT id, author_email, content_text, audio_base64, COALESCE(revision, 1) AS revision FROM shop_items WHERE id = ?`)
+          .bind(targetItemId)
+          .first<{ id: string; author_email: string; content_text: string | null; audio_base64: string | null; revision: number }>();
+        if (!existing) {
+          return NextResponse.json({ success: false, error: '교체할 기존 출판 상품을 찾을 수 없습니다.' }, { status: 404 });
+        }
+        if (existing.author_email !== userSession.email) {
+          return NextResponse.json({ success: false, error: '작성자 본인만 기존 출판 상품을 교체할 수 있습니다.' }, { status: 403 });
+        }
+        const nextRev = Number(existing.revision || 1) + 1;
+        const nextContent = contentText || existing.content_text;
+        const nextAudio = audioBase64 || existing.audio_base64;
+        await db
+          .prepare(
+            `UPDATE shop_items SET title = ?, is_completed = ?, chapter_no = ?, price_ens = ?, content_text = ?, audio_base64 = ?, revision = ?, status = 'APPROVED', updated_at = datetime('now') WHERE id = ?`,
+          )
+          .bind(title, isCompleted, chapterNo, priceEns, nextContent || null, nextAudio || null, nextRev, targetItemId)
+          .run();
+        return NextResponse.json({
+          success: true,
+          replaced: true,
+          itemId: targetItemId,
+          revision: nextRev,
+          priceEns,
+          hasAudio: Boolean(nextAudio),
+          status: 'APPROVED',
+          message: nextAudio
+            ? `기존 상품(v${nextRev})이 소설 본문 + 보이스북(TTS) 일체형으로 교체되었습니다!`
+            : `기존 상품(v${nextRev})이 최신 본문으로 교체되었습니다!`,
+        });
+      }
+
+      if (publishMode !== 'NEW') {
+        const dup = await db
+          .prepare(
+            `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND chapter_no = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
+          )
+          .bind(userSession.email, category, title, chapterNo)
+          .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>();
+        if (dup) {
+          return NextResponse.json(
+            {
+              success: false,
+              duplicateFound: true,
+              existingItem: {
+                id: dup.id,
+                title: dup.title,
+                chapterNo: dup.chapter_no,
+                isCompleted: dup.is_completed,
+                priceEns: dup.price_ens,
+                revision: dup.revision,
+                hasAudio: Boolean(dup.has_audio),
+              },
+              error: '동일한 제목·회차의 상품이 이미 출판상점에 등록되어 있습니다. 기존 상품을 교체할지 새 상품으로 등록할지 선택해 주세요.',
+            },
+            { status: 409 },
+          );
+        }
+      }
+
+      const itemId = `shop_${category}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await db
         .prepare(
           `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 1)`,
@@ -460,8 +562,11 @@ export async function POST(req: NextRequest) {
         success: true,
         itemId,
         priceEns,
+        hasAudio: Boolean(audioBase64),
         status: 'APPROVED',
-        message: '출판이 완료되었습니다! 출판 상점에 즉시 진열되었습니다.',
+        message: audioBase64
+          ? '소설 본문과 보이스북(TTS)이 일체화되어 출판 상점에 진열되었습니다!'
+          : '출판이 완료되었습니다! 출판 상점에 즉시 진열되었습니다.',
       });
     }
 
@@ -534,8 +639,7 @@ export async function POST(req: NextRequest) {
     if (action === 'REQUEST_REVISION' || action === 'ATTACH_VOICEBOOK') {
       const itemId = String(body.targetItemId || body.itemId || '').trim();
       const reason = String(body.reason || (action === 'ATTACH_VOICEBOOK' ? '보이스북(TTS) 병합 요청' : '')).trim().slice(0, 200);
-      const rawCost = body.costEns ?? body.depositEns ?? (action === 'ATTACH_VOICEBOOK' ? 100 : 0);
-      const costEns = Math.max(0, Math.trunc(Number(rawCost || 0)));
+      const costEns = 0;
       const incomingAudio = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
       const sourceVoiceItemId = String(body.sourceVoiceItemId || '').trim();
 
