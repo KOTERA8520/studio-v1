@@ -196,7 +196,7 @@ export async function GET(req: NextRequest) {
     const category = String(req.nextUrl.searchParams.get('category') || '').trim().toLowerCase();
 
     if (mode === 'ADMIN') {
-      const isAdmin = await verifyChairmanRequest(req);
+      const isAdmin = await verifyChairmanRequest(req, req.headers.get('x-chairman-passcode') || '');
       if (!isAdmin) {
         return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
       }
