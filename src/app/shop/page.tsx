@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface ShopItem {
   id: string;
@@ -12,6 +12,7 @@ interface ShopItem {
   chapter_no: number;
   price_ens: number;
   status: string;
+  has_audio?: number | boolean;
   created_at: string;
 }
 
@@ -63,10 +64,10 @@ export default function PublishingShopPage() {
   const [notice, setNotice] = useState('');
   const [revisionModalItem, setRevisionModalItem] = useState<ShopItem | null>(null);
   const [revisionReason, setRevisionReason] = useState('');
-  const [revisionCostEns, setRevisionCostEns] = useState(0);
   const [resubmitNote, setResubmitNote] = useState('');
-  const [attachVoiceBook, setAttachVoiceBook] = useState(false);
   const [submittingRevision, setSubmittingRevision] = useState(false);
+  const [audioPlaybackRate, setAudioPlaybackRate] = useState(1.0);
+  const shopAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const loadShop = async (cat: typeof filterCat) => {
     setLoading(true);
@@ -181,9 +182,7 @@ export default function PublishingShopPage() {
   const openRevisionModal = (item: ShopItem) => {
     setRevisionModalItem(item);
     setRevisionReason('');
-    setRevisionCostEns(0);
     setResubmitNote('');
-    setAttachVoiceBook(false);
   };
 
   const handleRequestRevision = async () => {
@@ -193,7 +192,6 @@ export default function PublishingShopPage() {
       setNotice('교체 사유를 2자 이상 입력해 주세요.');
       return;
     }
-    const totalDeposit = Math.max(0, Math.trunc(revisionCostEns)) + (attachVoiceBook ? 100 : 0);
     setSubmittingRevision(true);
     setNotice('');
     try {
@@ -205,7 +203,7 @@ export default function PublishingShopPage() {
           action: 'REQUEST_REVISION',
           itemId: revisionModalItem.id,
           reason,
-          costEns: totalDeposit,
+          costEns: 0,
           contentText: unlocked?.contentText ?? null,
           audioBase64: unlocked?.audioBase64 ?? null,
         }),
@@ -376,9 +374,16 @@ export default function PublishingShopPage() {
                 >
                   <div className="flex aspect-[4/5] w-full flex-col justify-between p-4">
                     <div className="flex items-center justify-between gap-2">
-                      <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}>
-                        {meta.label} · {item.is_completed ? '완결본' : `제${item.chapter_no}장`}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}>
+                          {meta.label} · {item.is_completed ? '완결본' : `제${item.chapter_no}장`}
+                        </span>
+                        {item.category === 'novel' && Boolean(item.has_audio) && (
+                          <span className="rounded border border-indigo-400/60 bg-indigo-950/90 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                            🎙️ 보이스북
+                          </span>
+                        )}
+                      </div>
                       {isChairman ? (
                         <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
                           👑 검수
@@ -506,7 +511,40 @@ export default function PublishingShopPage() {
             ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
                 {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
-                {audioSrc && <audio controls src={audioSrc} className="w-full" />}
+                {audioSrc && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-700/60 bg-slate-950 p-2.5">
+                    <audio
+                      ref={shopAudioRef}
+                      controls
+                      src={audioSrc}
+                      onLoadedMetadata={() => {
+                        if (shopAudioRef.current) shopAudioRef.current.playbackRate = audioPlaybackRate;
+                      }}
+                      className="h-9 flex-1 min-w-[200px]"
+                    />
+                    <select
+                      value={audioPlaybackRate}
+                      onChange={(e) => {
+                        const rate = Number(e.target.value);
+                        setAudioPlaybackRate(rate);
+                        if (shopAudioRef.current) shopAudioRef.current.playbackRate = rate;
+                      }}
+                      className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-indigo-200"
+                    >
+                      <option value={0.8}>0.8x</option>
+                      <option value={1.0}>1.0x</option>
+                      <option value={1.2}>1.2x</option>
+                      <option value={1.5}>1.5x</option>
+                    </select>
+                    <a
+                      href={audioSrc}
+                      download={`${unlocked.title}_제${unlocked.chapterNo}장_보이스북.mp3`}
+                      className="rounded bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-500"
+                    >
+                      🎧 MP3 다운로드
+                    </a>
+                  </div>
+                )}
                 <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200">
                   {unlocked.contentText?.startsWith('{') ? (
                     <div className="space-y-2">
@@ -551,7 +589,7 @@ export default function PublishingShopPage() {
 
             <div className="space-y-2 text-xs">
               <label className="block font-semibold text-slate-300">
-                1줄 교체 사유 (반려 시 예치 엔스 자동 환원)
+                1줄 교체 사유
                 <input
                   type="text"
                   value={revisionReason}
@@ -559,27 +597,6 @@ export default function PublishingShopPage() {
                   placeholder="예: 오탈자 수정 및 2장 음성 교체"
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
                 />
-              </label>
-
-              <label className="block font-semibold text-slate-300">
-                교체 예치 엔스 (선택)
-                <input
-                  type="number"
-                  min={0}
-                  step={100}
-                  value={revisionCostEns}
-                  onChange={(e) => setRevisionCostEns(Math.max(0, Number(e.target.value || 0)))}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
-                />
-              </label>
-
-              <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[11px] text-indigo-200">
-                <input
-                  type="checkbox"
-                  checked={attachVoiceBook}
-                  onChange={(e) => setAttachVoiceBook(e.target.checked)}
-                />
-                <span>보이스북(TTS) 연결 (+100엔스 예치 · 판매 수익 50:50 정산 안내)</span>
               </label>
 
               <div className="flex justify-end gap-2 pt-1">
