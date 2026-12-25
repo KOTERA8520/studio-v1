@@ -1946,24 +1946,60 @@ export function StoryboardPanel({
     let cancelled = false;
     const checkShopCuts = async () => {
       try {
-        const res = await fetch(`/api/shop?category=webtoon&chapterNo=${selectedChapterNum}&projectTitle=${encodeURIComponent(projectTitle)}`, { cache: 'no-store', credentials: 'include' });
+        const chNum = Number(selectedChapterNum);
+        const primaryUrl = `/api/shop?category=webtoon&chapterNo=${chNum}&projectTitle=${encodeURIComponent(projectTitle)}`;
+        let res = await fetch(primaryUrl, { cache: 'no-store', credentials: 'include' });
+        let json = res.ok ? ((await res.json().catch(() => null)) as { items?: Array<Record<string, unknown>> } | null) : null;
+        let list = Array.isArray(json?.items) ? json.items : [];
+        if (list.length === 0) {
+          const fRes = await fetch(`/api/shop?category=webtoon&chapterNo=${chNum}`, { cache: 'no-store', credentials: 'include' });
+          if (fRes.ok) {
+            res = fRes;
+            json = (await fRes.json().catch(() => null)) as { items?: Array<Record<string, unknown>> } | null;
+            list = Array.isArray(json?.items) ? json.items : [];
+          }
+        }
+        if (list.length === 0) {
+          const aRes = await fetch(`/api/shop?category=webtoon`, { cache: 'no-store', credentials: 'include' });
+          if (aRes.ok) {
+            res = aRes;
+            json = (await aRes.json().catch(() => null)) as { items?: Array<Record<string, unknown>> } | null;
+            list = Array.isArray(json?.items) ? json.items : [];
+          }
+        }
         if (!res.ok || cancelled) return;
-        const json = (await res.json().catch(() => null)) as { items?: Array<Record<string, unknown>> } | null;
-        const list = Array.isArray(json?.items) ? json.items : [];
-        const exact = list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.title || '').includes(projectTitle)) || list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum)) || list.find((it) => String(it.title || '').includes(`제${selectedChapterNum}장`)) || list.find((it) => Number((it as Record<string, unknown>).webtoonCutCount ?? 0) > 0 && selectedChapterNum === 1);
+        const exact =
+          list.find((it) => Number(it.chapterNo) === chNum && String(it.title || '').includes(projectTitle)) ||
+          list.find((it) => Number(it.chapterNo) === chNum) ||
+          list.find((it) => { const t = String(it.title || ''); return t.includes(`제${chNum}장`) || t.includes(`${chNum}장`) || t.includes(`${chNum}화`); }) ||
+          list.find((it) => Number((it as Record<string, unknown>).webtoonCutCount ?? 0) > 0 && chNum === 1);
         const id = String(exact?.id ?? '');
         if (!id) {
           if (!cancelled) setShopImportableItem(null);
           return;
         }
         const parseLen = (v: unknown) => Array.isArray(v) ? v.length : (typeof v === 'string' ? (() => { try { const p = JSON.parse(v); return Array.isArray(p) ? p.length : 0; } catch { return 0; } })() : 0);
-        let cutCount = Math.max(parseLen(exact?.webtoonCuts), parseLen(exact?.cuts), parseLen(exact?.webtoonCutsJson));
+        let cutCount = Math.max(
+          parseLen(exact?.webtoonCuts),
+          parseLen(exact?.cuts),
+          parseLen(exact?.webtoonCutsJson),
+          Number((exact as Record<string, unknown>)?.webtoonCutCount ?? 0),
+          Number((exact as Record<string, unknown>)?.cutCount ?? 0),
+          Number((exact as Record<string, unknown>)?.cutsCount ?? 0),
+        );
         if (cutCount === 0) {
           const dRes = await fetch(`/api/shop?id=${encodeURIComponent(id)}`, { cache: 'no-store', credentials: 'include' });
           if (dRes.ok && !cancelled) {
             const dJson = (await dRes.json().catch(() => null)) as Record<string, unknown> | null;
             const det = (dJson?.item as Record<string, unknown> | undefined) || dJson;
-            cutCount = Math.max(parseLen(det?.webtoonCuts), parseLen(det?.cuts), parseLen(det?.webtoonCutsJson), Number(det?.webtoonCutCount ?? 0));
+            cutCount = Math.max(
+              parseLen(det?.webtoonCuts),
+              parseLen(det?.cuts),
+              parseLen(det?.webtoonCutsJson),
+              Number(det?.webtoonCutCount ?? 0),
+              Number(det?.cutCount ?? 0),
+              Number(det?.cutsCount ?? 0),
+            );
           }
         }
         if (!cancelled) setShopImportableItem(cutCount > 0 ? { id, cutCount } : null);
