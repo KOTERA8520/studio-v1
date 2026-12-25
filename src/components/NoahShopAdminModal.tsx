@@ -24,6 +24,24 @@ interface AdminShopItem {
   created_at: string;
 }
 
+interface AdminStorageStats {
+  totalItems: number;
+  hiddenItems: number;
+  orphanVoiceItems: number;
+  staleSnapshots: number;
+  inlineAudioBytes: number;
+  snapshotBytes: number;
+  audioChunks: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
+  webtoonCuts: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
+  covers: { totalRows: number; totalBytes: number; orphanRows: number };
+  coverCandidates: { totalRows: number; totalBytes: number };
+}
+
+function toIntKb(bytes: number): string {
+  const n = Math.max(0, Math.trunc(Number(bytes || 0)));
+  return `${Math.trunc(n / 1024).toLocaleString()}KB`;
+}
+
 interface NoahShopAdminModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -41,9 +59,99 @@ export default function NoahShopAdminModal({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
+  const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [cleaningAll, setCleaningAll] = useState(false);
+
+  const loadStorageStats = async () => {
+    setStatsLoading(true);
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'ADMIN_STORAGE_STATS', passcode }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; stats?: AdminStorageStats };
+      if (res.ok && json.success && json.stats) {
+        setStorageStats(json.stats);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setStatsLoading(false);
+    }
+  };
+
+  const handlePurgeAllOrphans = async () => {
+    if (!window.confirm('부모 상품이 없는 고아 오디오 조각·웹툰 컷·표지·구버전 미승인 보이스북·스냅샷을 일괄 청소하시겠습니까? (현재 판매 중인 작품과 제작 중인 표지 후보는 안전하게 보존됩니다)')) {
+      return;
+    }
+    setCleaningAll(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_ALL', passcode }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        deletedAudioChunks?: number;
+        deletedWebtoonCuts?: number;
+        deletedCovers?: number;
+        deletedOrphanVoices?: number;
+        clearedSnapshots?: number;
+      };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '고아 조각 청소 실패');
+        return;
+      }
+      setNotice(
+        `✓ 청소 완료 — 오디오조각 ${json.deletedAudioChunks || 0}건 · 웹툰컷 ${json.deletedWebtoonCuts || 0}건 · 표지 ${json.deletedCovers || 0}건 · 구보이스 ${json.deletedOrphanVoices || 0}건 · 스냅샷 ${json.clearedSnapshots || 0}건 정리`,
+      );
+      void loadItems();
+    } finally {
+      setCleaningAll(false);
+    }
+  };
+
+  const handlePurgeHiddenAll = async () => {
+    const count = storageStats?.hiddenItems || 0;
+    if (count === 0) {
+      setNotice('삭제할 임시창고(HIDDEN)·차단(BANNED) 항목이 없습니다.');
+      return;
+    }
+    if (!window.confirm(`임시창고/차단 작품 ${count}개와 그에 딸린 음성 조각·웹툰 컷·표지를 모두 영구 삭제하시겠습니까?`)) {
+      return;
+    }
+    setCleaningAll(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'ADMIN_PURGE_HIDDEN_ALL', passcode }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; deletedCount?: number };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '임시창고/차단 일괄 삭제 실패');
+        return;
+      }
+      setNotice(`✓ 임시창고/차단 ${json.deletedCount || 0}개 및 하위 오디오·웹툰 컷 완전 삭제 완료`);
+      setSelectedIds([]);
+      void loadItems();
+    } finally {
+      setCleaningAll(false);
+    }
+  };
 
   const loadItems = async () => {
     setLoading(true);
+    void loadStorageStats();
     try {
       const res = await fetch('/api/shop?mode=ADMIN', { cache: 'no-store', credentials: 'include' });
       const json = (await res.json().catch(() => ({}))) as {
@@ -365,6 +473,80 @@ export default function NoahShopAdminModal({
               휴지통 비우기
             </button>
           </div>
+        </div>
+
+        <div className="space-y-2 rounded-lg border border-cyan-800/70 bg-slate-950/90 p-2.5 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-cyan-300">
+              📊 D1 저장소 용량 & 고아 쓰레기 계기판 {statsLoading ? '(집계 중...)' : ''}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={statsLoading || cleaningAll}
+                onClick={() => void loadStorageStats()}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              >
+                🔄 새로고침
+              </button>
+              <button
+                type="button"
+                disabled={cleaningAll}
+                onClick={() => void handlePurgeAllOrphans()}
+                className="rounded border border-emerald-500/70 bg-emerald-700 px-2.5 py-1 font-bold text-white hover:bg-emerald-600 disabled:opacity-50"
+              >
+                {cleaningAll ? '청소 중...' : '🧹 고아 조각 일괄 청소'}
+              </button>
+              <button
+                type="button"
+                disabled={cleaningAll || (storageStats?.hiddenItems || 0) === 0}
+                onClick={() => void handlePurgeHiddenAll()}
+                className="rounded border border-rose-600/70 bg-rose-950 px-2.5 py-1 font-bold text-rose-200 hover:bg-rose-900 disabled:opacity-40"
+              >
+                🗑️ 임시·차단 전체 삭제 ({storageStats?.hiddenItems || 0})
+              </button>
+            </div>
+          </div>
+          {storageStats && (
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
+                <div className="text-[10px] text-slate-400">오디오 조각</div>
+                <div className="font-mono font-bold text-indigo-200">
+                  {storageStats.audioChunks.totalRows}건 · {toIntKb(storageStats.audioChunks.totalBytes + storageStats.inlineAudioBytes)}
+                </div>
+                <div className={`text-[10px] font-semibold ${storageStats.audioChunks.orphanRows > 0 ? 'text-rose-300' : 'text-emerald-400'}`}>
+                  고아 {storageStats.audioChunks.orphanRows}건 ({toIntKb(storageStats.audioChunks.orphanBytes)})
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
+                <div className="text-[10px] text-slate-400">웹툰 컷</div>
+                <div className="font-mono font-bold text-blue-200">
+                  {storageStats.webtoonCuts.totalRows}컷 · {toIntKb(storageStats.webtoonCuts.totalBytes)}
+                </div>
+                <div className={`text-[10px] font-semibold ${storageStats.webtoonCuts.orphanRows > 0 ? 'text-rose-300' : 'text-emerald-400'}`}>
+                  고아 {storageStats.webtoonCuts.orphanRows}컷 ({toIntKb(storageStats.webtoonCuts.orphanBytes)})
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
+                <div className="text-[10px] text-slate-400">표지 / 15컷 후보</div>
+                <div className="font-mono font-bold text-cyan-200">
+                  표지 {storageStats.covers.totalRows} · 후보 {storageStats.coverCandidates.totalRows}
+                </div>
+                <div className={`text-[10px] font-semibold ${storageStats.covers.orphanRows > 0 ? 'text-rose-300' : 'text-emerald-400'}`}>
+                  고아 표지 {storageStats.covers.orphanRows} · 후보 {toIntKb(storageStats.coverCandidates.totalBytes)}
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
+                <div className="text-[10px] text-slate-400">임시 · 구보이스 · 스냅샷</div>
+                <div className="font-mono font-bold text-amber-200">
+                  임시/차단 {storageStats.hiddenItems}건
+                </div>
+                <div className={`text-[10px] font-semibold ${storageStats.orphanVoiceItems + storageStats.staleSnapshots > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>
+                  구보이스 {storageStats.orphanVoiceItems} · 스냅샷 {storageStats.staleSnapshots}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
