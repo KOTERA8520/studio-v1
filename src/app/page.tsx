@@ -1122,9 +1122,22 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [isEnsChargeOpen, setIsEnsChargeOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [voiceType, setVoiceType] = useState<'male' | 'female' | 'calm'>('male');
+  const [ttsSpeed, setTtsSpeed] = useState<number>(1.0);
   const [isTtsLoading, setIsTtsLoading] = useState(false);
   const [ttsAudioUrl, setTtsAudioUrl] = useState('');
   const [ttsNotice, setTtsNotice] = useState('');
+  const [chapterTtsMap, setChapterTtsMap] = useState<
+    Record<number, { audioDataUrl: string; voiceType: 'male' | 'female' | 'calm'; speed: number; combined?: boolean }>
+  >({});
+  const [isTtsResultModalOpen, setIsTtsResultModalOpen] = useState(false);
+  const [includeTtsInPublish, setIncludeTtsInPublish] = useState(true);
+  const [duplicatePublishItem, setDuplicatePublishItem] = useState<{
+    id: string;
+    title: string;
+    chapterNo: number;
+    revision: number;
+    hasAudio: boolean;
+  } | null>(null);
   const [publishCompleted, setPublishCompleted] = useState(false);
   const [publishCustomPrice, setPublishCustomPrice] = useState('1000');
   const [publishSubmitting, setPublishSubmitting] = useState(false);
@@ -1220,6 +1233,15 @@ const [driveConnected, setDriveConnected] = useState(false);
   const activeProjectIdRef = useRef<string | null>(null);
   const driveConnectedRef = useRef(false);
   const lastAutoSaveFingerprintRef = useRef('');
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    setChapterTtsMap({});
+    setTtsAudioUrl('');
+    setTtsNotice('');
+    setIsTtsResultModalOpen(false);
+    setDuplicatePublishItem(null);
+  }, [activeProjectId]);
 
   useEffect(() => {
     activeProjectIdRef.current = activeProjectId;
@@ -2796,6 +2818,10 @@ const handleGenerateOutline = async (
     const outlineItem = outlineList.find((o) => o.chapter === clamped);
 
     setCurrentChapter(clamped);
+    setTtsAudioUrl(chapterTtsMap[clamped]?.audioDataUrl || '');
+    setTtsNotice('');
+    setIsTtsResultModalOpen(false);
+    setDuplicatePublishItem(null);
     if (archived && archived.content.trim()) {
       setNovelContent(archived.content);
       setChapterVersion(archived.version);
@@ -4608,23 +4634,58 @@ const handleGenerateNovel = async (
               className="bg-slate-950 border border-indigo-800/60 rounded-lg p-3 space-y-2 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-indigo-300">
-                  🎙️ 보이스북 MP3 제작 (제{currentChapter}장 · 200엔스)
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-indigo-300">
+                    🎙️ 보이스북 MP3 제작 (제{currentChapter}장 · 200엔스)
+                  </span>
+                  {chapterTtsMap[currentChapter]?.combined && (
+                    <span className="rounded border border-emerald-600/70 bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      ✓ 소설 결합됨
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <select
                     value={voiceType}
                     onChange={(e) => setVoiceType(e.target.value as 'male' | 'female' | 'calm')}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    disabled={isTtsLoading}
+                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
                   >
                     <option value="male">남성 내레이션</option>
                     <option value="female">여성 내레이션</option>
                     <option value="calm">차분한 내레이션</option>
                   </select>
+                  <select
+                    value={ttsSpeed}
+                    onChange={(e) => {
+                      const rate = Number(e.target.value);
+                      setTtsSpeed(rate);
+                      if (ttsAudioRef.current) ttsAudioRef.current.playbackRate = rate;
+                    }}
+                    disabled={isTtsLoading}
+                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
+                  >
+                    <option value={0.8}>0.8x</option>
+                    <option value={0.9}>0.9x</option>
+                    <option value={1.0}>1.0x</option>
+                    <option value={1.1}>1.1x</option>
+                    <option value={1.2}>1.2x</option>
+                    <option value={1.3}>1.3x</option>
+                    <option value={1.5}>1.5x</option>
+                  </select>
                   <button
                     type="button"
                     disabled={isTtsLoading}
                     onClick={async () => {
+                      if (!novelContent.trim() || novelContent.trim().length < 30) {
+                        openFriendlyPopup(
+                          '제' + currentChapter + '장 본문이 비어 있거나 너무 짧습니다(30자 이상 필요). 먼저 본문을 작성해 주세요.',
+                          selectedTier,
+                          undefined,
+                          '🎙️ 본문 확인 안내'
+                        );
+                        return;
+                      }
                       if (!isCurrentChapterConfirmed) {
                         openFriendlyPopup(
                           '지금 장을 확정하셔야 보이스북을 제작하실 수 있습니다.',
@@ -4635,7 +4696,7 @@ const handleGenerateNovel = async (
                         return;
                       }
                       setIsTtsLoading(true);
-                      setTtsNotice('');
+                      setTtsNotice(`제${currentChapter}장 구간별 음성 생성 중...`);
                       try {
                         const idempKey = `${currentChapter}_${Date.now()}`;
                         const res = await fetch('/api/ens', {
@@ -4648,6 +4709,7 @@ const handleGenerateNovel = async (
                             text: novelContent,
                             chapterNo: currentChapter,
                             voiceType,
+                            speakingRate: ttsSpeed,
                             idempotencyKey: idempKey,
                           }),
                         });
@@ -4669,22 +4731,48 @@ const handleGenerateNovel = async (
                           setTtsNotice(json.error || `보이스북 생성 실패 (HTTP ${res.status}: ${rawText.slice(0, 120)})`);
                           return;
                         }
+                        setChapterTtsMap((prev) => ({
+                          ...prev,
+                          [currentChapter]: {
+                            audioDataUrl: json.audioDataUrl!,
+                            voiceType,
+                            speed: ttsSpeed,
+                            combined: prev[currentChapter]?.combined,
+                          },
+                        }));
                         setTtsAudioUrl(json.audioDataUrl);
-                        setTtsNotice((json as { publishedItemId?: string | null }).publishedItemId ? `✓ 제${currentChapter}장 보이스북 완성 및 상품상자 반영 완료! (${json.chunkCount || 1}구간 · 200엔스 차감)` : `✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
+                        setIncludeTtsInPublish(true);
+                        setTtsNotice(`✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
+                        setIsTtsResultModalOpen(true);
                       } finally {
                         setIsTtsLoading(false);
                       }
                     }}
                     className="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1 text-[11px] font-bold text-white transition"
                   >
-                    {isTtsLoading ? 'MP3 생성 중...' : '🎙️ 보이스북 제작 (200엔스)'}
+                    {isTtsLoading ? '음성 생성 중...' : '🎙️ 보이스북 제작 (200엔스)'}
                   </button>
                 </div>
               </div>
               {ttsNotice && <div className="text-[11px] font-semibold text-emerald-300">{ttsNotice}</div>}
               {ttsAudioUrl && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <audio controls src={ttsAudioUrl} className="h-9 flex-1 min-w-[200px]" />
+                  <audio
+                    ref={ttsAudioRef}
+                    controls
+                    src={ttsAudioUrl}
+                    onLoadedMetadata={() => {
+                      if (ttsAudioRef.current) ttsAudioRef.current.playbackRate = ttsSpeed;
+                    }}
+                    className="h-9 flex-1 min-w-[200px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIsTtsResultModalOpen(true)}
+                    className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    🔗 소설에 결합/출판
+                  </button>
                   <a
                     href={ttsAudioUrl}
                     download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}
@@ -5201,9 +5289,116 @@ const handleGenerateNovel = async (
         </div>
 )}
 
+      {isTtsResultModalOpen && (
+        <div
+          onClick={() => setIsTtsResultModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-indigo-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <h3 className="text-base font-bold text-indigo-300">
+                🎙️ 제{currentChapter}장 보이스북 MP3 생성 완료
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsTtsResultModalOpen(false)}
+                className="text-sm font-bold text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-300">
+              음성 합성이 완료되었습니다. 바로 들어보시거나, 현재 소설 출판물에 보이스북을 일체화하여 결합할 수 있습니다.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTtsResultModalOpen(false);
+                  setTimeout(() => {
+                    if (ttsAudioRef.current) {
+                      ttsAudioRef.current.currentTime = 0;
+                      ttsAudioRef.current.playbackRate = ttsSpeed;
+                      void ttsAudioRef.current.play().catch(() => {});
+                    }
+                  }, 80);
+                }}
+                className="rounded-lg bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                🎧 듣기
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsTtsResultModalOpen(false);
+                  setChapterTtsMap((prev) => ({
+                    ...prev,
+                    [currentChapter]: {
+                      audioDataUrl: ttsAudioUrl,
+                      voiceType,
+                      speed: ttsSpeed,
+                      combined: true,
+                    },
+                  }));
+                  setIncludeTtsInPublish(true);
+                  setDuplicatePublishItem(null);
+                  setPublishNotice('✓ 제' + currentChapter + '장 보이스북(TTS)이 소설에 결합되었습니다. 출판 등록을 완료해 주세요!');
+                  try {
+                    const chkRes = await fetch('/api/shop', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      credentials: 'include',
+                      body: JSON.stringify({
+                        action: 'CHECK_DUPLICATE',
+                        category: 'novel',
+                        title: currentProjectTitle,
+                        chapterNo: currentChapter,
+                      }),
+                    });
+                    const chkJson = (await chkRes.json().catch(() => ({}))) as {
+                      exists?: boolean;
+                      existingItem?: {
+                        id: string;
+                        title: string;
+                        chapterNo: number;
+                        revision: number;
+                        hasAudio: boolean;
+                      } | null;
+                    };
+                    if (chkJson.exists && chkJson.existingItem) {
+                      setDuplicatePublishItem(chkJson.existingItem);
+                      setPublishNotice('이미 출판된 동일 소설이 있습니다. 기존 상품에 결합(교체)할지 새로 등록할지 선택해 주세요.');
+                    }
+                  } catch {
+                    // ignore pre-check error
+                  }
+                  setIsPublishModalOpen(true);
+                }}
+                className="rounded-lg bg-indigo-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-indigo-500"
+              >
+                🔗 소설에 결합하기
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsTtsResultModalOpen(false)}
+                className="rounded-lg bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isPublishModalOpen && (
         <div
-          onClick={() => setIsPublishModalOpen(false)}
+          onClick={() => {
+            setIsPublishModalOpen(false);
+            setDuplicatePublishItem(null);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
         >
           <div
@@ -5214,6 +5409,17 @@ const handleGenerateNovel = async (
             <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-3 text-xs font-semibold leading-relaxed text-amber-100">
               수익배분은 50:50이며, 안정적인 유료 열람 서비스를 위해 출판된 작품 파일은 엔스튜디오 운영진 보안 저장소에 보관·관리됩니다. 동의하시나요?
             </p>
+            {ttsAudioUrl && (
+              <label className="flex items-center gap-2 rounded-lg border border-indigo-500/50 bg-indigo-950/40 p-2.5 text-xs font-semibold text-indigo-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeTtsInPublish}
+                  onChange={(e) => setIncludeTtsInPublish(e.target.checked)}
+                  className="h-4 w-4 accent-indigo-500 cursor-pointer"
+                />
+                <span>🎙️ 제{currentChapter}장 보이스북(TTS) 함께 일체화하여 출판</span>
+              </label>
+            )}
             <div className="flex gap-2 text-xs">
               <button
                 type="button"
@@ -5243,55 +5449,174 @@ const handleGenerateNovel = async (
                 />
               </div>
             )}
+            {duplicatePublishItem && (
+              <div className="space-y-2 rounded-lg border border-amber-400/70 bg-amber-950/50 p-3 text-xs">
+                <div className="font-bold text-amber-200">
+                  ⚠️ 동일한 출판 상품이 이미 존재합니다: 《{duplicatePublishItem.title}》 제{duplicatePublishItem.chapterNo}장 (현재 v{duplicatePublishItem.revision})
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={publishSubmitting}
+                    onClick={async () => {
+                      setPublishSubmitting(true);
+                      setPublishNotice('');
+                      try {
+                        const res = await fetch('/api/shop', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          body: JSON.stringify({
+                            action: 'PUBLISH',
+                            category: 'novel',
+                            title: currentProjectTitle,
+                            chapterNo: currentChapter,
+                            isCompleted: publishCompleted,
+                            customPriceEns: Number(publishCustomPrice),
+                            contentText: novelContent,
+                            audioBase64: includeTtsInPublish && ttsAudioUrl ? ttsAudioUrl : '',
+                            agreedRevenueSplit: true,
+                            publishMode: 'REPLACE',
+                            targetItemId: duplicatePublishItem.id,
+                          }),
+                        });
+                        const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
+                        if (!res.ok || !json.success) {
+                          setPublishNotice(json.error || '기존 상품 교체 실패');
+                          return;
+                        }
+                        setDuplicatePublishItem(null);
+                        setPublishNotice(`✓ ${json.message || '기존 상품 교체 완료!'}`);
+                        setTimeout(() => {
+                          setIsPublishModalOpen(false);
+                          setPublishNotice('');
+                        }, 1200);
+                      } finally {
+                        setPublishSubmitting(false);
+                      }
+                    }}
+                    className="rounded-lg bg-emerald-600 px-3 py-2 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    🔄 기존 상품 교체하기
+                  </button>
+                  <button
+                    type="button"
+                    disabled={publishSubmitting}
+                    onClick={async () => {
+                      setPublishSubmitting(true);
+                      setPublishNotice('');
+                      try {
+                        const res = await fetch('/api/shop', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          body: JSON.stringify({
+                            action: 'PUBLISH',
+                            category: 'novel',
+                            title: currentProjectTitle,
+                            chapterNo: currentChapter,
+                            isCompleted: publishCompleted,
+                            customPriceEns: Number(publishCustomPrice),
+                            contentText: novelContent,
+                            audioBase64: includeTtsInPublish && ttsAudioUrl ? ttsAudioUrl : '',
+                            agreedRevenueSplit: true,
+                            publishMode: 'NEW',
+                          }),
+                        });
+                        const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
+                        if (!res.ok || !json.success) {
+                          setPublishNotice(json.error || '새 상품 등록 실패');
+                          return;
+                        }
+                        setDuplicatePublishItem(null);
+                        setPublishNotice(`✓ ${json.message || '새 상품 출판 완료!'}`);
+                        setTimeout(() => {
+                          setIsPublishModalOpen(false);
+                          setPublishNotice('');
+                        }, 1200);
+                      } finally {
+                        setPublishSubmitting(false);
+                      }
+                    }}
+                    className="rounded-lg bg-indigo-600 px-3 py-2 font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                  >
+                    ✨ 새 상품으로 등록하기
+                  </button>
+                </div>
+              </div>
+            )}
             {publishNotice && <div className="text-xs font-semibold text-emerald-300">{publishNotice}</div>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setIsPublishModalOpen(false)}
+                onClick={() => {
+                  setIsPublishModalOpen(false);
+                  setDuplicatePublishItem(null);
+                }}
                 className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
               >
                 취소
               </button>
-              <button
-                type="button"
-                disabled={publishSubmitting}
-                onClick={async () => {
-                  setPublishSubmitting(true);
-                  setPublishNotice('');
-                  try {
-                    const res = await fetch('/api/shop', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      credentials: 'include',
-                      body: JSON.stringify({
-                        action: 'PUBLISH',
-                        category: 'novel',
-                        title: currentProjectTitle,
-                        chapterNo: currentChapter,
-                        isCompleted: publishCompleted,
-                        customPriceEns: Number(publishCustomPrice),
-                        contentText: novelContent,
-                        agreedRevenueSplit: true,
-                      }),
-                    });
-                    const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
-                    if (!res.ok || !json.success) {
-                      setPublishNotice(json.error || '출판 등록 실패');
-                      return;
+              {!duplicatePublishItem && (
+                <button
+                  type="button"
+                  disabled={publishSubmitting}
+                  onClick={async () => {
+                    setPublishSubmitting(true);
+                    setPublishNotice('');
+                    try {
+                      const res = await fetch('/api/shop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        body: JSON.stringify({
+                          action: 'PUBLISH',
+                          category: 'novel',
+                          title: currentProjectTitle,
+                          chapterNo: currentChapter,
+                          isCompleted: publishCompleted,
+                          customPriceEns: Number(publishCustomPrice),
+                          contentText: novelContent,
+                          audioBase64: includeTtsInPublish && ttsAudioUrl ? ttsAudioUrl : '',
+                          agreedRevenueSplit: true,
+                        }),
+                      });
+                      const json = (await res.json().catch(() => ({}))) as {
+                        success?: boolean;
+                        duplicateFound?: boolean;
+                        existingItem?: {
+                          id: string;
+                          title: string;
+                          chapterNo: number;
+                          revision: number;
+                          hasAudio: boolean;
+                        };
+                        message?: string;
+                        error?: string;
+                      };
+                      if (res.status === 409 && json.duplicateFound && json.existingItem) {
+                        setDuplicatePublishItem(json.existingItem);
+                        setPublishNotice(json.error || '동일한 상품이 이미 존재합니다.');
+                        return;
+                      }
+                      if (!res.ok || !json.success) {
+                        setPublishNotice(json.error || '출판 등록 실패');
+                        return;
+                      }
+                      setPublishNotice(`✓ ${json.message || '출판 완료!'}`);
+                      setTimeout(() => {
+                        setIsPublishModalOpen(false);
+                        setPublishNotice('');
+                      }, 1200);
+                    } finally {
+                      setPublishSubmitting(false);
                     }
-                    setPublishNotice(`✓ ${json.message || '출판 완료!'}`);
-                    setTimeout(() => {
-                      setIsPublishModalOpen(false);
-                      setPublishNotice('');
-                    }, 1200);
-                  } finally {
-                    setPublishSubmitting(false);
-                  }
-                }}
-                className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-              >
-                {publishSubmitting ? '등록 중...' : '동의 및 출판 등록'}
-              </button>
+                  }}
+                  className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {publishSubmitting ? '등록 중...' : '동의 및 출판 등록'}
+                </button>
+              )}
             </div>
           </div>
         </div>
