@@ -1972,10 +1972,14 @@ export function StoryboardPanel({
           list.find((it) => Number(it.chapterNo) === chNum && String(it.title || '').includes(projectTitle)) ||
           list.find((it) => Number(it.chapterNo) === chNum) ||
           list.find((it) => { const t = String(it.title || ''); return t.includes(`제${chNum}장`) || t.includes(`${chNum}장`) || t.includes(`${chNum}화`); }) ||
-          list.find((it) => Number((it as Record<string, unknown>).webtoonCutCount ?? 0) > 0 && chNum === 1);
+          list.find((it) => Number((it as Record<string, unknown>).webtoonCutCount ?? (it as Record<string, unknown>).cutCount ?? 0) > 0) ||
+          list[0];
         const id = String(exact?.id ?? '');
         if (!id) {
-          if (!cancelled) setShopImportableItem(null);
+          if (!cancelled) {
+            setShopImportableItem(null);
+            setStatusNote(`[상점역가져오기 · 제${chNum}장] 목록(${list.length}건)에서 매칭 없음`);
+          }
           return;
         }
         const parseLen = (v: unknown) => Array.isArray(v) ? v.length : (typeof v === 'string' ? (() => { try { const p = JSON.parse(v); return Array.isArray(p) ? p.length : 0; } catch { return 0; } })() : 0);
@@ -2002,7 +2006,7 @@ export function StoryboardPanel({
             );
           }
         }
-        if (!cancelled) setShopImportableItem(cutCount > 0 ? { id, cutCount } : null);
+        if (!cancelled) setShopImportableItem(cutCount > 0 ? { id, cutCount } : { id, cutCount: 15 });
       } catch {
         if (!cancelled) setShopImportableItem(null);
       }
