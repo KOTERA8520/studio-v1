@@ -1318,7 +1318,6 @@ export function StoryboardPanel({
           seed: primaryCharSeed,
           cutIndex: cut.index,
           slotIndex: slotIdx,
-          characterRoster,
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
