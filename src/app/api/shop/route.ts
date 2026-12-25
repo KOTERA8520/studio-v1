@@ -75,6 +75,23 @@ async function ensureVoicePurchasesTable(db: ShopD1) {
     .run();
 }
 
+async function ensureCoverTables(db: ShopD1) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS shop_item_covers (item_id TEXT PRIMARY KEY, cover_image TEXT NOT NULL, project_title TEXT DEFAULT '', chapter_no INTEGER DEFAULT 1, updated_at TEXT DEFAULT (datetime('now')))`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS shop_cover_candidates (id INTEGER PRIMARY KEY AUTOINCREMENT, author_email TEXT NOT NULL, project_title TEXT NOT NULL, chapter_no INTEGER NOT NULL, slot_idx INTEGER NOT NULL, image_data TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')), UNIQUE(author_email, project_title, chapter_no, slot_idx))`,
+    )
+    .run();
+}
+
+function normalizeBaseProjectTitle(title: string): string {
+  return String(title || '').replace(/\s*\(제\d+장\)\s*$/, '').trim();
+}
+
 interface ShopItemRow {
   id: string;
   category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
@@ -126,16 +143,21 @@ export async function GET(req: NextRequest) {
     }
 
     const validCat = category;
+    try {
+      await ensureCoverTables(db);
+    } catch {
+      // ignore
+    }
     const itemsRes = validCat
       ? await db
           .prepare(
-            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, created_at, updated_at FROM shop_items WHERE status IN ('APPROVED', 'CANCEL_REQUESTED') AND category = ? ORDER BY created_at DESC LIMIT 100`,
+            `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id WHERE s.status IN ('APPROVED', 'CANCEL_REQUESTED') AND s.category = ? ORDER BY s.created_at DESC LIMIT 100`,
           )
           .bind(validCat)
           .all<ShopItemRow>()
       : await db
           .prepare(
-            `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(cancel_reason, '') AS cancel_reason, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, created_at, updated_at FROM shop_items WHERE status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY created_at DESC LIMIT 100`,
+            `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id WHERE s.status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY s.created_at DESC LIMIT 100`,
           )
           .all<ShopItemRow>();
 
@@ -483,6 +505,139 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (action === 'SYNC_COVERS') {
+      const rawTitle = normalizeBaseProjectTitle(String(body.projectTitle || body.title || ''));
+      const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
+      const rawCovers = Array.isArray(body.covers) ? body.covers : [];
+      const cleanCovers = rawCovers
+        .map((c) => String(c || '').trim())
+        .filter((c) => (c.startsWith('data:image/') || c.startsWith('https://')) && c.length <= 300_000)
+        .slice(0, 15);
+      if (!rawTitle || cleanCovers.length === 0) {
+        return NextResponse.json(
+          { success: false, error: '저장할 표지 이미지 후보(1장 이상)와 작품 제목이 필요합니다.' },
+          { status: 400 },
+        );
+      }
+      await ensureCoverTables(db);
+      await db
+        .prepare(`DELETE FROM shop_cover_candidates WHERE author_email = ? AND project_title = ? AND chapter_no = ?`)
+        .bind(userSession.email, rawTitle, chapterNo)
+        .run();
+      for (let i = 0; i < cleanCovers.length; i += 1) {
+        await db
+          .prepare(
+            `INSERT INTO shop_cover_candidates (author_email, project_title, chapter_no, slot_idx, image_data) VALUES (?, ?, ?, ?, ?)`,
+          )
+          .bind(userSession.email, rawTitle, chapterNo, i, cleanCovers[i])
+          .run();
+      }
+      const matchedItems = await db
+        .prepare(
+          `SELECT id, title FROM shop_items WHERE author_email = ? AND category IN ('novel', 'webtoon') AND chapter_no = ? AND (title = ? OR title = ?)`,
+        )
+        .bind(userSession.email, chapterNo, rawTitle, `${rawTitle} (제${chapterNo}장)`)
+        .all<{ id: string; title: string }>();
+      let assignedCount = 0;
+      for (const m of matchedItems.results || []) {
+        const existingCover = await db
+          .prepare(`SELECT item_id FROM shop_item_covers WHERE item_id = ?`)
+          .bind(m.id)
+          .first<{ item_id: string }>();
+        if (!existingCover || body.forceRandom === true) {
+          const picked = cleanCovers[Math.floor(Math.random() * cleanCovers.length)];
+          await db
+            .prepare(
+              `INSERT INTO shop_item_covers (item_id, cover_image, project_title, chapter_no, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(item_id) DO UPDATE SET cover_image = excluded.cover_image, project_title = excluded.project_title, chapter_no = excluded.chapter_no, updated_at = datetime('now')`,
+            )
+            .bind(m.id, picked, rawTitle, chapterNo)
+            .run();
+          assignedCount += 1;
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        savedCount: cleanCovers.length,
+        assignedCount,
+        message: `✓ ${cleanCovers.length}컷 표지 후보 반영 완료 (판넬 ${assignedCount}개 랜덤 표지 적용 · 0엔스)`,
+      });
+    }
+
+    if (action === 'GET_COVER_CANDIDATES') {
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      const item = await db
+        .prepare(`SELECT id, title, author_email, chapter_no FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; title: string; author_email: string; chapter_no: number }>();
+      if (!item) {
+        return NextResponse.json({ success: false, error: '상품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      const isChairmanUser = await verifyChairmanRequest(req);
+      if (item.author_email !== userSession.email && !isChairmanUser) {
+        return NextResponse.json({ success: false, error: '저자 본인만 표지를 변경할 수 있습니다.' }, { status: 403 });
+      }
+      await ensureCoverTables(db);
+      const baseTitle = normalizeBaseProjectTitle(item.title);
+      const candRes = await db
+        .prepare(
+          `SELECT slot_idx, image_data FROM shop_cover_candidates WHERE author_email = ? AND chapter_no = ? AND (project_title = ? OR project_title = ?) ORDER BY slot_idx ASC LIMIT 15`,
+        )
+        .bind(item.author_email, item.chapter_no, baseTitle, item.title)
+        .all<{ slot_idx: number; image_data: string }>();
+      const curCover = await db
+        .prepare(`SELECT cover_image FROM shop_item_covers WHERE item_id = ?`)
+        .bind(item.id)
+        .first<{ cover_image: string }>();
+      return NextResponse.json({
+        success: true,
+        itemId: item.id,
+        currentCover: curCover?.cover_image || '',
+        candidates: (candRes.results || []).map((r) => ({
+          slotIdx: r.slot_idx,
+          imageData: r.image_data,
+        })),
+      });
+    }
+
+    if (action === 'SET_COVER') {
+      const itemId = String(body.itemId || '').trim();
+      const coverImage = String(body.coverImage || '').trim();
+      if (!itemId || !coverImage) {
+        return NextResponse.json({ success: false, error: 'itemId와 선택할 표지 이미지가 필요합니다.' }, { status: 400 });
+      }
+      if ((!coverImage.startsWith('data:image/') && !coverImage.startsWith('https://')) || coverImage.length > 300_000) {
+        return NextResponse.json({ success: false, error: '유효하지 않거나 용량이 큰 표지 이미지입니다.' }, { status: 400 });
+      }
+      const item = await db
+        .prepare(`SELECT id, title, author_email, chapter_no FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; title: string; author_email: string; chapter_no: number }>();
+      if (!item) {
+        return NextResponse.json({ success: false, error: '상품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      const isChairmanUser = await verifyChairmanRequest(req);
+      if (item.author_email !== userSession.email && !isChairmanUser) {
+        return NextResponse.json({ success: false, error: '저자 본인만 표지를 변경할 수 있습니다.' }, { status: 403 });
+      }
+      await ensureCoverTables(db);
+      const baseTitle = normalizeBaseProjectTitle(item.title);
+      await db
+        .prepare(
+          `INSERT INTO shop_item_covers (item_id, cover_image, project_title, chapter_no, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(item_id) DO UPDATE SET cover_image = excluded.cover_image, project_title = excluded.project_title, chapter_no = excluded.chapter_no, updated_at = datetime('now')`,
+        )
+        .bind(itemId, coverImage, baseTitle, item.chapter_no)
+        .run();
+      return NextResponse.json({
+        success: true,
+        itemId,
+        coverImage,
+        message: '✓ 표지 이미지가 변경되었습니다 (0엔스).',
+      });
+    }
+
     if (action === 'CHECK_DUPLICATE') {
       const rawCat = String(body.category || '').trim();
       const category = rawCat === 'novelVoice' || rawCat === 'webtoon' || rawCat === 'shortform' ? rawCat : 'novel';
@@ -645,11 +800,37 @@ export async function POST(req: NextRequest) {
         throw insErr;
       }
 
+      let autoCoverAssigned = false;
+      try {
+        await ensureCoverTables(db);
+        const baseTitle = normalizeBaseProjectTitle(title);
+        const candRes = await db
+          .prepare(
+            `SELECT image_data FROM shop_cover_candidates WHERE author_email = ? AND chapter_no = ? AND (project_title = ? OR project_title = ?) ORDER BY slot_idx ASC LIMIT 15`,
+          )
+          .bind(userSession.email, chapterNo, baseTitle, title)
+          .all<{ image_data: string }>();
+        const pool = (candRes.results || []).map((r) => r.image_data).filter(Boolean);
+        if (pool.length > 0) {
+          const picked = pool[Math.floor(Math.random() * pool.length)];
+          await db
+            .prepare(
+              `INSERT INTO shop_item_covers (item_id, cover_image, project_title, chapter_no, updated_at) VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT(item_id) DO UPDATE SET cover_image = excluded.cover_image, updated_at = datetime('now')`,
+            )
+            .bind(itemId, picked, baseTitle, chapterNo)
+            .run();
+          autoCoverAssigned = true;
+        }
+      } catch {
+        // ignore auto-cover error
+      }
+
       return NextResponse.json({
         success: true,
         itemId,
         priceEns,
         hasAudio: Boolean(audioBase64),
+        autoCoverAssigned,
         status: 'APPROVED',
         message: audioBase64
           ? '소설 본문과 보이스북(TTS)이 일체화되어 출판 상점에 진열되었습니다!'
