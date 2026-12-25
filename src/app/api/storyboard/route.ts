@@ -1013,7 +1013,7 @@ async function generateCutImageWithBfl(
           output_format: 'jpeg',
           ...(safeSeed ? { seed: safeSeed } : {}),
           ...(rawRefB64
-            ? { image_prompt: rawRefB64, image_prompt_strength: 0.32 }
+            ? { image_prompt: rawRefB64, image_prompt_strength: 0.18 }
             : {}),
         }
       : tier === 'PRO' || isCustomFlashWithAspect
@@ -1344,13 +1344,15 @@ export async function POST(req: NextRequest) {
         characterRoster,
       });
 
+      const slotRef = slotIndex === 0 ? referenceImageBase64 : '';
+      const slotSeed = cutSeed ? cutSeed + slotIndex * 104729 : undefined;
       const imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
         `[LANDSCAPE_16_9] ${compiledPrompt}`,
         body.imageStyleId,
-        referenceImageBase64,
-        cutSeed,
+        slotRef,
+        slotSeed,
       );
       return NextResponse.json({
         imageUrl,
