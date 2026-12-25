@@ -89,7 +89,7 @@ function splitChapterIntoSegments(
       Math.floor((idx * cutCount) / rawSentences.length),
     );
     const clipped =
-      sentence.length > 44 ? `${sentence.slice(0, 42).trim()}…` : sentence;
+      sentence.length > 92 ? `${sentence.slice(0, 88).trim()}…` : sentence;
     buckets[bucketIdx].push(clipped);
   });
   return buckets;
@@ -440,13 +440,13 @@ async function generateScenariosWithGemini(
     `작품명: ${projectTitle}`,
     `장 제목: ${chapterTitle}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
-    '[연출 리듬 강제 규칙 — 핑퐁 대화 & 카메라 교차]',
-    '- 소설 줄거리 요약만 나열하지 말고, 각 컷의 subtitles 3줄을 반드시 역동적인 핑퐁 호흡으로 구성하세요.',
-    '- 1/3 슬롯: 상황·위협 포착 또는 호명 대사 (16~32자).',
-    '- 2/3 슬롯: 다른 인물의 즉각 응수·충돌 대사 또는 단호한 판단 (16~36자).',
-    '- 3/3 슬롯: 반전·새 위협·다음 컷 훅 (14~32자). "...갑자기/그때/다음 순간" 상투어 금지.',
-    '- subtitles에는 "~라고 외친다/묻는다/대답한다" 같은 3인칭 설명을 빼고 대사 자체 또는 간결한 현장 묘사만 넣으세요.',
-    '- 연속 컷의 cameraAngle은 반드시 순수 한국어(와이드 샷, 역샷 클로즈업, 오버더숄더 샷, 로우앵글 샷, 인서트 샷)로 교차하세요.',
+    '[영화급 서사 자막 & 카메라 다변화 규칙]',
+    '- 단순 요약 단문을 금지하고, 각 컷의 subtitles 3줄을 독자가 앞뒤 사건과 감정을 온전히 이해할 수 있는 구체적 대사·상황 서사(각 줄 40~90자)로 작성하세요.',
+    '- 1/3 슬롯: 공간·긴장감·인물의 행동을 구체적으로 짚는 도입 묘사 또는 대사 (40~85자).',
+    '- 2/3 슬롯: 인물 간의 충돌 대사·심리·사물/단서 포착을 생생히 드러내는 전개 (45~90자).',
+    '- 3/3 슬롯: 반전·위협·다음 장면으로 이어지는 결정적 사건 또는 여운 (40~85자). "...갑자기/그때" 상투어 금지.',
+    '- visualPrompt는 반드시 영문으로, 해당 컷에 실제로 나오는 인물(1명 단독 샷, 2명 대면, 또는 인물 없는 사물 클로즈업)과 구체적 행동·소품·배경·조명을 명확히 구분해 적으세요. 모든 컷에 주인공 일행을 다 세워두지 마세요.',
+    '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 순수 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
   ].join('\n');
@@ -597,14 +597,13 @@ async function generateScenariosWithGroq(
     `작품명: ${projectTitle}`,
     `장 제목: ${chapterTitle}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
-    '[연출 리듬 강제 규칙 — 핑퐁 대화 & 카메라 교차]',
-    '- 소설 줄거리 요약만 나열하지 말고, 각 컷의 subtitles 3줄을 반드시 역동적인 핑퐁 호흡으로 구성하세요.',
-    '- 1/3 슬롯: 상황·위협 포착 또는 호명 대사 (16~32자).',
-    '- 2/3 슬롯: 다른 인물의 즉각 응수·충돌 대사 또는 단호한 판단 (16~36자).',
-    '- 3/3 슬롯: 말끊김(…), 반전, 새 위협, 다음 컷으로 미는 훅 (14~32자).',
-    '- 연속 컷의 cameraAngle은 반드시 순수 한국어(와이드 샷, 역샷 클로즈업, 오버더숄더 샷, 로우앵글 샷, 인서트 샷)로만 적으세요. 영문(reverseShotCloseUp 등) 금지.',
-    '- 3/3 슬롯에 "...갑자기", "...그때", "...다음 순간" 같은 상투적 시작을 금지하고 실제 사건·대사·사물 변화로 끝내세요.',
-    '- subtitles에는 "~라고 외친다/묻는다/대답한다" 같은 3인칭 설명을 빼고, 인물 대사 자체 또는 간결한 현장 묘사만 넣으세요.',
+    '[영화급 서사 자막 & 카메라 다변화 규칙]',
+    '- 짧은 토막 자막을 금지하고, 각 컷의 subtitles 3줄을 독자가 사건 흐름·인물 감정·상황을 영화 스틸컷처럼 이해할 수 있는 구체적 대사 및 현장 지문(각 줄 40~90자)으로 작성하세요.',
+    '- 1/3 슬롯: 장소 분위기·인물 움직임·사건 발단을 구체적으로 그리는 문장 또는 대사 (40~85자).',
+    '- 2/3 슬롯: 인물 간 충돌 대사·심리 압박·결정적 단서 포착 (45~90자).',
+    '- 3/3 슬롯: 반전·새 위협·다음 컷으로 강하게 이끄는 훅 (40~85자). "...갑자기/그때" 상투어 금지.',
+    '- visualPrompt는 영문으로, 해당 컷에 실제로 필요한 인물 수(단독 샷, 2인 대치, 또는 인물 없는 사물 인서트)와 구체적 행동·소품·배경을 적으세요. 모든 컷에 전원이 등장하지 않게 하세요.',
+    '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요. 영문 금지.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
   ].join('\n');
@@ -804,7 +803,7 @@ async function extractCharactersFromChapterWithGroq(
     `장 원문: ${chapterContent.slice(0, 4200)}`,
     '위 원문에 실제로 등장하는 주요 인물을 최대 4명까지 추출해 JSON으로만 출력하세요.',
     '반드시 원문에 언급된 나이대(예: 50대 중반->mid-50s), 체형/몸무게(예: 120kg->heavy 120kg obese stocky build), 건강/피부/얼굴 특징(예: 당뇨->tired puffy diabetic skin, receding graying hair), 복장/오염/소품을 놓치지 말고 영문으로 정밀 반영하세요.',
-    'identityPrompt에는 불변 특징(성별·국적·나이대·체중·체형·헤어·얼굴형·건강/피부 특징)만, chapterWardrobe에는 이 장의 복장·오염·소품만 적으세요.',
+    'identityPrompt에는 최소 12단어 이상의 구체적 불변 외형(성별·국적·나이대·체형·머리색과 헤어스타일·눈매·얼굴 특징)을 반드시 영문으로 적고("male" 한 단어 금지), chapterWardrobe에는 의상만 적되 1회성 소품(은쟁반 등)은 넣지 마세요.',
     '출력 형식: {"characters":[{"name":"동식","role":"주인공(아버지)","identityPrompt":"...","chapterWardrobe":"..."}]}',
   ].join('\n');
 
@@ -854,6 +853,28 @@ async function extractCharactersFromChapterWithGroq(
   return { characters: [], source: 'empty', reason: 'EXTRACTION_FAILED' };
 }
 
+function getSlotCameraDirective(cutIndex: number, slotIndex: number, beatText: string): string {
+  const text = `${beatText}`;
+  const mentionsObjectOnly = /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|눈|손|핏자국|구멍|궤짝)/.test(text);
+  if (slotIndex === 1 && mentionsObjectOnly) {
+    return 'MANDATORY FRAMING: extreme macro insert close-up focusing strictly on the key object or hands/eyes in the beat, shallow depth of field, NO group lineup, NO 3 people standing together.';
+  }
+  if (slotIndex === 1) {
+    return 'MANDATORY FRAMING: tight single-character close-up portrait of the speaker or reactor, dramatic facial emotion, blurred background, ONLY 1 person in frame.';
+  }
+  if (slotIndex === 2) {
+    const altShots = [
+      'MANDATORY FRAMING: dramatic low-angle shot looking up, dynamic diagonal composition, strong rim shadow, max 1 to 2 people.',
+      'MANDATORY FRAMING: over-the-shoulder rear perspective shot looking past one foreground silhouette toward the focal threat or doorway.',
+      'MANDATORY FRAMING: tight side-profile Dutch-tilt shot capturing tension and environment clue, NOT a front-facing group lineup.',
+    ];
+    return altShots[(cutIndex + slotIndex) % altShots.length];
+  }
+  return cutIndex % 2 === 0
+    ? 'MANDATORY FRAMING: dynamic medium two-shot or environmental action shot showing specific room architecture and movement, avoid symmetrical front lineup.'
+    : 'MANDATORY FRAMING: atmospheric wide establishing shot showing spatial depth, doorway or room surroundings, characters positioned off-center in action.';
+}
+
 async function compileEnglishVisualPromptWithGroq(input: {
   rawPrompt: string;
   beatText: string;
@@ -863,34 +884,34 @@ async function compileEnglishVisualPromptWithGroq(input: {
   sceneContext: string;
   cutIndex: number;
   slotIndex: number;
+  characterRoster?: string;
 }): Promise<string> {
   const groqKey = getGroqApiKey();
+  const slotCameraRule = getSlotCameraDirective(input.cutIndex, input.slotIndex, `${input.beatText} ${input.actionDesc}`);
   const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
   if (!groqKey || !/[가-힣]/.test(combined)) {
-    return (
-      input.rawPrompt
-        .replace(/[가-힣]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim() || 'dramatic narrative webtoon panel'
-    );
+    const cleanRaw = input.rawPrompt.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return `${slotCameraRule.replace('MANDATORY FRAMING: ', '')}, ${cleanRaw || 'dramatic narrative webtoon panel'}`;
   }
 
   const sys = [
-    'You are an image-prompt director for BFL FLUX.',
-    'Convert the Korean story beat into ONE literal, concrete English visual prompt (35 to 60 words).',
-    'Prioritize exact setting, props, characters, physical action, facial expression, and camera framing stated in the beat.',
+    'You are a world-class film & webtoon cinematographer writing an image prompt for BFL FLUX.',
+    'Convert the Korean story beat into ONE vivid, literal English visual prompt (45 to 75 words).',
+    'Put the EXACT physical action, focal object (dagger, blue flame candle, vault, cursed eyes, blood, etc.), setting, and camera angle FIRST.',
+    'Include ONLY the 1 or 2 characters actually active in this beat (or 0 characters if it is an object/horror insert close-up). NEVER crowd unrelated characters into a static front-facing lineup.',
+    'Follow the MANDATORY FRAMING directive strictly.',
     'Output ONLY English descriptive phrases. Zero Korean, zero quotes, zero markdown, zero negative phrasing.',
-    'Do NOT invent mountains, canyons, valleys, or stairs unless explicitly present in the beat.',
-    'Strictly depict THIS panel new action, location, and staging so consecutive chapters never look identical.',
   ].join(' ');
 
   const usr = [
     `Chapter: ${input.sceneContext || 'Korean drama webtoon'}`,
     `Cut #${input.cutIndex} Panel ${input.slotIndex + 1}/3`,
-    `BEAT (HIGHEST PRIORITY): ${input.beatText || input.rawPrompt}`,
+    slotCameraRule,
+    `Requested Camera Angle: ${input.cameraAngle || '-'}`,
+    `BEAT (DEPICT THIS LITERALLY FIRST): ${input.beatText || input.rawPrompt}`,
     `Action: ${input.actionDesc || '-'}`,
     `Expression: ${input.expressionDesc || '-'}`,
-    `Camera: ${input.cameraAngle || '-'}`,
+    input.characterRoster ? `Relevant Character Appearances (use ONLY if present in this beat): ${input.characterRoster}` : 'No character roster lock needed unless named in beat.',
   ].join('\n');
 
   const models = ['llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
@@ -907,8 +928,8 @@ async function compileEnglishVisualPromptWithGroq(input: {
           signal: AbortSignal.timeout(9000),
           body: JSON.stringify({
             model,
-            temperature: 0.2,
-            max_tokens: 200,
+            temperature: 0.25,
+            max_tokens: 280,
             messages: [
               { role: 'system', content: sys },
               { role: 'user', content: usr },
@@ -992,7 +1013,7 @@ async function generateCutImageWithBfl(
           output_format: 'jpeg',
           ...(safeSeed ? { seed: safeSeed } : {}),
           ...(rawRefB64
-            ? { image_prompt: rawRefB64, image_prompt_strength: 0.38 }
+            ? { image_prompt: rawRefB64, image_prompt_strength: 0.32 }
             : {}),
         }
       : {
@@ -1279,6 +1300,7 @@ export async function POST(req: NextRequest) {
       ).trim();
       const cutIndex = Number(bodyObj.cutIndex ?? 1) || 1;
       const slotIndex = Number(bodyObj.slotIndex ?? 0) || 0;
+      const characterRoster = String(bodyObj.characterRoster ?? '').trim();
       const referenceImageBase64 =
         typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
@@ -1300,6 +1322,7 @@ export async function POST(req: NextRequest) {
         sceneContext,
         cutIndex,
         slotIndex,
+        characterRoster,
       });
 
       const imageUrl = await generateCutImageWithBfl(
