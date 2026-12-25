@@ -176,7 +176,7 @@ const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
 };
 
 const BFL_ENDPOINTS: Record<Tier, string> = {
-  FLASH: 'https://api.bfl.ai/v1/flux-dev',
+  FLASH: 'https://api.bfl.ai/v1/flux-2-klein-4b',
   PRO: 'https://api.bfl.ai/v1/flux-kontext-pro',
   ULTRA: 'https://api.bfl.ai/v1/flux-pro-1.1-ultra',
 };
