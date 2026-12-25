@@ -841,11 +841,31 @@ export default function PublishingShopPage() {
                   className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200"
                 >
                   {unlocked.contentText?.startsWith('{') ? (
-                    <div className="space-y-2">
-                      {JSON.parse(unlocked.contentText).cuts.map((c: { imageUrl: string }, i: number) => (
-                        <img key={i} src={c.imageUrl} alt={`컷 ${i + 1}`} className="w-full rounded" />
-                      ))}
-                    </div>
+                    (() => {
+                      try {
+                        const parsed = JSON.parse(unlocked.contentText || '{}') as { cuts?: Array<{ imageUrl: string; caption?: string }> };
+                        const cuts = Array.isArray(parsed.cuts) ? parsed.cuts : [];
+                        if (cuts.length === 0) {
+                          return <div className="text-xs text-slate-400">등록된 웹툰 컷 이미지가 없습니다.</div>;
+                        }
+                        return (
+                          <div className="space-y-3">
+                            {cuts.map((c, i) => (
+                              <div key={i} className="overflow-hidden rounded-lg border border-slate-800 bg-black">
+                                <img src={c.imageUrl} alt={`컷 ${i + 1}`} className="w-full" />
+                                {c.caption && (
+                                  <div className="bg-slate-950/95 px-3 py-2 text-center text-xs font-bold text-amber-100">
+                                    {c.caption}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      } catch {
+                        return <div className="whitespace-pre-wrap">{unlocked.contentText}</div>;
+                      }
+                    })()
                   ) : readerParagraphs.length > 0 ? (
                     <div className="space-y-2.5">
                       {readerParagraphs.map((para, idx) => {
