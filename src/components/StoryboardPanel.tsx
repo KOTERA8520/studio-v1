@@ -423,6 +423,8 @@ export function StoryboardPanel({
   const [isWebtoonPublishModalOpen, setIsWebtoonPublishModalOpen] = useState(false);
   const [webtoonPublishNotice, setWebtoonPublishNotice] = useState('');
   const [webtoonPublishing, setWebtoonPublishing] = useState(false);
+  const [coverSyncing, setCoverSyncing] = useState(false);
+  const lastAutoSyncedCoverKeyRef = useRef('');
 
   useEffect(() => {
     let cancelled = false;
@@ -1610,6 +1612,93 @@ export function StoryboardPanel({
     link.remove();
   };
 
+  const resizeImageToCoverThumb = async (src: string, maxW = 480, quality = 0.72): Promise<string> => {
+    if (!src) return '';
+    try {
+      const img = await loadCanvasImage(src);
+      const scale = img.width > maxW ? maxW / img.width : 1;
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', quality);
+    } catch {
+      return '';
+    }
+  };
+
+  const collectCurrentCoverSources = (): string[] => {
+    if (!activeScenario) return [];
+    const sources: string[] = [];
+    for (const cut of activeScenario.cuts) {
+      const confKey = makeCutKey(projectTitle, currentChapter.chapterNumber, activeScenario.id, cut.index);
+      const confRec = confirmedCutsMap[confKey];
+      for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+        const src = getDisplaySlotSrc(cut, sIdx, confRec);
+        if (src) sources.push(src);
+      }
+    }
+    return sources.slice(0, 15);
+  };
+
+  const handleSyncCoversToShop = async (silent = false) => {
+    const rawSources = collectCurrentCoverSources();
+    if (rawSources.length === 0) {
+      if (!silent) setStatusNote('상점 표지로 반영할 생성 완료 컷 이미지가 없습니다.');
+      return;
+    }
+    setCoverSyncing(true);
+    if (!silent) setStatusNote(`확정 컷 ${rawSources.length}장을 경량 표지 썸네일로 변환·반영 중 (0엔스)...`);
+    try {
+      const thumbs: string[] = [];
+      for (const src of rawSources) {
+        const thumb = await resizeImageToCoverThumb(src, 480, 0.72);
+        if (thumb) thumbs.push(thumb);
+      }
+      if (thumbs.length === 0) {
+        if (!silent) setStatusNote('표지 썸네일 변환에 실패했습니다.');
+        return;
+      }
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'SYNC_COVERS',
+          projectTitle,
+          chapterNo: currentChapter.chapterNumber,
+          covers: thumbs,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
+      if (!res.ok || !json.success) {
+        if (!silent) setStatusNote(json.error || '표지 후보 반영 실패');
+        return;
+      }
+      if (!silent) setStatusNote(json.message || `✓ ${thumbs.length}컷 표지 후보가 상점에 반영되었습니다 (0엔스).`);
+    } catch {
+      if (!silent) setStatusNote('표지 후보 반영 중 통신 오류가 발생했습니다.');
+    } finally {
+      setCoverSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeScenario || !hydrated) return;
+    const totalSlots = activeScenario.cuts.length * 3;
+    if (totalSlots < 15) return;
+    const filledCount = collectCurrentCoverSources().length;
+    if (filledCount < totalSlots) return;
+    const syncKey = `${projectTitle}::ch${currentChapter.chapterNumber}::${activeScenario.id}::15`;
+    if (lastAutoSyncedCoverKeyRef.current === syncKey) return;
+    lastAutoSyncedCoverKeyRef.current = syncKey;
+    void handleSyncCoversToShop(true);
+  }, [activeScenario, hydrated, slotImagesMap, slotSnapshotsMap, confirmedCutsMap, projectTitle, currentChapter.chapterNumber]);
+
   return (
     <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b101b] p-2.5 text-slate-100 sm:p-3">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
@@ -1677,6 +1766,15 @@ export function StoryboardPanel({
             className="shrink-0 whitespace-nowrap rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 shadow disabled:opacity-40"
           >
             📤 웹툰 출판하기
+          </button>
+          <button
+            type="button"
+            disabled={coverSyncing || !activeScenario}
+            onClick={() => void handleSyncCoversToShop(false)}
+            className="shrink-0 whitespace-nowrap rounded-lg border border-indigo-400/70 bg-indigo-900/80 px-3 py-1.5 text-xs font-bold text-indigo-100 hover:bg-indigo-800 disabled:opacity-40"
+            title="현재 완성된 최대 15컷을 상점 판넬 랜덤 표지 및 표지 선택 후보로 반영 (0엔스)"
+          >
+            {coverSyncing ? '표지 반영 중...' : '🖼️ 표지 15컷 상점 반영'}
           </button>
           <span className="shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs font-semibold text-emerald-300">
             확정 {Object.keys(confirmedCutsMap).length}컷
@@ -2521,9 +2619,9 @@ export function StoryboardPanel({
                         action: 'PUBLISH',
                         category: 'webtoon',
                         title: `${projectTitle} (제${currentChapter.chapterNumber}장)`,
-                        chapterNo: currentChapter,
+                        chapterNo: currentChapter.chapterNumber,
                         isCompleted: 0,
-                        contentText: `[웹툰 제${currentChapter}장 컷 모음]\n시나리오: ${activeScenario?.title || '스토리보드'}`,
+                        contentText: `[웹툰 제${currentChapter.chapterNumber}장 컷 모음]\n시나리오: ${activeScenario?.title || '스토리보드'}`,
                         agreedRevenueSplit: true,
                       }),
                     });
@@ -2532,6 +2630,7 @@ export function StoryboardPanel({
                       setWebtoonPublishNotice(json.error || '웹툰 출판 등록 실패');
                       return;
                     }
+                    void handleSyncCoversToShop(true);
                     setWebtoonPublishNotice(`✓ ${json.message || '웹툰 출판 완료!'}`);
                     setTimeout(() => {
                       setIsWebtoonPublishModalOpen(false);
