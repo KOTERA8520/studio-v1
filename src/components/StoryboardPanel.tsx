@@ -283,6 +283,29 @@ function getCutSubtitleLines(cut: StoryboardCut): string[] {
   return normalized.slice(0, 3);
 }
 
+async function compressImageForCloudVault(
+  src: string,
+  maxW = 720,
+  quality = 0.78,
+): Promise<string> {
+  if (!src) return '';
+  try {
+    const img = await loadCanvasImage(src);
+    const scale = img.width > maxW ? maxW / img.width : 1;
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', quality);
+  } catch {
+    return '';
+  }
+}
+
 function makeCutKey(
   projectTitle: string,
   chapterNum: number,
@@ -413,6 +436,9 @@ export function StoryboardPanel({
   const [charGeneratingKey, setCharGeneratingKey] = useState<string>('');
   const [charErrorMap, setCharErrorMap] = useState<Record<string, string>>({});
   const [charHydrated, setCharHydrated] = useState<boolean>(false);
+  const [cloudVaultNotice, setCloudVaultNotice] = useState<string>('');
+  const charServerSyncedRef = useRef<string>('');
+  const wsServerSyncedRef = useRef<string>('');
   const [scenarioSource, setScenarioSource] = useState<'groq' | 'gemini' | 'fallback' | ''>('');
   const [scenarioSourceDetail, setScenarioSourceDetail] = useState<string>('');
   const [hydrated, setHydrated] = useState<boolean>(false);
@@ -429,37 +455,83 @@ export function StoryboardPanel({
 
   useEffect(() => {
     let cancelled = false;
+    setCharHydrated(false);
+    charServerSyncedRef.current = '';
     const restoreChars = async () => {
+      let localChars: CharacterBibleItem[] = [];
+      let localWardrobe: Record<number, Record<string, string>> = {};
+      let localSnaps: Record<string, Record<string, string>> = {};
       try {
         const snaps = await idbGet<Record<string, Record<string, string>>>(charSnapshotKey);
-        if (!cancelled && snaps) setCharSnapshotsMap(snaps);
+        if (snaps) localSnaps = snaps;
         const raw = window.localStorage.getItem(charStorageKey);
-        if (!cancelled && raw) {
+        if (raw) {
           const parsed = JSON.parse(raw) as {
             characters?: CharacterBibleItem[];
             chapterWardrobeMap?: Record<number, Record<string, string>>;
           };
-          if (Array.isArray(parsed.characters) && parsed.characters.length > 0) {
-            setCharacters(parsed.characters);
-          }
+          if (Array.isArray(parsed.characters)) localChars = parsed.characters;
           if (parsed.chapterWardrobeMap && typeof parsed.chapterWardrobeMap === 'object') {
-            setChapterWardrobeMap(parsed.chapterWardrobeMap);
+            localWardrobe = parsed.chapterWardrobeMap;
+          }
+        }
+      } catch {
+        // ignore
+      }
+      if (cancelled) return;
+      if (localChars.length > 0) setCharacters(localChars);
+      if (Object.keys(localWardrobe).length > 0) setChapterWardrobeMap(localWardrobe);
+      if (Object.keys(localSnaps).length > 0) setCharSnapshotsMap(localSnaps);
+
+      try {
+        const res = await fetch(
+          `/api/storyboard/vault?mode=CHAR&projectTitle=${encodeURIComponent(projectTitle)}`,
+          { cache: 'no-store', credentials: 'include' },
+        );
+        if (res.ok && !cancelled) {
+          const json = (await res.json().catch(() => null)) as {
+            success?: boolean;
+            characters?: CharacterBibleItem[];
+            chapterWardrobeMap?: Record<number, Record<string, string>>;
+            charSnapshotsMap?: Record<string, Record<string, string>>;
+          } | null;
+          if (json?.success) {
+            const srvChars = Array.isArray(json.characters) ? json.characters : [];
+            const srvWard = json.chapterWardrobeMap || {};
+            const srvSnaps = json.charSnapshotsMap || {};
+            if (localChars.length === 0 && srvChars.length > 0) {
+              setCharacters(srvChars);
+              setChapterWardrobeMap(srvWard);
+              setCharSnapshotsMap(srvSnaps);
+              setCloudVaultNotice(`☁️ 클라우드에서 캐릭터 ${srvChars.length}명 복원됨`);
+            } else if (Object.keys(srvSnaps).length > 0) {
+              setCharSnapshotsMap((prev) => {
+                const merged = { ...srvSnaps, ...prev };
+                for (const [cid, sObj] of Object.entries(srvSnaps)) {
+                  merged[cid] = { ...sObj, ...(prev[cid] || {}) };
+                }
+                return merged;
+              });
+            }
           }
         }
       } catch {
         // ignore
       } finally {
-        if (!cancelled) setCharHydrated(true);
+        if (!cancelled) {
+          charServerSyncedRef.current = charStorageKey;
+          setCharHydrated(true);
+        }
       }
     };
     void restoreChars();
     return () => {
       cancelled = true;
     };
-  }, [charStorageKey, charSnapshotKey]);
+  }, [charStorageKey, charSnapshotKey, projectTitle]);
 
   useEffect(() => {
-    if (!charHydrated) return;
+    if (!charHydrated || charServerSyncedRef.current !== charStorageKey) return;
     const timer = window.setTimeout(() => {
       try {
         window.localStorage.setItem(
@@ -470,9 +542,42 @@ export function StoryboardPanel({
         // ignore
       }
       void idbSet(charSnapshotKey, charSnapshotsMap);
-    }, 300);
+      if (characters.length === 0 && Object.keys(chapterWardrobeMap).length === 0) return;
+      void (async () => {
+        try {
+          const compactSnaps: Record<string, Record<string, string>> = {};
+          for (const [cid, sObj] of Object.entries(charSnapshotsMap)) {
+            compactSnaps[cid] = {};
+            for (const [sType, img] of Object.entries(sObj || {})) {
+              if (!img) continue;
+              compactSnaps[cid][sType] =
+                img.length <= 280_000 && img.startsWith('data:image/')
+                  ? img
+                  : await compressImageForCloudVault(img, 480, 0.78);
+            }
+          }
+          const res = await fetch('/api/storyboard/vault', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              mode: 'SAVE_CHAR',
+              projectTitle,
+              characters,
+              chapterWardrobeMap,
+              charSnapshotsMap: compactSnaps,
+            }),
+          });
+          if (res.ok) {
+            setCloudVaultNotice(`☁️ 클라우드 보관됨 (${characters.length}명)`);
+          }
+        } catch {
+          // ignore
+        }
+      })();
+    }, 550);
     return () => window.clearTimeout(timer);
-  }, [charHydrated, charStorageKey, charSnapshotKey, characters, chapterWardrobeMap, charSnapshotsMap]);
+  }, [charHydrated, charStorageKey, charSnapshotKey, projectTitle, characters, chapterWardrobeMap, charSnapshotsMap]);
 
   const handleAddCharacter = () => {
     const id = `char_${Date.now()}`;
@@ -729,6 +834,8 @@ export function StoryboardPanel({
 
   useEffect(() => {
     let cancelled = false;
+    setHydrated(false);
+    wsServerSyncedRef.current = '';
     const restore = async () => {
       try {
         let raw = window.localStorage.getItem(storageKey);
@@ -818,25 +925,64 @@ export function StoryboardPanel({
             );
           }
         } else {
-          setScenarios([]);
-          setActiveScenarioIdx(0);
-          setActiveCutIdx(0);
-          setActiveSubtitleSlotIdx(0);
-          setSlotImagesMap({});
-          setSlotSnapshotsMap({});
-          setBrokenSlotMap({});
-          setSlotStatusMap({});
-          setSlotErrorMap({});
-          setConfirmedCutsMap({});
-          setConfirmedSlotsMap({});
-          setScenarioSource('');
-          setScenarioSourceDetail('');
-          setStatusNote(`제${selectedChapterNum}장은 아직 저장된 컷이 없습니다. [시나리오 3안 생성]을 누르세요.`);
+          let restoredFromServer = false;
+          try {
+            const vRes = await fetch(
+              `/api/storyboard/vault?mode=CHAPTER&projectTitle=${encodeURIComponent(projectTitle)}&chapterNo=${selectedChapterNum}`,
+              { cache: 'no-store', credentials: 'include' },
+            );
+            if (vRes.ok && !cancelled) {
+              const vJson = (await vRes.json().catch(() => null)) as {
+                success?: boolean;
+                workspace?: PersistedWorkspaceState | null;
+                slotSnapshotsMap?: Record<string, [string, string, string]>;
+              } | null;
+              const srvWs = vJson?.workspace;
+              if (vJson?.success && srvWs && Array.isArray(srvWs.scenarios) && srvWs.scenarios.length > 0) {
+                restoredFromServer = true;
+                if (srvWs.scenarioTierOverride) setScenarioTierOverride(srvWs.scenarioTierOverride);
+                if (srvWs.imageTierOverride) setImageTierOverride(srvWs.imageTierOverride);
+                if (srvWs.resolution) setResolution(srvWs.resolution);
+                if (srvWs.selectedStyleId) setSelectedStyleId(srvWs.selectedStyleId);
+                setScenarios(srvWs.scenarios);
+                setActiveScenarioIdx(typeof srvWs.activeScenarioIdx === 'number' ? srvWs.activeScenarioIdx : 0);
+                setActiveCutIdx(typeof srvWs.activeCutIdx === 'number' ? srvWs.activeCutIdx : 0);
+                setActiveSubtitleSlotIdx(typeof srvWs.activeSubtitleSlotIdx === 'number' ? srvWs.activeSubtitleSlotIdx : 0);
+                setSlotImagesMap(srvWs.slotImagesMap ?? {});
+                setConfirmedCutsMap(srvWs.confirmedCutsMap ?? {});
+                setConfirmedSlotsMap(srvWs.confirmedSlotsMap ?? {});
+                setSlotSnapshotsMap(vJson.slotSnapshotsMap ?? {});
+                setBrokenSlotMap({});
+                setSlotStatusMap({});
+                setSlotErrorMap({});
+                setStatusNote(`☁️ 제${selectedChapterNum}장 웹툰·스냅샷을 계정 클라우드 금고에서 복원했습니다.`);
+              }
+            }
+          } catch {
+            // ignore
+          }
+          if (!restoredFromServer && !cancelled) {
+            setScenarios([]);
+            setActiveScenarioIdx(0);
+            setActiveCutIdx(0);
+            setActiveSubtitleSlotIdx(0);
+            setSlotImagesMap({});
+            setSlotSnapshotsMap({});
+            setBrokenSlotMap({});
+            setSlotStatusMap({});
+            setSlotErrorMap({});
+            setConfirmedCutsMap({});
+            setConfirmedSlotsMap({});
+            setScenarioSource('');
+            setScenarioSourceDetail('');
+            setStatusNote(`제${selectedChapterNum}장은 아직 저장된 컷이 없습니다. [시나리오 3안 생성]을 누르세요.`);
+          }
         }
       } catch {
         // ignore
       } finally {
         if (!cancelled) {
+          wsServerSyncedRef.current = storageKey;
           setLoadedStorageKey(storageKey);
           setHydrated(true);
         }
@@ -897,7 +1043,52 @@ export function StoryboardPanel({
         }
       }
       void idbSet(snapshotKey, slotSnapshotsMap);
-    }, 350);
+      if (wsServerSyncedRef.current === storageKey && sanitizedScenarios.length > 0) {
+        void (async () => {
+          try {
+            const compactConfirmed: Record<string, ConfirmedCutRecord> = {};
+            for (const [k, v] of Object.entries(confirmedCutsMap)) {
+              compactConfirmed[k] = {
+                ...v,
+                compositeDataUrl: undefined,
+                slotSnapshots: undefined,
+              };
+            }
+            const compactWs: PersistedWorkspaceState = {
+              ...basePayload,
+              confirmedCutsMap: compactConfirmed,
+            };
+            const compactSlotSnaps: Record<string, [string, string, string]> = {};
+            for (const [sKey, arr] of Object.entries(slotSnapshotsMap)) {
+              const tuple: [string, string, string] = ['', '', ''];
+              for (let idx = 0; idx < 3; idx += 1) {
+                const val = arr?.[idx] || '';
+                if (!val) continue;
+                tuple[idx] =
+                  val.length <= 320_000 && val.startsWith('data:image/')
+                    ? val
+                    : await compressImageForCloudVault(val, 720, 0.78);
+              }
+              compactSlotSnaps[sKey] = tuple;
+            }
+            await fetch('/api/storyboard/vault', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                mode: 'SAVE_CHAPTER',
+                projectTitle,
+                chapterNo: selectedChapterNum,
+                workspace: compactWs,
+                slotSnapshotsMap: compactSlotSnaps,
+              }),
+            });
+          } catch {
+            // ignore
+          }
+        })();
+      }
+    }, 650);
     return () => window.clearTimeout(timer);
   }, [
     hydrated,
@@ -1846,6 +2037,11 @@ export function StoryboardPanel({
             className="text-left text-xs font-bold text-indigo-200 hover:text-white"
           >
             {charPanelOpen ? '▼' : '▶'} 프로젝트 캐릭터 레지스트리 (1장~30장 공통 · {characters.length}명 · 4종 시트 선행 확정)
+            {cloudVaultNotice && (
+              <span className="ml-2 rounded border border-emerald-600/60 bg-emerald-950 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                {cloudVaultNotice}
+              </span>
+            )}
           </button>
           <div className="flex flex-wrap items-center gap-2">
             <button
