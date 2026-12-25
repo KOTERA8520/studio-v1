@@ -92,6 +92,75 @@ function normalizeBaseProjectTitle(title: string): string {
   return String(title || '').replace(/\s*\(제\d+장\)\s*$/, '').trim();
 }
 
+interface WebtoonCutInput {
+  imageUrl: string;
+  caption?: string;
+}
+
+async function ensureWebtoonCutsTable(db: ShopD1) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS shop_webtoon_cuts (item_id TEXT NOT NULL, cut_idx INTEGER NOT NULL, image_data TEXT NOT NULL, caption TEXT DEFAULT '', PRIMARY KEY (item_id, cut_idx))`,
+    )
+    .run();
+}
+
+async function deleteShopWebtoonCuts(db: ShopD1, itemId: string) {
+  try {
+    await db.prepare(`DELETE FROM shop_webtoon_cuts WHERE item_id = ?`).bind(itemId).run();
+  } catch {
+    // table may not exist yet
+  }
+}
+
+function sanitizeWebtoonCuts(raw: unknown): WebtoonCutInput[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WebtoonCutInput[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as { imageUrl?: unknown; caption?: unknown };
+    const url = String(rec.imageUrl || '').trim();
+    if (!url) continue;
+    if ((!url.startsWith('data:image/') && !url.startsWith('https://')) || url.length > 450_000) continue;
+    out.push({
+      imageUrl: url,
+      caption: String(rec.caption || '').trim().slice(0, 300),
+    });
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+async function saveShopWebtoonCuts(db: ShopD1, itemId: string, cuts: WebtoonCutInput[]): Promise<number> {
+  await ensureWebtoonCutsTable(db);
+  await deleteShopWebtoonCuts(db, itemId);
+  for (let i = 0; i < cuts.length; i += 1) {
+    await db
+      .prepare(`INSERT INTO shop_webtoon_cuts (item_id, cut_idx, image_data, caption) VALUES (?, ?, ?, ?)`)
+      .bind(itemId, i, cuts[i].imageUrl, cuts[i].caption || '')
+      .run();
+  }
+  return cuts.length;
+}
+
+async function loadShopWebtoonCutsJson(db: ShopD1, itemId: string, rawContent: string | null): Promise<string | null> {
+  if (rawContent !== 'WEBTOON_CUTS') return rawContent;
+  try {
+    await ensureWebtoonCutsTable(db);
+    const rows = await db
+      .prepare(`SELECT image_data, caption FROM shop_webtoon_cuts WHERE item_id = ? ORDER BY cut_idx ASC`)
+      .bind(itemId)
+      .all<{ image_data: string; caption: string }>();
+    const cuts = (rows.results || []).map((r) => ({
+      imageUrl: r.image_data,
+      caption: r.caption || '',
+    }));
+    return JSON.stringify({ cuts });
+  } catch {
+    return null;
+  }
+}
+
 interface ShopItemRow {
   id: string;
   category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
@@ -262,6 +331,7 @@ export async function POST(req: NextRequest) {
       if (action === 'ADMIN_DELETE') {
         await db.prepare(`DELETE FROM shop_items WHERE id = ?`).bind(targetItemId).run();
         await deleteShopAudioChunks(db, targetItemId);
+        await deleteShopWebtoonCuts(db, targetItemId);
         return NextResponse.json({ success: true, itemId: targetItemId, status: 'DELETED' });
       }
 
@@ -686,6 +756,7 @@ export async function POST(req: NextRequest) {
       const audioBase64 = rawAudioInput.replace(/^data:audio\/[^;]+;base64,/i, '');
       const publishMode = String(body.publishMode || '').trim().toUpperCase();
       const targetItemId = String(body.targetItemId || '').trim();
+      const webtoonCuts = category === 'webtoon' ? sanitizeWebtoonCuts(body.webtoonCuts) : [];
 
       if (!title) {
         return NextResponse.json({ success: false, error: '작품 제목이 필요합니다.' }, { status: 400 });
@@ -723,7 +794,11 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ success: false, error: '작성자 본인만 기존 출판 상품을 교체할 수 있습니다.' }, { status: 403 });
         }
         const nextRev = Number(existing.revision || 1) + 1;
-        const nextContent = contentText || existing.content_text;
+        let nextContent = contentText || existing.content_text;
+        if (category === 'webtoon' && webtoonCuts.length > 0) {
+          await saveShopWebtoonCuts(db, targetItemId, webtoonCuts);
+          nextContent = 'WEBTOON_CUTS';
+        }
         const nextAudio = audioBase64
           ? await saveShopAudio(db, targetItemId, audioBase64)
           : existing.audio_base64;
@@ -748,12 +823,19 @@ export async function POST(req: NextRequest) {
       }
 
       if (publishMode !== 'NEW') {
-        const dup = await db
-          .prepare(
-            `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND chapter_no = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
-          )
-          .bind(userSession.email, category, title, chapterNo)
-          .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>();
+        const dup = category === 'webtoon'
+          ? await db
+              .prepare(
+                `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
+              )
+              .bind(userSession.email, category, title)
+              .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>()
+          : await db
+              .prepare(
+                `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND chapter_no = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
+              )
+              .bind(userSession.email, category, title, chapterNo)
+              .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>();
         if (dup) {
           return NextResponse.json(
             {
@@ -777,6 +859,11 @@ export async function POST(req: NextRequest) {
 
       const itemId = `shop_${category}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const storedAudio = audioBase64 ? await saveShopAudio(db, itemId, audioBase64) : null;
+      let storedContent: string | null = contentText || null;
+      if (category === 'webtoon' && webtoonCuts.length > 0) {
+        await saveShopWebtoonCuts(db, itemId, webtoonCuts);
+        storedContent = 'WEBTOON_CUTS';
+      }
       try {
         await db
           .prepare(
@@ -791,12 +878,13 @@ export async function POST(req: NextRequest) {
             isCompleted,
             chapterNo,
             priceEns,
-            contentText || null,
+            storedContent,
             storedAudio,
           )
           .run();
       } catch (insErr) {
         await deleteShopAudioChunks(db, itemId);
+        await deleteShopWebtoonCuts(db, itemId);
         throw insErr;
       }
 
@@ -1168,6 +1256,7 @@ export async function POST(req: NextRequest) {
       if (isAuthor || isChairmanUser || existingPurchase) {
         const viewerUser = await ensureEnsUser(db, userSession.email, userSession.nickname);
         const resolvedAudio = hasAudioFlag && voiceUnlocked ? await loadShopAudio(db, item.id, item.audio_base64) : null;
+        const resolvedContent = item.category === 'webtoon' ? await loadShopWebtoonCutsJson(db, item.id, item.content_text) : item.content_text;
         return NextResponse.json({
           success: true,
           reRead: true,
@@ -1179,7 +1268,7 @@ export async function POST(req: NextRequest) {
             category: item.category,
             title: item.title,
             chapterNo: item.chapter_no,
-            contentText: item.content_text,
+            contentText: resolvedContent,
             audioBase64: resolvedAudio,
             hasAudio: hasAudioFlag,
             voiceUnlocked,
@@ -1242,6 +1331,7 @@ export async function POST(req: NextRequest) {
         .run();
 
       const resolvedAudio = hasAudioFlag && voiceUnlocked ? await loadShopAudio(db, item.id, item.audio_base64) : null;
+      const resolvedContent = item.category === 'webtoon' ? await loadShopWebtoonCutsJson(db, item.id, item.content_text) : item.content_text;
       return NextResponse.json({
         success: true,
         reRead: false,
@@ -1254,7 +1344,7 @@ export async function POST(req: NextRequest) {
           category: item.category,
           title: item.title,
           chapterNo: item.chapter_no,
-          contentText: item.content_text,
+          contentText: resolvedContent,
           audioBase64: resolvedAudio,
           hasAudio: hasAudioFlag,
           voiceUnlocked,
