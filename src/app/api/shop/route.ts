@@ -92,6 +92,29 @@ function normalizeBaseProjectTitle(title: string): string {
   return String(title || '').replace(/\s*\(제\d+장\)\s*$/, '').trim();
 }
 
+async function ensureVaultInspectTables(db: ShopD1) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS author_character_vault (author_email TEXT NOT NULL, project_title TEXT NOT NULL, characters_json TEXT NOT NULL, wardrobe_json TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (author_email, project_title))`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS author_character_sheets (author_email TEXT NOT NULL, project_title TEXT NOT NULL, char_id TEXT NOT NULL, sheet_type TEXT NOT NULL, image_data TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (author_email, project_title, char_id, sheet_type))`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS author_webtoon_ws (author_email TEXT NOT NULL, project_title TEXT NOT NULL, chapter_no INTEGER NOT NULL, workspace_json TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (author_email, project_title, chapter_no))`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS author_webtoon_cut_imgs (author_email TEXT NOT NULL, project_title TEXT NOT NULL, chapter_no INTEGER NOT NULL, slot_key TEXT NOT NULL, slot_idx INTEGER NOT NULL, image_data TEXT NOT NULL, updated_at TEXT DEFAULT (datetime('now')), PRIMARY KEY (author_email, project_title, chapter_no, slot_key, slot_idx))`,
+    )
+    .run();
+}
+
 interface WebtoonCutInput {
   imageUrl: string;
   caption?: string;
@@ -296,6 +319,47 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim().toUpperCase();
 
+    if (action === 'ADMIN_VAULT_LIST') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      await ensureVaultInspectTables(db);
+      const charRows = await db
+        .prepare(
+          `SELECT v.author_email, v.project_title, v.updated_at, COALESCE(LENGTH(v.characters_json), 0) + COALESCE(LENGTH(v.wardrobe_json), 0) AS meta_bytes, (SELECT COUNT(*) FROM author_character_sheets s WHERE s.author_email = v.author_email AND s.project_title = v.project_title) AS sheet_count, (SELECT COALESCE(SUM(LENGTH(s.image_data)), 0) FROM author_character_sheets s WHERE s.author_email = v.author_email AND s.project_title = v.project_title) AS sheet_bytes, (SELECT COUNT(*) FROM author_webtoon_ws w WHERE w.author_email = v.author_email AND w.project_title = v.project_title) AS chapter_count, (SELECT COUNT(*) FROM author_webtoon_cut_imgs c WHERE c.author_email = v.author_email AND c.project_title = v.project_title) AS cut_count, (SELECT COALESCE(SUM(LENGTH(c.image_data)), 0) FROM author_webtoon_cut_imgs c WHERE c.author_email = v.author_email AND c.project_title = v.project_title) AS cut_bytes FROM author_character_vault v ORDER BY v.updated_at DESC LIMIT 100`,
+        )
+        .all<{ author_email: string; project_title: string; updated_at: string; meta_bytes: number; sheet_count: number; sheet_bytes: number; chapter_count: number; cut_count: number; cut_bytes: number }>();
+      const vaults = (charRows.results || []).map((r) => ({
+        authorEmail: r.author_email,
+        projectTitle: r.project_title,
+        updatedAt: r.updated_at,
+        sheetCount: Number(r.sheet_count || 0),
+        chapterCount: Number(r.chapter_count || 0),
+        cutCount: Number(r.cut_count || 0),
+        totalBytes: Number(r.meta_bytes || 0) + Number(r.sheet_bytes || 0) + Number(r.cut_bytes || 0),
+      }));
+      return NextResponse.json({ success: true, vaults }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    if (action === 'ADMIN_VAULT_DELETE') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      const authorEmail = String(body.authorEmail || '').trim().toLowerCase();
+      const projectTitle = String(body.projectTitle || '').trim();
+      if (!authorEmail || !projectTitle) {
+        return NextResponse.json({ success: false, error: 'authorEmail과 projectTitle이 필요합니다.' }, { status: 400 });
+      }
+      await ensureVaultInspectTables(db);
+      await db.prepare(`DELETE FROM author_character_sheets WHERE author_email = ? AND project_title = ?`).bind(authorEmail, projectTitle).run();
+      await db.prepare(`DELETE FROM author_character_vault WHERE author_email = ? AND project_title = ?`).bind(authorEmail, projectTitle).run();
+      await db.prepare(`DELETE FROM author_webtoon_cut_imgs WHERE author_email = ? AND project_title = ?`).bind(authorEmail, projectTitle).run();
+      await db.prepare(`DELETE FROM author_webtoon_ws WHERE author_email = ? AND project_title = ?`).bind(authorEmail, projectTitle).run();
+      return NextResponse.json({ success: true, authorEmail, projectTitle });
+    }
+
     if (action === 'ADMIN_STORAGE_STATS') {
       const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
       if (!isChairmanAuthorized) {
@@ -304,6 +368,7 @@ export async function POST(req: NextRequest) {
       await ensureAudioChunksTable(db);
       await ensureWebtoonCutsTable(db);
       await ensureCoverTables(db);
+      await ensureVaultInspectTables(db);
 
       const itemStats = await db
         .prepare(
@@ -361,6 +426,27 @@ export async function POST(req: NextRequest) {
         )
         .first<{ total_rows: number; total_bytes: number }>();
 
+      const vaultCharStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS vault_count, COALESCE(SUM(LENGTH(characters_json) + LENGTH(wardrobe_json)), 0) AS meta_bytes FROM author_character_vault`,
+        )
+        .first<{ vault_count: number; meta_bytes: number }>();
+      const vaultSheetStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_rows, COALESCE(SUM(LENGTH(image_data)), 0) AS total_bytes, SUM(CASE WHEN (author_email || '::' || project_title) NOT IN (SELECT author_email || '::' || project_title FROM author_character_vault) THEN 1 ELSE 0 END) AS orphan_rows FROM author_character_sheets`,
+        )
+        .first<{ total_rows: number; total_bytes: number; orphan_rows: number }>();
+      const vaultWsStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS ws_count, COALESCE(SUM(LENGTH(workspace_json)), 0) AS ws_bytes FROM author_webtoon_ws`,
+        )
+        .first<{ ws_count: number; ws_bytes: number }>();
+      const vaultCutStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_rows, COALESCE(SUM(LENGTH(image_data)), 0) AS total_bytes FROM author_webtoon_cut_imgs`,
+        )
+        .first<{ total_rows: number; total_bytes: number }>();
+
       return NextResponse.json(
         {
           success: true,
@@ -391,6 +477,18 @@ export async function POST(req: NextRequest) {
             coverCandidates: {
               totalRows: Number(candStats?.total_rows || 0),
               totalBytes: Number(candStats?.total_bytes || 0),
+            },
+            vault: {
+              vaultCount: Number(vaultCharStats?.vault_count || 0),
+              sheetRows: Number(vaultSheetStats?.total_rows || 0),
+              orphanSheets: Number(vaultSheetStats?.orphan_rows || 0),
+              wsCount: Number(vaultWsStats?.ws_count || 0),
+              cutRows: Number(vaultCutStats?.total_rows || 0),
+              totalBytes:
+                Number(vaultCharStats?.meta_bytes || 0) +
+                Number(vaultSheetStats?.total_bytes || 0) +
+                Number(vaultWsStats?.ws_bytes || 0) +
+                Number(vaultCutStats?.total_bytes || 0),
             },
           },
         },
@@ -435,6 +533,16 @@ export async function POST(req: NextRequest) {
           .run();
         deletedCandRows = Number(dCand?.meta?.changes || 0);
       }
+      await ensureVaultInspectTables(db);
+      const dVaultSheets = await db
+        .prepare(
+          `DELETE FROM author_character_sheets WHERE (author_email || '::' || project_title) NOT IN (SELECT author_email || '::' || project_title FROM author_character_vault)`,
+        )
+        .run();
+      const dEmptyVault = await db
+        .prepare(`DELETE FROM author_character_vault WHERE characters_json = '[]' AND wardrobe_json = '{}'`)
+        .run();
+      const deletedVaultOrphans = Number(dVaultSheets?.meta?.changes || 0) + Number(dEmptyVault?.meta?.changes || 0);
       return NextResponse.json({
         success: true,
         deletedAudioChunks: Number(dAudio?.meta?.changes || 0),
@@ -443,6 +551,7 @@ export async function POST(req: NextRequest) {
         deletedOrphanVoices: Number(dVoice?.meta?.changes || 0),
         clearedSnapshots: Number(dSnap?.meta?.changes || 0),
         deletedCandRows,
+        deletedVaultOrphans,
       });
     }
 
