@@ -451,6 +451,13 @@ export function StoryboardPanel({
   const [webtoonPublishing, setWebtoonPublishing] = useState(false);
   const [coverSyncing, setCoverSyncing] = useState(false);
   const [webtoonDupItem, setWebtoonDupItem] = useState<{ id: string; title: string; revision: number } | null>(null);
+  const [previousScenarioBackup, setPreviousScenarioBackup] = useState<{
+    scenarios: StoryboardScenario[];
+    slotImagesMap: Record<string, [string, string, string]>;
+    slotSnapshotsMap: Record<string, [string, string, string]>;
+    confirmedCutsMap: Record<string, ConfirmedCutRecord>;
+    confirmedSlotsMap: Record<string, [boolean, boolean, boolean]>;
+  } | null>(null);
   const lastAutoSyncedCoverKeyRef = useRef('');
 
   useEffect(() => {
@@ -1181,6 +1188,13 @@ export function StoryboardPanel({
       if (!res.ok || !data.scenarios) {
         throw new Error(data.error || '시나리오 생성 실패');
       }
+      setPreviousScenarioBackup({
+        scenarios,
+        slotImagesMap,
+        slotSnapshotsMap,
+        confirmedCutsMap,
+        confirmedSlotsMap,
+      });
       setScenarios(data.scenarios);
       setActiveScenarioIdx(0);
       setActiveCutIdx(0);
@@ -2073,6 +2087,23 @@ export function StoryboardPanel({
         >
           {loadingScenarios ? '생성 중...' : '시나리오 3안 생성'}
         </button>
+        {previousScenarioBackup && (
+          <button
+            type="button"
+            onClick={() => {
+              setScenarios(previousScenarioBackup.scenarios);
+              setSlotImagesMap(previousScenarioBackup.slotImagesMap);
+              setSlotSnapshotsMap(previousScenarioBackup.slotSnapshotsMap);
+              setConfirmedCutsMap(previousScenarioBackup.confirmedCutsMap);
+              setConfirmedSlotsMap(previousScenarioBackup.confirmedSlotsMap);
+              setPreviousScenarioBackup(null);
+              setStatusNote(`제${currentChapter.chapterNumber}장 재생성 직전 컷 상태로 되돌렸습니다.`);
+            }}
+            className="shrink-0 whitespace-nowrap rounded-lg border border-amber-400/70 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
+          >
+            ↩ 직전 시나리오 되돌리기
+          </button>
+        )}
       </div>
 
       <div className="rounded-xl border border-indigo-500/40 bg-slate-950/90 p-3">
