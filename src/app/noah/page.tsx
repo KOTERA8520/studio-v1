@@ -500,6 +500,7 @@ export default function NoahCommandCenterPage() {
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [isEnsAdminOpen, setIsEnsAdminOpen] = useState(false);
   const [isShopAdminOpen, setIsShopAdminOpen] = useState(false);
+  const [isCreditMenuOpen, setIsCreditMenuOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
@@ -1451,14 +1452,52 @@ export default function NoahCommandCenterPage() {
               🔗 구글 드라이브 연결 ({TARGET_GOOGLE_EMAIL})
             </button>
           )}
-          <a
-            href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/60 text-xs font-bold transition flex items-center gap-1"
-          >
-            💳 크레딧 잔액확인
-          </a>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsCreditMenuOpen((prev) => !prev)}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-xs font-bold transition flex items-center gap-1.5"
+            >
+              <span>💳 잔액확인</span>
+              <span className="text-[10px] opacity-80">{isCreditMenuOpen ? '▲' : '▾'}</span>
+            </button>
+            {isCreditMenuOpen && (
+              <>
+                <div
+                  onClick={() => setIsCreditMenuOpen(false)}
+                  className="fixed inset-0 z-40"
+                />
+                <div className="absolute right-0 mt-1.5 w-60 z-50 rounded-xl border border-slate-700 bg-slate-950 p-1.5 shadow-2xl space-y-1">
+                  <a
+                    href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsCreditMenuOpen(false)}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-emerald-950/70 transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-emerald-300">🟢 Google Cloud</div>
+                      <div className="text-[10px] text-slate-400">텍스트 · TTS · AI 크레딧</div>
+                    </div>
+                    <span className="text-[10px] text-slate-400">↗</span>
+                  </a>
+                  <a
+                    href="https://dashboard.bfl.ai/27c3cf6a-3f31-41fc-af6f-6cd256128d21"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setIsCreditMenuOpen(false)}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-violet-950/70 transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-violet-300">🟣 BFL FLUX</div>
+                      <div className="text-[10px] text-slate-400">웹툰 이미지 크레딧</div>
+                    </div>
+                    <span className="text-[10px] text-slate-400">↗</span>
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -1647,15 +1686,45 @@ export default function NoahCommandCenterPage() {
             >
               🎬 엔스튜디오 관리
             </button>
-            <a
-              href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => setIsMobileSidebarOpen(false)}
-              className="w-full p-1.5 rounded bg-emerald-900/60 border border-emerald-600/60 text-emerald-300 text-[11px] font-bold text-center"
-            >
-              💳 크레딧 잔액확인
-            </a>
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setIsCreditMenuOpen((prev) => !prev)}
+                className="w-full p-1.5 rounded bg-slate-800 border border-slate-600 text-slate-100 text-[11px] font-bold text-center"
+              >
+                💳 잔액확인 {isCreditMenuOpen ? '▲' : '▾'}
+              </button>
+              {isCreditMenuOpen && (
+                <div className="grid grid-cols-1 gap-1 pl-1">
+                  <a
+                    href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setIsCreditMenuOpen(false);
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className="w-full px-2 py-1.5 rounded bg-emerald-950/70 border border-emerald-600/50 text-emerald-300 text-[11px] font-bold flex items-center justify-between"
+                  >
+                    <span>🟢 Google Cloud (텍스트·TTS)</span>
+                    <span>↗</span>
+                  </a>
+                  <a
+                    href="https://dashboard.bfl.ai/27c3cf6a-3f31-41fc-af6f-6cd256128d21"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setIsCreditMenuOpen(false);
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    className="w-full px-2 py-1.5 rounded bg-violet-950/70 border border-violet-500/50 text-violet-300 text-[11px] font-bold flex items-center justify-between"
+                  >
+                    <span>🟣 BFL FLUX (웹툰 이미지)</span>
+                    <span>↗</span>
+                  </a>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
