@@ -1130,6 +1130,7 @@ const [driveConnected, setDriveConnected] = useState(false);
     Record<number, { audioDataUrl: string; voiceType: 'male' | 'female' | 'calm'; speed: number; combined?: boolean }>
   >({});
   const [isTtsResultModalOpen, setIsTtsResultModalOpen] = useState(false);
+  const [isTtsPlayerOpen, setIsTtsPlayerOpen] = useState(true);
   const [includeTtsInPublish, setIncludeTtsInPublish] = useState(true);
   const [duplicatePublishItem, setDuplicatePublishItem] = useState<{
     id: string;
@@ -4741,6 +4742,7 @@ const handleGenerateNovel = async (
                           },
                         }));
                         setTtsAudioUrl(json.audioDataUrl);
+                        setIsTtsPlayerOpen(true);
                         setIncludeTtsInPublish(true);
                         setTtsNotice(`✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
                         setIsTtsResultModalOpen(true);
@@ -4756,31 +4758,70 @@ const handleGenerateNovel = async (
               </div>
               {ttsNotice && <div className="text-[11px] font-semibold text-emerald-300">{ttsNotice}</div>}
               {ttsAudioUrl && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <audio
-                    ref={ttsAudioRef}
-                    controls
-                    src={ttsAudioUrl}
-                    onLoadedMetadata={() => {
-                      if (ttsAudioRef.current) ttsAudioRef.current.playbackRate = ttsSpeed;
-                    }}
-                    className="h-9 flex-1 min-w-[200px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setIsTtsResultModalOpen(true)}
-                    className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-[11px] font-bold text-white"
-                  >
-                    🔗 소설에 결합/출판
-                  </button>
-                  <a
-                    href={ttsAudioUrl}
-                    download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}
-                    className="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
-                  >
-                    🎧 MP3 다운로드
-                  </a>
-                </div>
+                isTtsPlayerOpen ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <audio
+                      ref={ttsAudioRef}
+                      controls
+                      src={ttsAudioUrl}
+                      onLoadedMetadata={() => {
+                        if (ttsAudioRef.current) ttsAudioRef.current.playbackRate = ttsSpeed;
+                      }}
+                      className="h-9 flex-1 min-w-[200px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsTtsResultModalOpen(true)}
+                      className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      🔗 소설에 결합/출판
+                    </button>
+                    <a
+                      href={ttsAudioUrl}
+                      download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}
+                      className="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      🎧 MP3 다운로드
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (ttsAudioRef.current) {
+                          ttsAudioRef.current.pause();
+                          ttsAudioRef.current.currentTime = 0;
+                        }
+                        setIsTtsPlayerOpen(false);
+                      }}
+                      className="rounded bg-slate-700 hover:bg-slate-600 px-3 py-1.5 text-[11px] font-bold text-slate-100"
+                    >
+                      ✕ 닫기
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsTtsPlayerOpen(true)}
+                      className="rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-1.5 text-[11px] font-bold text-indigo-200"
+                    >
+                      ▶️ 플레이어 다시 열기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsTtsResultModalOpen(true)}
+                      className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      🔗 소설에 결합/출판
+                    </button>
+                    <a
+                      href={ttsAudioUrl}
+                      download={`${currentProjectTitle}_제${currentChapter}장_보이스북.mp3`}
+                      className="rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      🎧 MP3 다운로드
+                    </a>
+                  </div>
+                )
               )}
             </div>
             <div className="flex-1 bg-slate-950 border border-slate-800 rounded p-3 flex flex-col space-y-2 min-h-[340px]">
@@ -5318,6 +5359,7 @@ const handleGenerateNovel = async (
                 type="button"
                 onClick={() => {
                   setIsTtsResultModalOpen(false);
+                  setIsTtsPlayerOpen(true);
                   setTimeout(() => {
                     if (ttsAudioRef.current) {
                       ttsAudioRef.current.currentTime = 0;
