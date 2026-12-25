@@ -67,7 +67,10 @@ export default function PublishingShopPage() {
   const [unlocked, setUnlocked] = useState<UnlockedContent | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [notice, setNotice] = useState('');
-
+  const [revisionModalItem, setRevisionModalItem] = useState<ShopItem | null>(null);
+  const [revisionReason, setRevisionReason] = useState('');
+  const [resubmitNote, setResubmitNote] = useState('');
+  const [submittingRevision, setSubmittingRevision] = useState(false);
   const [audioPlaybackRate, setAudioPlaybackRate] = useState(1.0);
   const [voiceUnlocking, setVoiceUnlocking] = useState(false);
   const [isVoiceConfirmOpen, setIsVoiceConfirmOpen] = useState(false);
@@ -83,9 +86,6 @@ export default function PublishingShopPage() {
   const [coverCurrentImage, setCoverCurrentImage] = useState('');
   const [coverLoading, setCoverLoading] = useState(false);
   const [coverSaving, setCoverSaving] = useState(false);
-  const [authorDeleteItem, setAuthorDeleteItem] = useState<ShopItem | null>(null);
-  const [authorDeleteReason, setAuthorDeleteReason] = useState('');
-  const [authorDeleting, setAuthorDeleting] = useState(false);
 
   const loadShop = async (cat: typeof filterCat) => {
     setLoading(true);
@@ -199,7 +199,11 @@ export default function PublishingShopPage() {
     await loadShop(filterCat);
   };
 
-
+  const openRevisionModal = (item: ShopItem) => {
+    setRevisionModalItem(item);
+    setRevisionReason('');
+    setResubmitNote('');
+  };
 
   const handleRequestRevision = async () => {
     if (!revisionModalItem) return;
@@ -395,51 +399,6 @@ export default function PublishingShopPage() {
     } finally {
       setCoverSaving(false);
     }
-  };
-
-  const handleAuthorDelete = async () => {
-    if (!authorDeleteItem) return;
-    const reason = authorDeleteReason.trim();
-    if (reason.length < 2) {
-      setNotice('삭제 사유를 2자 이상 입력해 주세요.');
-      return;
-    }
-    setAuthorDeleting(true);
-    setNotice('');
-    try {
-      const res = await fetch('/api/shop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ action: 'AUTHOR_DELETE', itemId: authorDeleteItem.id, reason }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
-      if (!res.ok || !json.success) {
-        setNotice(json.error || '삭제 처리에 실패했습니다.');
-        return;
-      }
-      const deletedId = authorDeleteItem.id;
-      setItems((prev) => prev.filter((it) => it.id !== deletedId));
-      if (selectedItem?.id === deletedId) {
-        setSelectedItem(null);
-        setUnlocked(null);
-      }
-      setAuthorDeleteItem(null);
-      setAuthorDeleteReason('');
-      setNotice(json.message || '✓ 출판상점에서 즉시 삭제되었습니다.');
-    } catch {
-      setNotice('삭제 요청 중 통신 오류가 발생했습니다.');
-    } finally {
-      setAuthorDeleting(false);
-    }
-  };
-
-  const handleRequestRevision = async () => {
-    setNotice('교체 기능은 종료되었습니다.');
-  };
-
-  const handleResubmitRevision = async () => {
-    setNotice('재요청 기능은 종료되었습니다.');
   };
 
   const handleUnlockVoice = async () => {
@@ -650,24 +609,16 @@ export default function PublishingShopPage() {
                         </button>
                       )}
                       {item.author_email === loggedInEmail && (
-                        <>
-                          <button
-                            type="button"
-
-                          {!isChairman && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setAuthorDeleteItem(item);
-                                setAuthorDeleteReason('');
-                              }}
-                              className="rounded bg-rose-600 px-2 py-1 font-bold text-white hover:bg-rose-500"
-                            >
-                              🗑️ 삭제
-                            </button>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openRevisionModal(item);
+                          }}
+                          className="rounded bg-indigo-500 px-2 py-1 font-bold text-white hover:bg-indigo-400"
+                        >
+                          교체/재요청
+                        </button>
                       )}
                       {isChairman && (
                         <>
@@ -735,18 +686,6 @@ export default function PublishingShopPage() {
                       🖼️ 표지 변경
                     </button>
                   )}
-                {selectedItem.author_email === loggedInEmail && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthorDeleteItem(selectedItem);
-                      setAuthorDeleteReason('');
-                    }}
-                    className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-500"
-                  >
-                    🗑️ 삭제
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1029,60 +968,9 @@ export default function PublishingShopPage() {
         </div>
       )}
 
-      {authorDeleteItem && (
+      {revisionModalItem && (
         <div
-          onClick={() => setAuthorDeleteItem(null)}
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-3 rounded-2xl border border-rose-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-base font-extrabold text-rose-300">🗑️ 출판물 직접 삭제</h3>
-              <button
-                type="button"
-                onClick={() => setAuthorDeleteItem(null)}
-                className="text-sm font-bold text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs leading-relaxed text-slate-300">
-              <span className="font-bold text-white">《{authorDeleteItem.title}》</span>을(를) 별도 승인 없이 출판상점에서 즉시 삭제(제외)합니다. 간단한 삭제 사유를 입력해 주세요.
-            </p>
-            <input
-              type="text"
-              value={authorDeleteReason}
-              onChange={(e) => setAuthorDeleteReason(e.target.value)}
-              placeholder="예: 내용 수정 후 재출판 예정 / 오탈자 다수"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-              autoFocus
-            />
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setAuthorDeleteItem(null)}
-                className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
-              >
-                취소
-              </button>
-              <button
-                type="button"
-                disabled={authorDeleting}
-                onClick={() => void handleAuthorDelete()}
-                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                {authorDeleting ? '삭제 중...' : '즉시 삭제하기'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {false && (
-        <div
-          onClick={() => undefined}
+          onClick={() => setRevisionModalItem(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
         >
           <div
@@ -1091,7 +979,7 @@ export default function PublishingShopPage() {
           >
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <div>
-                <h3 className="text-base font-extrabold text-indigo-300">📦 상품상자 즉시 교체 (선처리)</h3>
+                <h3 className="text-base font-extrabold text-indigo-300">📦 상품상자 교체 요청 / 재요청</h3>
                 <p className="text-[11px] text-slate-400">{revisionModalItem.title}</p>
               </div>
               <button
@@ -1122,7 +1010,7 @@ export default function PublishingShopPage() {
                   onClick={() => void handleRequestRevision()}
                   className="rounded-lg bg-indigo-500 px-3.5 py-2 font-bold text-white hover:bg-indigo-400 disabled:opacity-50"
                 >
-                  즉시 교체 적용
+                  교체 승인 요청
                 </button>
               </div>
             </div>
