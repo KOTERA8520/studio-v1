@@ -1243,7 +1243,7 @@ export function StoryboardPanel({
       const firstToken = full.split(/\s+/)[0] || '';
       return (full && beatContext.includes(full)) || (firstToken.length >= 2 && beatContext.includes(firstToken));
     });
-    const activeCharsForBeat = (matchedChars.length > 0 ? matchedChars : characters.slice(0, 2)).slice(0, 2);
+    const activeCharsForBeat = matchedChars.slice(0, 2);
     const characterRoster = activeCharsForBeat
       .filter((ch) => ch.identityPrompt.trim() || ch.defaultWardrobe.trim())
       .map((ch) => {
@@ -1257,7 +1257,8 @@ export function StoryboardPanel({
     );
     const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
     const primaryCharSeed = faceRefCandidate?.seed || activeCharsForBeat[0]?.seed;
-    const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
+    const slotAngles = ['wide establishing or medium action shot', 'tight close-up on speaker/object', 'reverse over-the-shoulder or dramatic low-angle'];
+    const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | framing: ${slotAngles[slotIdx % 3]} | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
 
     setSlotStatusMap((prev) => {
       const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
