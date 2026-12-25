@@ -1314,7 +1314,6 @@ export function StoryboardPanel({
           beatText: slotLine,
           actionDesc: cut.actionDesc,
           cameraAngle: cut.cameraAngle,
-          cutIndex: cut.index,
           slotIndex: slotIdx,
           characterRoster,
           seed: primaryCharSeed,
