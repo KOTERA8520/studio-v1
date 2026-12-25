@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ENS_ACTION_COSTS,
-  ENS_SHOP_PRICES,
   adjustEnsBalance,
   ensureEnsUser,
   getD1Database,
@@ -27,9 +26,12 @@ function utf8ByteLength(str: string): number {
 
 function splitTextByUtf8Bytes(rawText: string, maxBytes = 4200): string[] {
   const cleaned = rawText
+    .replace(/<br\s*\/?>/gi, ',\n')
+    .replace(/<[^>]+>/g, ' ')
     .replace(/\[제?\d+장[^\n]*\]/g, '')
     .replace(/[#*`]/g, '')
     .replace(/\r\n/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
   if (!cleaned) return [];
@@ -123,13 +125,23 @@ async function synthesizeChunk(
       }),
     });
 
-  let res = await callApi(voiceName);
-  if ((res.status === 400 || res.status === 404) && voiceName !== 'ko-KR-Standard-A') {
-    res = await callApi('ko-KR-Standard-A');
+  let res: Response | null = null;
+  let lastErrMsg = '';
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      res = await callApi(voiceName);
+      if ((res.status === 400 || res.status === 404) && voiceName !== 'ko-KR-Standard-A') {
+        res = await callApi('ko-KR-Standard-A');
+      }
+      if (res.ok) break;
+      lastErrMsg = `Google TTS HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 180)}`;
+      if (![429, 500, 502, 503, 504].includes(res.status)) break;
+    } catch (e) {
+      lastErrMsg = e instanceof Error ? e.message : 'Google TTS 네트워크 오류';
+    }
   }
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    return { ok: false, error: `Google TTS HTTP ${res.status}: ${errText.slice(0, 180)}` };
+  if (!res || !res.ok) {
+    return { ok: false, error: lastErrMsg || 'Google TTS 호출 실패' };
   }
   const data = (await res.json().catch(() => null)) as { audioContent?: string } | null;
   if (!data?.audioContent) {
@@ -218,7 +230,7 @@ export async function POST(req: NextRequest) {
       const voiceKey = String(body.voiceType || 'male').trim();
       const voiceName = VOICE_PRESETS[voiceKey] || VOICE_PRESETS.male;
       const rawRate = Number(body.speakingRate ?? 1);
-      const speakingRate = Number.isFinite(rawRate) ? Math.max(0.75, Math.min(1.25, rawRate)) : 1;
+      const speakingRate = Number.isFinite(rawRate) ? Math.max(0.8, Math.min(1.5, rawRate)) : 1;
       const idempotencyKey = String(body.idempotencyKey || '').trim().slice(0, 40);
 
       if (rawText.length < 30) {
@@ -228,7 +240,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const chunks = splitTextByUtf8Bytes(rawText.slice(0, 6000), 4200);
+      const chunks = splitTextByUtf8Bytes(rawText.slice(0, 8000), 4200);
       if (chunks.length === 0) {
         return NextResponse.json(
           { success: false, error: '변환할 유효 텍스트가 없습니다.' },
@@ -302,38 +314,6 @@ export async function POST(req: NextRequest) {
       const mergedMp3 = concatBytes(audioChunks);
       const mp3Base64 = encodeBytesToBase64(mergedMp3);
       const audioDataUrl = `data:audio/mpeg;base64,${mp3Base64}`;
-      const MAX_D1_AUDIO_B64_LEN = 2_400_000;
-      const rawTitle = String(body.title || '').trim().slice(0, 60);
-      const voiceTitle = rawTitle ? `${rawTitle} · 제${chapterNo}장 보이스북` : `웹소설 제${chapterNo}장 보이스북`;
-      const voiceItemId = `shop_novelVoice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const voicePriceEns = ENS_SHOP_PRICES.novelVoice ?? 300;
-      let publishedItemId: string | null = null;
-      let publishWarning = '';
-      const fitsD1Audio = mp3Base64.length <= MAX_D1_AUDIO_B64_LEN;
-      const audioToStore = fitsD1Audio ? mp3Base64 : null;
-      try {
-        await db
-          .prepare(
-            `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, 'novelVoice', ?, ?, ?, 0, ?, ?, ?, ?, 'APPROVED', 1)`,
-          )
-          .bind(
-            voiceItemId,
-            voiceTitle,
-            userSession.email,
-            userSession.nickname,
-            chapterNo,
-            voicePriceEns,
-            rawText.slice(0, 6000) || null,
-            audioToStore,
-          )
-          .run();
-        publishedItemId = voiceItemId;
-        if (!fitsD1Audio) {
-          publishWarning = '오디오 용량이 커서 본문 오디오는 비워 두고 상품 메타데이터만 먼저 적재했습니다. 상점 병합/교체로 오디오를 연결하세요.';
-        }
-      } catch (pubErr) {
-        publishWarning = pubErr instanceof Error ? pubErr.message : '출판상점 자동 등록 실패';
-      }
 
       return NextResponse.json(
         {
@@ -344,9 +324,9 @@ export async function POST(req: NextRequest) {
           chunkCount: chunks.length,
           charCount: rawText.length,
           voiceName,
+          speakingRate,
           audioDataUrl,
-          publishedItemId,
-          publishWarning,
+          audioBase64: mp3Base64,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
