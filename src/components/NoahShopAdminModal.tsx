@@ -854,7 +854,7 @@ export default function NoahShopAdminModal({
                 </div>
               </div>
             ))
-          ))}
+          )}
         </div>
       </div>
     </div>
