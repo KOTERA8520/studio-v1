@@ -11,7 +11,7 @@ export const runtime = 'edge';
 
 export async function GET(req: NextRequest) {
   try {
-    const isAdmin = await verifyChairmanRequest(req);
+    const isAdmin = await verifyChairmanRequest(req, req.headers.get('x-chairman-passcode') || '');
     if (!isAdmin) {
       return NextResponse.json(
         { success: false, error: '협회장님 인증이 필요합니다.' },
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const isAdmin = await verifyChairmanRequest(req, String(body.passcode || ''));
+    const isAdmin = await verifyChairmanRequest(req, String(body.passcode || '') || req.headers.get('x-chairman-passcode') || '');
     if (!isAdmin) {
       return NextResponse.json(
         { success: false, error: '협회장님 인증이 필요합니다.' },
