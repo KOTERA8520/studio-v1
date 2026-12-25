@@ -1471,7 +1471,7 @@ export default function NoahCommandCenterPage() {
             onClick={() => setIsShopAdminOpen(true)}
             className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/70 text-xs font-bold transition shadow"
           >
-            🏪 출판 승인
+            🏪 출판 관리
           </button>
           <button
             type="button"
@@ -1640,6 +1640,16 @@ export default function NoahCommandCenterPage() {
                 💾 대화 저장
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsShopAdminOpen(true);
+                setIsMobileSidebarOpen(false);
+              }}
+              className="w-full p-1.5 rounded bg-emerald-700/80 border border-emerald-400/60 text-white text-[11px] font-bold"
+            >
+              🏪 출판 관리
+            </button>
             <a
               href="https://console.cloud.google.com/billing/0153D9-7F5F32-0D11E1/payment?project=gen-lang-client-0809036544"
               target="_blank"
