@@ -67,6 +67,14 @@ async function loadShopAudio(db: ShopD1, itemId: string, rawAudioBase64: string 
   }
 }
 
+async function ensureVoicePurchasesTable(db: ShopD1) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS shop_voice_purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, buyer_email TEXT NOT NULL, item_id TEXT NOT NULL, paid_ens INTEGER NOT NULL, author_share_ens INTEGER NOT NULL, platform_share_ens INTEGER NOT NULL, created_at TEXT DEFAULT (datetime('now')), UNIQUE(buyer_email, item_id))`,
+    )
+    .run();
+}
+
 interface ShopItemRow {
   id: string;
   category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
@@ -133,6 +141,7 @@ export async function GET(req: NextRequest) {
 
     const userSession = await getVerifiedUserFromRequest(req);
     let purchasedIds: string[] = [];
+    let voicePurchasedIds: string[] = [];
     let bannedNotices: Array<{ id: string; title: string; status: string; admin_reason: string; updated_at: string }> = [];
 
     if (userSession) {
@@ -141,6 +150,16 @@ export async function GET(req: NextRequest) {
         .bind(userSession.email)
         .all<{ item_id: string }>();
       purchasedIds = (pRes.results || []).map((r) => r.item_id);
+      try {
+        await ensureVoicePurchasesTable(db);
+        const vpRes = await db
+          .prepare(`SELECT item_id FROM shop_voice_purchases WHERE buyer_email = ?`)
+          .bind(userSession.email)
+          .all<{ item_id: string }>();
+        voicePurchasedIds = (vpRes.results || []).map((r) => r.item_id);
+      } catch {
+        voicePurchasedIds = [];
+      }
 
       const bRes = await db
         .prepare(
@@ -158,6 +177,7 @@ export async function GET(req: NextRequest) {
         success: true,
         items: itemsRes.results || [],
         purchasedIds,
+        voicePurchasedIds,
         bannedNotices,
         loggedInEmail: userSession?.email || '',
         isChairman: isChairmanSession,
@@ -810,6 +830,113 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, itemId, revisionStatus: 'RESUBMITTED', message: '재요청 메모가 전달되었습니다.' });
     }
 
+    if (action === 'UNLOCK_VOICE') {
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      const item = await db
+        .prepare(`SELECT * FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<ShopItemRow>();
+      if (!item) {
+        return NextResponse.json({ success: false, error: '해당 작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      const hasAudio = Boolean(item.audio_base64 && item.audio_base64.trim().length > 0);
+      if (!hasAudio) {
+        return NextResponse.json({ success: false, error: '이 작품에는 보이스북 음성이 등록되어 있지 않습니다.' }, { status: 400 });
+      }
+      await ensureVoicePurchasesTable(db);
+      const isAuthor = item.author_email === userSession.email;
+      const isChairmanUser = await verifyChairmanRequest(req, String(body.passcode || ''));
+      const existingTextPurchase = await db
+        .prepare(`SELECT id FROM shop_purchases WHERE buyer_email = ? AND item_id = ?`)
+        .bind(userSession.email, itemId)
+        .first<{ id: number }>();
+      const existingVoicePurchase = await db
+        .prepare(`SELECT id FROM shop_voice_purchases WHERE buyer_email = ? AND item_id = ?`)
+        .bind(userSession.email, itemId)
+        .first<{ id: number }>();
+      const canView =
+        item.status === 'APPROVED' ||
+        item.status === 'CANCEL_REQUESTED' ||
+        (item.status === 'HIDDEN' && (isAuthor || isChairmanUser || Boolean(existingTextPurchase))) ||
+        (item.status === 'BANNED' && isChairmanUser);
+      if (!canView) {
+        return NextResponse.json({ success: false, error: '현재 열람이 제한된 작품입니다.' }, { status: 403 });
+      }
+      if (isAuthor || isChairmanUser || existingVoicePurchase) {
+        const viewerUser = await ensureEnsUser(db, userSession.email, userSession.nickname);
+        const resolvedAudio = await loadShopAudio(db, item.id, item.audio_base64);
+        return NextResponse.json({
+          success: true,
+          reRead: true,
+          paidEns: 0,
+          balanceEns: viewerUser.balance_ens,
+          earnedEns: viewerUser.earned_ens,
+          voiceUnlocked: true,
+          audioBase64: resolvedAudio,
+        });
+      }
+      if (item.category === 'novel' && !existingTextPurchase) {
+        return NextResponse.json({ success: false, error: '먼저 기본 본문 열람권을 결제해 주세요.' }, { status: 403 });
+      }
+      await ensureEnsUser(db, userSession.email, userSession.nickname);
+      await ensureEnsUser(db, item.author_email, item.author_name);
+      const voicePrice = ENS_SHOP_PRICES.novelVoiceAddon;
+      const authorShare = Math.trunc(voicePrice / 2);
+      const platformShare = voicePrice - authorShare;
+      const deduct = await db
+        .prepare(
+          `UPDATE ens_users SET balance_ens = balance_ens - ?, updated_at = datetime('now') WHERE email = ? AND balance_ens >= ?`,
+        )
+        .bind(voicePrice, userSession.email, voicePrice)
+        .run();
+      if ((deduct.meta?.changes ?? 0) === 0) {
+        return NextResponse.json(
+          { success: false, code: 'INSUFFICIENT_ENS', error: `엔스포인트가 부족합니다. (필요: ${voicePrice.toLocaleString()}엔스)` },
+          { status: 402 },
+        );
+      }
+      await db
+        .prepare(
+          `INSERT INTO shop_voice_purchases (buyer_email, item_id, paid_ens, author_share_ens, platform_share_ens) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(userSession.email, itemId, voicePrice, authorShare, platformShare)
+        .run();
+      await db
+        .prepare(
+          `UPDATE ens_users SET earned_ens = earned_ens + ?, updated_at = datetime('now') WHERE email = ?`,
+        )
+        .bind(authorShare, item.author_email)
+        .run();
+      const buyerAfter = await ensureEnsUser(db, userSession.email, userSession.nickname);
+      const authorAfter = await ensureEnsUser(db, item.author_email, item.author_name);
+      await db
+        .prepare(
+          `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(userSession.email, -voicePrice, buyerAfter.balance_ens, `보이스북 추가 열람: ${item.title}`, userSession.email)
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(item.author_email, authorShare, authorAfter.balance_ens, `보이스북 수익(50%): ${item.title}`, userSession.email)
+        .run();
+      const resolvedAudio = await loadShopAudio(db, item.id, item.audio_base64);
+      return NextResponse.json({
+        success: true,
+        reRead: false,
+        paidEns: voicePrice,
+        authorShareEns: authorShare,
+        balanceEns: buyerAfter.balance_ens,
+        earnedEns: buyerAfter.earned_ens,
+        voiceUnlocked: true,
+        audioBase64: resolvedAudio,
+      });
+    }
+
     if (action === 'UNLOCK') {
       const itemId = String(body.itemId || '').trim();
       if (!itemId) {
@@ -840,9 +967,26 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: '현재 열람이 제한된 작품입니다.' }, { status: 403 });
       }
 
+      const hasAudioFlag = Boolean(item.audio_base64 && item.audio_base64.trim().length > 0);
+      const isNovelSplit = item.category === 'novel' && hasAudioFlag;
+      let hasVoicePurchase = false;
+      if (isNovelSplit && !isAuthor && !isChairmanUser) {
+        try {
+          await ensureVoicePurchasesTable(db);
+          const vp = await db
+            .prepare(`SELECT id FROM shop_voice_purchases WHERE buyer_email = ? AND item_id = ?`)
+            .bind(userSession.email, itemId)
+            .first<{ id: number }>();
+          hasVoicePurchase = Boolean(vp);
+        } catch {
+          hasVoicePurchase = false;
+        }
+      }
+      const voiceUnlocked = !isNovelSplit || isAuthor || isChairmanUser || hasVoicePurchase;
+
       if (isAuthor || isChairmanUser || existingPurchase) {
         const viewerUser = await ensureEnsUser(db, userSession.email, userSession.nickname);
-        const resolvedAudio = await loadShopAudio(db, item.id, item.audio_base64);
+        const resolvedAudio = hasAudioFlag && voiceUnlocked ? await loadShopAudio(db, item.id, item.audio_base64) : null;
         return NextResponse.json({
           success: true,
           reRead: true,
@@ -856,6 +1000,9 @@ export async function POST(req: NextRequest) {
             chapterNo: item.chapter_no,
             contentText: item.content_text,
             audioBase64: resolvedAudio,
+            hasAudio: hasAudioFlag,
+            voiceUnlocked,
+            voiceAddonPriceEns: ENS_SHOP_PRICES.novelVoiceAddon,
             driveFileId: item.drive_file_id,
           },
         });
@@ -913,7 +1060,7 @@ export async function POST(req: NextRequest) {
         .bind(item.author_email, authorShare, authorAfter.balance_ens, `출판상점 수익(50%): ${item.title}`, userSession.email)
         .run();
 
-      const resolvedAudio = await loadShopAudio(db, item.id, item.audio_base64);
+      const resolvedAudio = hasAudioFlag && voiceUnlocked ? await loadShopAudio(db, item.id, item.audio_base64) : null;
       return NextResponse.json({
         success: true,
         reRead: false,
@@ -928,6 +1075,9 @@ export async function POST(req: NextRequest) {
           chapterNo: item.chapter_no,
           contentText: item.content_text,
           audioBase64: resolvedAudio,
+          hasAudio: hasAudioFlag,
+          voiceUnlocked,
+          voiceAddonPriceEns: ENS_SHOP_PRICES.novelVoiceAddon,
           driveFileId: item.drive_file_id,
         },
       });
