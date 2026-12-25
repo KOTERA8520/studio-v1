@@ -13,6 +13,7 @@ interface ShopItem {
   price_ens: number;
   status: string;
   has_audio?: number | boolean;
+  cover_image?: string;
   created_at: string;
 }
 
@@ -80,6 +81,11 @@ export default function PublishingShopPage() {
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
   const paraRefs = useRef<Array<HTMLParagraphElement | null>>([]);
   const userScrollPauseUntilRef = useRef(0);
+  const [coverModalItem, setCoverModalItem] = useState<ShopItem | null>(null);
+  const [coverCandidates, setCoverCandidates] = useState<Array<{ slotIdx: number; imageData: string }>>([]);
+  const [coverCurrentImage, setCoverCurrentImage] = useState('');
+  const [coverLoading, setCoverLoading] = useState(false);
+  const [coverSaving, setCoverSaving] = useState(false);
 
   const loadShop = async (cat: typeof filterCat) => {
     setLoading(true);
@@ -335,6 +341,66 @@ export default function PublishingShopPage() {
     }
   };
 
+  const handleOpenCoverPicker = async (item: ShopItem) => {
+    setCoverModalItem(item);
+    setCoverCandidates([]);
+    setCoverCurrentImage(item.cover_image || '');
+    setCoverLoading(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'GET_COVER_CANDIDATES', itemId: item.id }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        currentCover?: string;
+        candidates?: Array<{ slotIdx: number; imageData: string }>;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '표지 후보를 불러오지 못했습니다.');
+        return;
+      }
+      setCoverCurrentImage(json.currentCover || item.cover_image || '');
+      setCoverCandidates(Array.isArray(json.candidates) ? json.candidates : []);
+    } catch {
+      setNotice('표지 후보 조회 중 통신 오류가 발생했습니다.');
+    } finally {
+      setCoverLoading(false);
+    }
+  };
+
+  const handleSelectCover = async (imageData: string) => {
+    if (!coverModalItem) return;
+    setCoverSaving(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'SET_COVER', itemId: coverModalItem.id, coverImage: imageData }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; coverImage?: string; message?: string; error?: string };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '표지 변경에 실패했습니다.');
+        return;
+      }
+      const nextCover = json.coverImage || imageData;
+      setItems((prev) => prev.map((it) => (it.id === coverModalItem.id ? { ...it, cover_image: nextCover } : it)));
+      setCoverCurrentImage(nextCover);
+      setCoverModalItem(null);
+      setNotice(json.message || '✓ 표지 이미지가 변경되었습니다 (0엔스).');
+    } catch {
+      setNotice('표지 변경 중 통신 오류가 발생했습니다.');
+    } finally {
+      setCoverSaving(false);
+    }
+  };
+
   const handleUnlockVoice = async () => {
     if (!unlocked) return;
     setVoiceUnlocking(true);
@@ -484,7 +550,18 @@ export default function PublishingShopPage() {
                   }}
                   className={`flex cursor-pointer flex-col overflow-hidden rounded-2xl border text-left shadow-lg transition hover:-translate-y-0.5 hover:shadow-2xl ${meta.panelCls}`}
                 >
-                  <div className="flex aspect-[4/5] w-full flex-col justify-between p-4">
+                  <div className="relative flex aspect-[4/5] w-full flex-col justify-between overflow-hidden p-4">
+                    {item.cover_image && (
+                      <>
+                        <img
+                          src={item.cover_image}
+                          alt={item.title}
+                          className="absolute inset-0 h-full w-full object-cover transition duration-300"
+                        />
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/50" />
+                      </>
+                    )}
+                    <div className="relative z-10 flex h-full w-full flex-col justify-between">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1">
                         <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}>
@@ -515,9 +592,22 @@ export default function PublishingShopPage() {
                         {item.price_ens.toLocaleString()}엔스
                       </span>
                     </div>
+                    </div>
                   </div>
                   {(isChairman || item.author_email === loggedInEmail) && (
                     <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-white/15 bg-black/40 px-3 py-2 text-[11px]">
+                      {(item.author_email === loggedInEmail || isChairman) && (item.category === 'novel' || item.category === 'webtoon') && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleOpenCoverPicker(item);
+                          }}
+                          className="rounded bg-cyan-600 px-2 py-1 font-bold text-white hover:bg-cyan-500"
+                        >
+                          🖼️ 표지 변경
+                        </button>
+                      )}
                       {item.author_email === loggedInEmail && (
                         <button
                           type="button"
@@ -775,6 +865,73 @@ export default function PublishingShopPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {coverModalItem && (
+        <div
+          onClick={() => setCoverModalItem(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88vh] w-full max-w-2xl flex-col gap-3 rounded-2xl border border-cyan-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div>
+                <h3 className="text-base font-extrabold text-cyan-300">🖼️ 판넬 표지 이미지 선택 (0엔스)</h3>
+                <p className="text-[11px] text-slate-400">{coverModalItem.title} · 확정된 웹툰 15컷 중 1장 선택</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCoverModalItem(null)}
+                className="text-sm font-bold text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+            {coverLoading ? (
+              <div className="py-10 text-center text-xs text-cyan-300">15컷 표지 후보를 불러오는 중...</div>
+            ) : coverCandidates.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-700 py-10 px-4 text-center text-xs leading-relaxed text-slate-300">
+                아직 등록된 웹툰 15컷 표지 후보가 없습니다.<br />
+                2단계 웹툰 스튜디오에서 컷을 완성한 뒤 <span className="font-bold text-indigo-300">[🖼️ 표지 15컷 상점 반영]</span> 버튼을 눌러 주세요 (0엔스).
+              </div>
+            ) : (
+              <div className="grid max-h-[60vh] grid-cols-3 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-5">
+                {coverCandidates.map((cand) => {
+                  const isCurrent = coverCurrentImage === cand.imageData;
+                  return (
+                    <button
+                      key={`cov-${cand.slotIdx}`}
+                      type="button"
+                      disabled={coverSaving}
+                      onClick={() => void handleSelectCover(cand.imageData)}
+                      className={`group relative aspect-[4/5] overflow-hidden rounded-xl border text-left transition ${isCurrent ? 'border-emerald-400 ring-2 ring-emerald-400/70' : 'border-slate-700 hover:border-cyan-400'} disabled:opacity-50`}
+                    >
+                      <img
+                        src={cand.imageData}
+                        alt={`후보 ${cand.slotIdx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 bg-black/75 px-1.5 py-0.5 text-center text-[10px] font-bold text-white">
+                        {isCurrent ? '✓ 현재 표지' : `컷 #${cand.slotIdx + 1}`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="flex justify-end border-t border-slate-800 pt-2">
+              <button
+                type="button"
+                onClick={() => setCoverModalItem(null)}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
+              >
+                닫기
+              </button>
+            </div>
           </div>
         </div>
       )}
