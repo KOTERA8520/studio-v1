@@ -434,6 +434,14 @@ export default function PublishingShopPage() {
     }
   };
 
+  const handleRequestRevision = async () => {
+    setNotice('교체 기능은 종료되었습니다.');
+  };
+
+  const handleResubmitRevision = async () => {
+    setNotice('재요청 기능은 종료되었습니다.');
+  };
+
   const handleUnlockVoice = async () => {
     if (!unlocked) return;
     setVoiceUnlocking(true);
