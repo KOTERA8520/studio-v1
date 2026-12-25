@@ -6,6 +6,32 @@ import DaChatWidget from '@/components/DaChatWidget';
 import { StoryboardPanel } from '@/components/StoryboardPanel';
 import { EnsChargeModal } from '@/components/EnsChargeModal';
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
+const LAST_EMAIL_KEY = 'N_STUDIO_LAST_EMAIL_V1';
+
+function wipeAllStudioBrowserData(nextEmailToKeep?: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (k.startsWith('N_STUDIO_') || k.startsWith('nstudio_')) {
+        window.localStorage.removeItem(k);
+      }
+    }
+    if (nextEmailToKeep) {
+      window.localStorage.setItem(LAST_EMAIL_KEY, nextEmailToKeep);
+    }
+  } catch {
+    // ignore storage error
+  }
+  try {
+    if (window.indexedDB) {
+      window.indexedDB.deleteDatabase('nstudio_storyboard_snapshots_v1');
+    }
+  } catch {
+    // ignore idb error
+  }
+}
 const TOTAL_CHAPTERS = 30;
 const HOME_URL = 'https://ai.kotera.or.kr';
 const MAX_GENRE_SELECTION = 4;
@@ -2191,7 +2217,17 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
       } | null;
       if (!res.ok || !json?.success) return;
       if (json.loggedIn) {
-        setEnsEmail(json.email || '');
+        const nextEmail = String(json.email || '').trim().toLowerCase();
+        if (nextEmail && typeof window !== 'undefined') {
+          const prevEmail = String(window.localStorage.getItem(LAST_EMAIL_KEY) || '').trim().toLowerCase();
+          if (prevEmail && prevEmail !== nextEmail) {
+            wipeAllStudioBrowserData(nextEmail);
+            window.location.replace(window.location.pathname);
+            return;
+          }
+          window.localStorage.setItem(LAST_EMAIL_KEY, nextEmail);
+        }
+        setEnsEmail(nextEmail);
         setEnsBalance(json.balanceEns ?? 0);
         setEnsEarned(json.earnedEns ?? 0);
         setEnsCanUseUltra(Boolean(json.canUseUltra));
@@ -2243,12 +2279,35 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
     } catch {
       // ignore
     }
+    wipeAllStudioBrowserData();
+    const freshBlank = createBlankProject();
+    setProjects([freshBlank]);
+    setActiveProjectId(freshBlank.id);
+    activeProjectIdRef.current = freshBlank.id;
+    hydrateEditorFromProject(freshBlank);
+    setChapterTtsMap({});
+    setTtsAudioUrl('');
+    setTtsNotice('');
+    setIsTtsResultModalOpen(false);
+    setDuplicatePublishItem(null);
+    setVariableNotes([]);
+    setSelectedVarIds([]);
+    setSelectedVarTitles([]);
+    setSelectedVarDirectives({});
+    setEnsEmail('');
+    setEnsBalance(0);
+    setEnsEarned(0);
+    setEnsCanUseUltra(false);
+    setLastDriveSavedLabel('');
     setDriveConnected(false);
     driveConnectedRef.current = false;
     setDriveUserName('');
     setIsChairman(false);
     setSelectedTier('FLASH');
-    setDriveNotice('스튜디오 작업실에서 퇴장(구글 드라이브 연결 해제)했습니다.');
+    setDriveNotice('스튜디오 작업실에서 퇴장했으며, 공용 PC 보호를 위해 브라우저 임시 데이터가 모두 초기화되었습니다.');
+    if (typeof window !== 'undefined') {
+      setTimeout(() => window.location.replace(window.location.pathname), 300);
+    }
   };
 
   const currentProjectTitle = resolveProjectDisplayTitle({
