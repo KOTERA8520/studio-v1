@@ -34,27 +34,6 @@ function buildCharacterSheetPrompt(
   return `Character turnaround reference portrait, STRICT 90-DEGREE SIDE PROFILE head and shoulders close-up of ${name}, facing right, clear forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting, zero text, zero labels.`;
 }
 
-function buildFourPanelSheetPrompt(
-  name: string,
-  identityPrompt: string,
-  wardrobePrompt: string,
-): string {
-  const idText =
-    identityPrompt.trim() ||
-    'Korean man in mid-50s, heavy 120kg stocky build, receding hairline with graying temples, tired diabetic facial puffiness';
-  const outfitText =
-    wardrobePrompt.trim() ||
-    'stained off-white ribbed tank top, dark trousers, worn sneakers';
-
-  return [
-    `4-panel comic character turnaround sheet of ${name}, separated by crisp vertical black divider lines on pure white background, zero text, zero captions.`,
-    `Panel 1 (far left, narrow): full-body front standing view with smooth featureless blank face (body proportions and silhouette only), ${idText}, wearing ${outfitText}.`,
-    `Panel 2 (second from left, narrow): full-body rear back view showing receding crown hair and back of ${outfitText}.`,
-    `Panel 3 (center-right, wide): extreme tight front close-up of the face filling the frame, exact eyes, nose, wide smile, chin folds, ${idText}.`,
-    `Panel 4 (far right, wide): tight 90-degree left-facing side profile close-up of the face, nose bridge, double chin, ear, hairline, ${idText}.`,
-  ].join(' ');
-}
-
 function stripStageDirections(text: string): string {
   return String(text || '')
     .replace(
@@ -73,7 +52,11 @@ function splitChapterIntoSegments(
   chapterContent: string,
   cutCount = 5,
 ): string[][] {
-  const rawSentences = String(chapterContent || '')
+  const cleanBody = String(chapterContent || '')
+    .replace(/\[제?\d+장[^\]]*\]/g, ' ')
+    .replace(/\*\*[^*\n]{1,60}\*\*/g, ' ')
+    .replace(/[#*`]/g, ' ');
+  const rawSentences = cleanBody
     .replace(/[\r\n]+/g, ' ')
     .split(/(?<=[.!?…"?])\s+/)
     .map((s) => stripStageDirections(s))
@@ -194,9 +177,22 @@ const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
 
 const BFL_ENDPOINTS: Record<Tier, string> = {
   FLASH: 'https://api.bfl.ai/v1/flux-dev',
-  PRO: 'https://api.bfl.ai/v1/flux-pro-1.1',
+  PRO: 'https://api.bfl.ai/v1/flux-kontext-pro',
   ULTRA: 'https://api.bfl.ai/v1/flux-pro-1.1-ultra',
 };
+
+function getBflFlashEndpoint(): string {
+  try {
+    const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
+    const cfVal = ctx?.env?.BFL_FLASH_ENDPOINT;
+    if (typeof cfVal === 'string' && cfVal.trim().startsWith('https://')) return cfVal.trim();
+  } catch {
+    // ignore
+  }
+  const envVal = process.env.BFL_FLASH_ENDPOINT;
+  if (typeof envVal === 'string' && envVal.trim().startsWith('https://')) return envVal.trim();
+  return BFL_ENDPOINTS.FLASH;
+}
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const GEMINI_STORYBOARD_MODELS: Record<'PRO' | 'ULTRA', string> = {
@@ -205,15 +201,15 @@ const GEMINI_STORYBOARD_MODELS: Record<'PRO' | 'ULTRA', string> = {
 };
 
 const GROQ_MODELS: Record<Tier, string> = {
-  FLASH: 'qwen/qwen3.8-27b',
-  PRO: 'qwen/qwen3.8-27b',
-  ULTRA: 'qwen/qwen3.8-27b',
+  FLASH: 'openai/gpt-oss-120b',
+  PRO: 'openai/gpt-oss-120b',
+  ULTRA: 'openai/gpt-oss-120b',
 };
 
 const GROQ_MODEL_FALLBACK_CHAIN: Record<Tier, string[]> = {
-  FLASH: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
-  PRO: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
-  ULTRA: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  FLASH: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
+  PRO: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
+  ULTRA: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
 };
 
 function getGeminiApiKeysForStoryboard(): string[] {
@@ -254,8 +250,8 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
     match: /oil|유화|impasto|canvas|classical/i,
     profile: {
       tokens:
-        'authentic classical oil painting on stretched canvas, thick visible impasto brushstrokes, palette knife texture, rich layered oil pigment, expressive painterly rendering, non-photographic fine art',
-      lighting: 'dramatic chiaroscuro painterly lighting, deep warm shadows, rich golden highlights',
+        'narrative cinematic oil-painted webtoon illustration, cohesive painterly brushwork, crisp anatomical proportions and clear expressive faces, rich layered color, polished story still',
+      lighting: 'warm dramatic practical lighting, natural shadow depth',
     },
   },
   {
@@ -441,11 +437,11 @@ async function generateScenariosWithGemini(
     `장 제목: ${chapterTitle}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
     '[영화급 서사 자막 & 카메라 다변화 규칙]',
-    '- 단순 요약 단문을 금지하고, 각 컷의 subtitles 3줄을 독자가 앞뒤 사건과 감정을 온전히 이해할 수 있는 구체적 대사·상황 서사(각 줄 40~90자)로 작성하세요.',
-    '- 1/3 슬롯: 공간·긴장감·인물의 행동을 구체적으로 짚는 도입 묘사 또는 대사 (40~85자).',
-    '- 2/3 슬롯: 인물 간의 충돌 대사·심리·사물/단서 포착을 생생히 드러내는 전개 (45~90자).',
-    '- 3/3 슬롯: 반전·위협·다음 장면으로 이어지는 결정적 사건 또는 여운 (40~85자). "...갑자기/그때" 상투어 금지.',
-    '- visualPrompt는 반드시 영문으로, 해당 컷에 실제로 나오는 인물(1명 단독 샷, 2명 대면, 또는 인물 없는 사물 클로즈업)과 구체적 행동·소품·배경·조명을 명확히 구분해 적으세요. 모든 컷에 주인공 일행을 다 세워두지 마세요.',
+    '- 각 컷의 subtitles 3줄을 앞뒤 사건과 감정이 자연스럽게 이어지는 구체적 대사·상황 문장(각 줄 32~65자)으로 작성하세요.',
+    '- 1/3 슬롯: 공간·긴장·인물 행동을 짚는 도입 또는 대사 (32~60자).',
+    '- 2/3 슬롯: 인물 충돌 대사·심리·사물 단서 포착 (35~65자).',
+    '- 3/3 슬롯: 반전·위협·다음 컷으로 이끄는 여운 (32~60자). "...갑자기/그때" 상투어 금지.',
+    '- visualPrompt는 영문으로, 해당 컷에 실제 등장하는 인물 수(1명 단독, 2명 대면, 또는 사물 클로즈업)와 배경·행동·소품을 구체적으로 적으세요.',
     '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 순수 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
@@ -598,11 +594,11 @@ async function generateScenariosWithGroq(
     `장 제목: ${chapterTitle}`,
     `장 원문(최대 3,600자): ${chapterContent.slice(0, 3600)}`,
     '[영화급 서사 자막 & 카메라 다변화 규칙]',
-    '- 짧은 토막 자막을 금지하고, 각 컷의 subtitles 3줄을 독자가 사건 흐름·인물 감정·상황을 영화 스틸컷처럼 이해할 수 있는 구체적 대사 및 현장 지문(각 줄 40~90자)으로 작성하세요.',
-    '- 1/3 슬롯: 장소 분위기·인물 움직임·사건 발단을 구체적으로 그리는 문장 또는 대사 (40~85자).',
-    '- 2/3 슬롯: 인물 간 충돌 대사·심리 압박·결정적 단서 포착 (45~90자).',
-    '- 3/3 슬롯: 반전·새 위협·다음 컷으로 강하게 이끄는 훅 (40~85자). "...갑자기/그때" 상투어 금지.',
-    '- visualPrompt는 영문으로, 해당 컷에 실제로 필요한 인물 수(단독 샷, 2인 대치, 또는 인물 없는 사물 인서트)와 구체적 행동·소품·배경을 적으세요. 모든 컷에 전원이 등장하지 않게 하세요.',
+    '- 각 컷의 subtitles 3줄을 사건 흐름과 인물의 감정이 명확히 읽히는 구체적 대사 및 현장 서사(각 줄 32~65자)로 작성하세요.',
+    '- 1/3 슬롯: 공간·긴장·인물 행동을 짚는 도입 또는 대사 (32~60자).',
+    '- 2/3 슬롯: 인물 충돌 대사·심리·사물 단서 포착 (35~65자).',
+    '- 3/3 슬롯: 반전·새 위협·다음 컷 훅 (32~60자). "...갑자기/그때" 상투어 금지.',
+    '- visualPrompt는 영문으로, 해당 컷에 필요한 인물 수(단독 샷, 2인 대치, 또는 사물 인서트)와 배경·행동·소품을 적으세요.',
     '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요. 영문 금지.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
@@ -802,7 +798,6 @@ async function extractCharactersFromChapterWithGroq(
     `장 제목: ${chapterTitle}`,
     `장 원문: ${chapterContent.slice(0, 4200)}`,
     '위 원문에 실제로 등장하는 주요 인물을 최대 4명까지 추출해 JSON으로만 출력하세요.',
-    '반드시 원문에 언급된 나이대(예: 50대 중반->mid-50s), 체형/몸무게(예: 120kg->heavy 120kg obese stocky build), 건강/피부/얼굴 특징(예: 당뇨->tired puffy diabetic skin, receding graying hair), 복장/오염/소품을 놓치지 말고 영문으로 정밀 반영하세요.',
     'identityPrompt에는 최소 12단어 이상의 구체적 불변 외형(성별·국적·나이대·체형·머리색과 헤어스타일·눈매·얼굴 특징)을 반드시 영문으로 적고("male" 한 단어 금지), chapterWardrobe에는 의상만 적되 1회성 소품(은쟁반 등)은 넣지 마세요.',
     '출력 형식: {"characters":[{"name":"동식","role":"주인공(아버지)","identityPrompt":"...","chapterWardrobe":"..."}]}',
   ].join('\n');
@@ -855,24 +850,24 @@ async function extractCharactersFromChapterWithGroq(
 
 function getSlotCameraDirective(cutIndex: number, slotIndex: number, beatText: string): string {
   const text = `${beatText}`;
-  const mentionsObjectOnly = /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|눈|손|핏자국|구멍|궤짝)/.test(text);
+  const mentionsObjectOnly = /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝)/.test(text);
   if (slotIndex === 1 && mentionsObjectOnly) {
-    return 'MANDATORY FRAMING: extreme macro insert close-up focusing strictly on the key object or hands/eyes in the beat, shallow depth of field, NO group lineup, NO 3 people standing together.';
+    return 'FRAMING: focused close-up insert shot centered on the key object or hands in the exact story room, shallow depth of field, clear realistic anatomy.';
   }
   if (slotIndex === 1) {
-    return 'MANDATORY FRAMING: tight single-character close-up portrait of the speaker or reactor, dramatic facial emotion, blurred background, ONLY 1 person in frame.';
+    return 'FRAMING: tight single-character close-up portrait of the active speaker or reactor inside the story room, clear expressive face, blurred background.';
   }
   if (slotIndex === 2) {
-    const altShots = [
-      'MANDATORY FRAMING: dramatic low-angle shot looking up, dynamic diagonal composition, strong rim shadow, max 1 to 2 people.',
-      'MANDATORY FRAMING: over-the-shoulder rear perspective shot looking past one foreground silhouette toward the focal threat or doorway.',
-      'MANDATORY FRAMING: tight side-profile Dutch-tilt shot capturing tension and environment clue, NOT a front-facing group lineup.',
+    const altShots = [\
+      'FRAMING: dramatic low-angle two-shot in the room, dynamic diagonal composition, strong rim shadow.',\
+      'FRAMING: over-the-shoulder rear perspective looking past one foreground character toward the doorway or focal subject.',\
+      'FRAMING: tight side-profile close-up capturing tension and room clue in realistic story lighting.',\
     ];
     return altShots[(cutIndex + slotIndex) % altShots.length];
   }
   return cutIndex % 2 === 0
-    ? 'MANDATORY FRAMING: dynamic medium two-shot or environmental action shot showing specific room architecture and movement, avoid symmetrical front lineup.'
-    : 'MANDATORY FRAMING: atmospheric wide establishing shot showing spatial depth, doorway or room surroundings, characters positioned off-center in action.';
+    ? 'FRAMING: dynamic medium two-shot showing specific room architecture and character action.'
+    : 'FRAMING: atmospheric wide establishing shot inside the story room showing spatial depth and characters in motion.';
 }
 
 async function compileEnglishVisualPromptWithGroq(input: {
@@ -888,18 +883,18 @@ async function compileEnglishVisualPromptWithGroq(input: {
 }): Promise<string> {
   const groqKey = getGroqApiKey();
   const slotCameraRule = getSlotCameraDirective(input.cutIndex, input.slotIndex, `${input.beatText} ${input.actionDesc}`);
-  const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
+  const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;\
   if (!groqKey || !/[가-힣]/.test(combined)) {
     const cleanRaw = input.rawPrompt.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim();
-    return `${slotCameraRule.replace('MANDATORY FRAMING: ', '')}, ${cleanRaw || 'dramatic narrative webtoon panel'}`;
+    return `${slotCameraRule.replace('FRAMING: ', '')}, ${cleanRaw || 'dramatic narrative webtoon panel'}`;\
   }
 
   const sys = [
     'You are a world-class film & webtoon cinematographer writing an image prompt for BFL FLUX.',
     'Convert the Korean story beat into ONE vivid, literal English visual prompt (45 to 75 words).',
-    'Put the EXACT physical action, focal object (dagger, blue flame candle, vault, cursed eyes, blood, etc.), setting, and camera angle FIRST.',
-    'Include ONLY the 1 or 2 characters actually active in this beat (or 0 characters if it is an object/horror insert close-up). NEVER crowd unrelated characters into a static front-facing lineup.',
-    'Follow the MANDATORY FRAMING directive strictly.',
+    'Always anchor the exact era, location, and room setting from Chapter Context (e.g. 1960s Vienna mansion, chandelier ballroom, underground study) so the scene never drifts to unrelated eras.',
+    'Put the exact physical action, focal object, setting, and camera framing FIRST.',
+    'Include ONLY the 1 or 2 characters actually needed for this beat (or object close-up with hands only). Avoid abstract surreal distortions or torn textures.',
     'Output ONLY English descriptive phrases. Zero Korean, zero quotes, zero markdown, zero negative phrasing.',
   ].join(' ');
 
@@ -1004,6 +999,11 @@ async function generateCutImageWithBfl(
     typeof seed === 'number' && Number.isFinite(seed) && seed > 0
       ? Math.floor(seed)
       : undefined;
+
+  let activeEndpoint = tier === 'FLASH' ? getBflFlashEndpoint() : BFL_ENDPOINTS[tier];
+  const isCustomFlashWithAspect =
+    tier === 'FLASH' && activeEndpoint !== BFL_ENDPOINTS.FLASH;
+
   const payload: Record<string, unknown> =
     tier === 'ULTRA'
       ? {
@@ -1016,18 +1016,27 @@ async function generateCutImageWithBfl(
             ? { image_prompt: rawRefB64, image_prompt_strength: 0.32 }
             : {}),
         }
-      : {
-          prompt: cleanPrompt,
-          width: size.width,
-          height: size.height,
-          safety_tolerance: 2,
-          output_format: 'jpeg',
-          ...(safeSeed ? { seed: safeSeed } : {}),
-        };
+      : tier === 'PRO' || isCustomFlashWithAspect
+        ? {
+            prompt: cleanPrompt,
+            aspect_ratio: isLandscapeSlot ? '16:9' : '9:16',
+            safety_tolerance: 2,
+            output_format: 'jpeg',
+            ...(safeSeed ? { seed: safeSeed } : {}),
+            ...(rawRefB64 ? { input_image: rawRefB64 } : {}),
+          }
+        : {
+            prompt: cleanPrompt,
+            width: size.width,
+            height: size.height,
+            safety_tolerance: 2,
+            output_format: 'jpeg',
+            ...(safeSeed ? { seed: safeSeed } : {}),
+          };
 
   let submitRes: Response | null = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    submitRes = await fetch(BFL_ENDPOINTS[tier], {
+    submitRes = await fetch(activeEndpoint, {
       method: 'POST',
       headers: {
         'x-key': apiKey,
@@ -1038,10 +1047,27 @@ async function generateCutImageWithBfl(
     if (submitRes.ok) break;
     if (
       (submitRes.status === 400 || submitRes.status === 422) &&
-      'image_prompt' in payload
+      ('image_prompt' in payload || 'input_image' in payload)
     ) {
       delete payload.image_prompt;
       delete payload.image_prompt_strength;
+      delete payload.input_image;
+      continue;
+    }
+    if (submitRes.status === 404 && tier === 'PRO' && activeEndpoint !== 'https://api.bfl.ai/v1/flux-pro-1.1') {
+      activeEndpoint = 'https://api.bfl.ai/v1/flux-pro-1.1';
+      delete payload.input_image;
+      delete payload.aspect_ratio;
+      payload.width = size.width;
+      payload.height = size.height;
+      continue;
+    }
+    if (submitRes.status === 404 && tier === 'FLASH' && activeEndpoint !== BFL_ENDPOINTS.FLASH) {
+      activeEndpoint = BFL_ENDPOINTS.FLASH;
+      delete payload.input_image;
+      delete payload.aspect_ratio;
+      payload.width = size.width;
+      payload.height = size.height;
       continue;
     }
     if (
@@ -1301,6 +1327,8 @@ export async function POST(req: NextRequest) {
       const cutIndex = Number(bodyObj.cutIndex ?? 1) || 1;
       const slotIndex = Number(bodyObj.slotIndex ?? 0) || 0;
       const characterRoster = String(bodyObj.characterRoster ?? '').trim();
+      const cutSeedRaw = Number(bodyObj.seed);
+      const cutSeed = Number.isFinite(cutSeedRaw) && cutSeedRaw > 0 ? Math.floor(cutSeedRaw) : undefined;
       const referenceImageBase64 =
         typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
@@ -1331,6 +1359,7 @@ export async function POST(req: NextRequest) {
         `[LANDSCAPE_16_9] ${compiledPrompt}`,
         body.imageStyleId,
         referenceImageBase64,
+        cutSeed,
       );
       return NextResponse.json({
         imageUrl,
