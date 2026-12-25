@@ -56,7 +56,7 @@ export default function NoahShopAdminModal({
   const [items, setItems] = useState<AdminShopItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'VOICE' | 'RECENT_LOG' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
   const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
@@ -241,6 +241,22 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
+  const handleAckLog = async (itemId: string, title: string) => {
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ action: 'ADMIN_ACK_LOG', itemId, passcode }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '확인 처리 실패');
+      return;
+    }
+    setNotice(`✓ 《${title}》 확인 완료 (임시저장/현재 상태 유지)`);
+    void loadItems();
+  };
+
   const handleRevisionDecision = async (itemId: string, decision: 'APPROVE' | 'REJECT') => {
     let adminReason = '';
     if (decision === 'REJECT') {
@@ -390,8 +406,17 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
+  const recentLogCount = items.filter(
+    (it) => it.revision_status === 'AUTHOR_DELETED' || it.revision_status === 'AUTO_REPLACED',
+  ).length;
+  const voiceItemCount = items.filter((it) => it.category === 'novelVoice').length;
+
   const filteredItems = items.filter((item) => {
     if (statusFilter === 'ALL') return true;
+    if (statusFilter === 'VOICE') return item.category === 'novelVoice';
+    if (statusFilter === 'RECENT_LOG') {
+      return item.revision_status === 'AUTHOR_DELETED' || item.revision_status === 'AUTO_REPLACED';
+    }
     if (statusFilter === 'REVISION') {
       return item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED' || item.revision_status === 'REJECTED';
     }
@@ -424,6 +449,8 @@ export default function NoahShopAdminModal({
             {([
               { id: 'ALL', label: '전체' },
               { id: 'APPROVED', label: '출판중' },
+              { id: 'VOICE', label: `보이스북(${voiceItemCount})` },
+              { id: 'RECENT_LOG', label: `최근 삭제·교체(${recentLogCount})` },
               { id: 'REVISION', label: '교체검토' },
               { id: 'HIDDEN', label: '임시창고' },
               { id: 'BANNED', label: '차단' },
@@ -638,8 +665,20 @@ export default function NoahShopAdminModal({
                     {item.author_name} ({item.author_email}) · {item.price_ens.toLocaleString()}엔스 · 상태:{' '}
                     <span className="font-bold text-emerald-300">{item.status}</span>
                     {item.revision_status && item.revision_status !== 'NONE' && (
-                      <span className="ml-2 rounded bg-indigo-950 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
-                        교체:{item.revision_status}
+                      <span className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        item.revision_status === 'AUTHOR_DELETED'
+                          ? 'bg-rose-950 text-rose-200'
+                          : item.revision_status === 'AUTO_REPLACED'
+                            ? 'bg-amber-950 text-amber-200'
+                            : 'bg-indigo-950 text-indigo-200'
+                      }`}>
+                        {item.revision_status === 'AUTHOR_DELETED'
+                          ? '저자삭제'
+                          : item.revision_status === 'AUTO_REPLACED'
+                            ? '저자교체'
+                            : item.revision_status === 'ACKED'
+                              ? '확인완료'
+                              : `교체:${item.revision_status}`}
                       </span>
                     )}
                     {Number(item.pending_ens || 0) > 0 && (
@@ -675,6 +714,15 @@ export default function NoahShopAdminModal({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {(item.revision_status === 'AUTHOR_DELETED' || item.revision_status === 'AUTO_REPLACED') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleAckLog(item.id, item.title)}
+                      className="rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500"
+                    >
+                      ✓ 확인
+                    </button>
+                  )}
                   {(item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED') && (
                     <>
                       <button
