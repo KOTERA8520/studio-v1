@@ -1950,7 +1950,7 @@ export function StoryboardPanel({
         if (!res.ok || cancelled) return;
         const json = (await res.json().catch(() => null)) as { items?: Array<Record<string, unknown>> } | null;
         const list = Array.isArray(json?.items) ? json.items : [];
-        const exact = list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.title || '').includes(projectTitle)) || list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.category || 'webtoon') === 'webtoon');
+        const exact = list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum)) || list.find((it) => String(it.title || '').includes(`제${selectedChapterNum}장`));
         const id = String(exact?.id ?? '');
         if (!id) {
           if (!cancelled) setShopImportableItem(null);
