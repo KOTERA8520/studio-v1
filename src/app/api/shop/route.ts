@@ -9,6 +9,64 @@ import {
 
 export const runtime = 'edge';
 
+type ShopD1 = NonNullable<ReturnType<typeof getD1Database>>;
+const INLINE_AUDIO_LIMIT = 750_000;
+const AUDIO_CHUNK_SIZE = 500_000;
+const MAX_TOTAL_AUDIO_B64 = 8_000_000;
+
+async function ensureAudioChunksTable(db: ShopD1) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS shop_audio_chunks (item_id TEXT NOT NULL, chunk_idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (item_id, chunk_idx))`,
+    )
+    .run();
+}
+
+async function deleteShopAudioChunks(db: ShopD1, itemId: string) {
+  try {
+    await db.prepare(`DELETE FROM shop_audio_chunks WHERE item_id = ?`).bind(itemId).run();
+  } catch {
+    // table may not exist yet
+  }
+}
+
+async function saveShopAudio(db: ShopD1, itemId: string, audioBase64: string): Promise<string | null> {
+  const cleaned = audioBase64.trim();
+  if (!cleaned) return null;
+  if (cleaned.length <= INLINE_AUDIO_LIMIT) {
+    await deleteShopAudioChunks(db, itemId);
+    return cleaned;
+  }
+  await ensureAudioChunksTable(db);
+  await deleteShopAudioChunks(db, itemId);
+  let idx = 0;
+  for (let pos = 0; pos < cleaned.length; pos += AUDIO_CHUNK_SIZE) {
+    const part = cleaned.slice(pos, pos + AUDIO_CHUNK_SIZE);
+    await db
+      .prepare(`INSERT INTO shop_audio_chunks (item_id, chunk_idx, data) VALUES (?, ?, ?)`)
+      .bind(itemId, idx, part)
+      .run();
+    idx += 1;
+  }
+  return 'CHUNKED';
+}
+
+async function loadShopAudio(db: ShopD1, itemId: string, rawAudioBase64: string | null): Promise<string | null> {
+  if (!rawAudioBase64) return null;
+  if (rawAudioBase64 !== 'CHUNKED') return rawAudioBase64;
+  try {
+    await ensureAudioChunksTable(db);
+    const rows = await db
+      .prepare(`SELECT data FROM shop_audio_chunks WHERE item_id = ? ORDER BY chunk_idx ASC`)
+      .bind(itemId)
+      .all<{ data: string }>();
+    const joined = (rows.results || []).map((r) => r.data).join('');
+    return joined || null;
+  } catch {
+    return null;
+  }
+}
+
 interface ShopItemRow {
   id: string;
   category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
@@ -161,6 +219,7 @@ export async function POST(req: NextRequest) {
 
       if (action === 'ADMIN_DELETE') {
         await db.prepare(`DELETE FROM shop_items WHERE id = ?`).bind(targetItemId).run();
+        await deleteShopAudioChunks(db, targetItemId);
         return NextResponse.json({ success: true, itemId: targetItemId, status: 'DELETED' });
       }
 
@@ -456,9 +515,9 @@ export async function POST(req: NextRequest) {
       if (!title) {
         return NextResponse.json({ success: false, error: '작품 제목이 필요합니다.' }, { status: 400 });
       }
-      if (audioBase64.length > 1_900_000) {
+      if (audioBase64.length > MAX_TOTAL_AUDIO_B64) {
         return NextResponse.json(
-          { success: false, error: '보이스북 음성 용량이 저장 한도(약 1.9MB)를 초과했습니다. 본문 길이를 줄여 다시 제작해 주세요.' },
+          { success: false, error: '보이스북 음성 용량이 최대 허용치(약 8MB)를 초과했습니다.' },
           { status: 400 },
         );
       }
@@ -490,7 +549,9 @@ export async function POST(req: NextRequest) {
         }
         const nextRev = Number(existing.revision || 1) + 1;
         const nextContent = contentText || existing.content_text;
-        const nextAudio = audioBase64 || existing.audio_base64;
+        const nextAudio = audioBase64
+          ? await saveShopAudio(db, targetItemId, audioBase64)
+          : existing.audio_base64;
         await db
           .prepare(
             `UPDATE shop_items SET title = ?, is_completed = ?, chapter_no = ?, price_ens = ?, content_text = ?, audio_base64 = ?, revision = ?, status = 'APPROVED', updated_at = datetime('now') WHERE id = ?`,
@@ -540,23 +601,29 @@ export async function POST(req: NextRequest) {
       }
 
       const itemId = `shop_${category}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await db
-        .prepare(
-          `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 1)`,
-        )
-        .bind(
-          itemId,
-          category,
-          title,
-          userSession.email,
-          userSession.nickname,
-          isCompleted,
-          chapterNo,
-          priceEns,
-          contentText || null,
-          audioBase64 || null,
-        )
-        .run();
+      const storedAudio = audioBase64 ? await saveShopAudio(db, itemId, audioBase64) : null;
+      try {
+        await db
+          .prepare(
+            `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 1)`,
+          )
+          .bind(
+            itemId,
+            category,
+            title,
+            userSession.email,
+            userSession.nickname,
+            isCompleted,
+            chapterNo,
+            priceEns,
+            contentText || null,
+            storedAudio,
+          )
+          .run();
+      } catch (insErr) {
+        await deleteShopAudioChunks(db, itemId);
+        throw insErr;
+      }
 
       return NextResponse.json({
         success: true,
@@ -775,6 +842,7 @@ export async function POST(req: NextRequest) {
 
       if (isAuthor || isChairmanUser || existingPurchase) {
         const viewerUser = await ensureEnsUser(db, userSession.email, userSession.nickname);
+        const resolvedAudio = await loadShopAudio(db, item.id, item.audio_base64);
         return NextResponse.json({
           success: true,
           reRead: true,
@@ -787,7 +855,7 @@ export async function POST(req: NextRequest) {
             title: item.title,
             chapterNo: item.chapter_no,
             contentText: item.content_text,
-            audioBase64: item.audio_base64,
+            audioBase64: resolvedAudio,
             driveFileId: item.drive_file_id,
           },
         });
@@ -845,6 +913,7 @@ export async function POST(req: NextRequest) {
         .bind(item.author_email, authorShare, authorAfter.balance_ens, `출판상점 수익(50%): ${item.title}`, userSession.email)
         .run();
 
+      const resolvedAudio = await loadShopAudio(db, item.id, item.audio_base64);
       return NextResponse.json({
         success: true,
         reRead: false,
@@ -858,7 +927,7 @@ export async function POST(req: NextRequest) {
           title: item.title,
           chapterNo: item.chapter_no,
           contentText: item.content_text,
-          audioBase64: item.audio_base64,
+          audioBase64: resolvedAudio,
           driveFileId: item.drive_file_id,
         },
       });
