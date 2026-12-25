@@ -452,6 +452,7 @@ export function StoryboardPanel({
   const [coverSyncing, setCoverSyncing] = useState(false);
   const [webtoonDupItem, setWebtoonDupItem] = useState<{ id: string; title: string; revision: number } | null>(null);
   const [shopImporting, setShopImporting] = useState(false);
+  const [shopImportableItem, setShopImportableItem] = useState<{ id: string; cutCount: number } | null>(null);
   const [previousScenarioBackup, setPreviousScenarioBackup] = useState<{
     scenarios: StoryboardScenario[];
     slotImagesMap: Record<string, [string, string, string]>;
@@ -1941,6 +1942,40 @@ export function StoryboardPanel({
   };
 
   useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    const checkShopCuts = async () => {
+      try {
+        const res = await fetch(`/api/shop?category=webtoon&chapterNo=${selectedChapterNum}&projectTitle=${encodeURIComponent(projectTitle)}`, { cache: 'no-store', credentials: 'include' });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json().catch(() => null)) as { items?: Array<Record<string, unknown>> } | null;
+        const list = Array.isArray(json?.items) ? json.items : [];
+        const exact = list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.title || '').includes(projectTitle)) || list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.category || 'webtoon') === 'webtoon');
+        const id = String(exact?.id ?? '');
+        if (!id) {
+          if (!cancelled) setShopImportableItem(null);
+          return;
+        }
+        const parseLen = (v: unknown) => Array.isArray(v) ? v.length : (typeof v === 'string' ? (() => { try { const p = JSON.parse(v); return Array.isArray(p) ? p.length : 0; } catch { return 0; } })() : 0);
+        let cutCount = Math.max(parseLen(exact?.webtoonCuts), parseLen(exact?.cuts), parseLen(exact?.webtoonCutsJson));
+        if (cutCount === 0) {
+          const dRes = await fetch(`/api/shop?id=${encodeURIComponent(id)}`, { cache: 'no-store', credentials: 'include' });
+          if (dRes.ok && !cancelled) {
+            const dJson = (await dRes.json().catch(() => null)) as Record<string, unknown> | null;
+            const det = (dJson?.item as Record<string, unknown> | undefined) || dJson;
+            cutCount = Math.max(parseLen(det?.webtoonCuts), parseLen(det?.cuts), parseLen(det?.webtoonCutsJson), Number(det?.webtoonCutCount ?? 0));
+          }
+        }
+        if (!cancelled) setShopImportableItem(cutCount > 0 ? { id, cutCount } : null);
+      } catch {
+        if (!cancelled) setShopImportableItem(null);
+      }
+    };
+    void checkShopCuts();
+    return () => { cancelled = true; };
+  }, [hydrated, projectTitle, selectedChapterNum]);
+
+  useEffect(() => {
     if (!activeScenario || !hydrated) return;
     const totalSlots = activeScenario.cuts.length * 3;
     if (totalSlots < 15) return;
@@ -2029,7 +2064,7 @@ export function StoryboardPanel({
           >
             {coverSyncing ? '표지 반영 중...' : '🖼️ 표지 15컷 상점 반영'}
           </button>
-          {selectedChapterNum <= 3 && (
+          {shopImportableItem && (
             <button
               type="button"
               disabled={shopImporting}
@@ -2038,25 +2073,13 @@ export function StoryboardPanel({
                 const msgPrefix = `[상점역가져오기 · 제${selectedChapterNum}장]`;
                 setStatusNote(`${msgPrefix} 조회 중...`);
                 try {
-                  const listRes = await fetch(`/api/shop?category=webtoon&chapterNo=${selectedChapterNum}&projectTitle=${encodeURIComponent(projectTitle)}`, { cache: 'no-store', credentials: 'include' });
-                  if (!listRes.ok) {
-                    const errText = `${msgPrefix} HTTP ${listRes.status}`;                    setStatusNote(errText);
-                    window.alert(errText);
+                  const dRes = await fetch(`/api/shop?id=${encodeURIComponent(shopImportableItem.id)}`, { cache: 'no-store', credentials: 'include' });
+                  if (!dRes.ok) {
+                    setStatusNote(`${msgPrefix} HTTP ${dRes.status}`);
                     return;
                   }
-                  const rawJson = (await listRes.json().catch(() => null)) as Record<string, unknown> | null;
-                  const list = Array.isArray(rawJson?.items) ? (rawJson.items as Array<Record<string, unknown>>) : Array.isArray(rawJson?.products) ? (rawJson.products as Array<Record<string, unknown>>) : [];
-                  const matched = list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.title || '').includes(projectTitle)) || list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum)) || (rawJson?.item as Record<string, unknown> | undefined) || list[0];
-                  let detailObj: Record<string, unknown> | undefined = matched;
-                  const itemId = String(matched?.id ?? '');
-                  const hasInlineCuts = Array.isArray(matched?.webtoonCuts) || Array.isArray(matched?.cuts) || typeof matched?.webtoonCutsJson === 'string';
-                  if (itemId && !hasInlineCuts) {
-                    const dRes = await fetch(`/api/shop?id=${encodeURIComponent(itemId)}`, { cache: 'no-store', credentials: 'include' });
-                    if (dRes.ok) {
-                      const dJson = (await dRes.json().catch(() => null)) as Record<string, unknown> | null;
-                      detailObj = (dJson?.item as Record<string, unknown> | undefined) || dJson || matched;
-                    }
-                  }
+                  const dJson = (await dRes.json().catch(() => null)) as Record<string, unknown> | null;
+                  const detailObj = (dJson?.item as Record<string, unknown> | undefined) || dJson;
                   const parseCuts = (val: unknown): Array<{ imageUrl?: string; caption?: string }> => {
                     if (Array.isArray(val)) return val as Array<{ imageUrl?: string; caption?: string }>;
                     if (typeof val === 'string' && val.trim()) {
@@ -2072,10 +2095,7 @@ export function StoryboardPanel({
                     return parseCuts(detailObj?.webtoonCutsJson);
                   })();
                   if (rawCuts.length === 0) {
-                    const keysHint = detailObj ? Object.keys(detailObj).join(',') : 'empty';
-                    const errText = `${msgPrefix} 15컷 데이터 없음 (keys: ${keysHint})`;
-                    setStatusNote(errText);
-                    window.alert(errText);
+                    setStatusNote(`${msgPrefix} 상점 상세에 컷 배열이 없습니다.`);
                     return;
                   }
                   const scId = `shop_restore_ch${selectedChapterNum}`;
@@ -2120,16 +2140,14 @@ export function StoryboardPanel({
                   setBrokenSlotMap({});
                   setStatusNote(`✓ ${msgPrefix} ${rawCuts.length}컷 복원 완료!`);
                 } catch (err) {
-                  const errText = `${msgPrefix} 오류: ${err instanceof Error ? err.message : String(err)}`;
-                  setStatusNote(errText);
-                  window.alert(errText);
+                  setStatusNote(`${msgPrefix} 오류: ${err instanceof Error ? err.message : String(err)}`);
                 } finally {
                   setShopImporting(false);
                 }
               }}
               className="shrink-0 whitespace-nowrap rounded-lg border border-cyan-400/70 bg-cyan-900/80 px-3 py-1.5 text-xs font-bold text-cyan-100 hover:bg-cyan-800 disabled:opacity-40"
             >
-              {shopImporting ? '역가져오기 중...' : '📥 상점 15컷 역가져오기'}
+              {shopImporting ? '역가져오기 중...' : `📥 상점 ${shopImportableItem.cutCount}컷 역가져오기`}
             </button>
           )}
           <span className="shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs font-semibold text-emerald-300">
