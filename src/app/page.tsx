@@ -16,8 +16,21 @@ const EDIT_GUIDE_NOTICE =
   "추천된 내용은 직접 수정/편집 후 '확정'할 수 있습니다";
 const CHARACTER_EDIT_NOTICE =
   '이름·항목 직접 수정 가능. 단, 확정된 이야기(장)은 변경사항이 적용 불가';
-const ONE_POINT_PLACEHOLDER =
-  '이번 장에서 특별히 바꾸고 싶은 전개, 사건, 상황이 있으면 입력해 주세요';
+const VARS_LOCAL_KEY = 'N_STUDIO_AUTHOR_VARS_LOCAL_V1';
+const VARS_SEL_PREFIX = 'N_STUDIO_VARS_SEL_';
+
+interface VariableNoteItem {
+  id: string;
+  authorId: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function getVarSelStorageKey(projectId: string | null, chapter: number): string {
+  return `${VARS_SEL_PREFIX}${projectId || 'default'}_CH${chapter}`;
+}
 
 type ActiveStage = 'NOVEL' | 'STORYBOARD' | 'VIDEO';
 type ViewLayoutMode = 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
@@ -1203,6 +1216,17 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [genre, setGenre] = useState('');
   const [protagonist, setProtagonist] = useState('');
   const [ifVariable, setIfVariable] = useState('');
+  const [variableNotes, setVariableNotes] = useState<VariableNoteItem[]>([]);
+  const [isVarsLoading, setIsVarsLoading] = useState(false);
+  const [varsNotice, setVarsNotice] = useState('');
+  const [selectedVarIds, setSelectedVarIds] = useState<string[]>([]);
+  const [selectedVarTitles, setSelectedVarTitles] = useState<string[]>([]);
+  const [isVarRepoModalOpen, setIsVarRepoModalOpen] = useState(false);
+  const [isVarApplyModalOpen, setIsVarApplyModalOpen] = useState(false);
+  const [editingVarId, setEditingVarId] = useState<string | null>(null);
+  const [varTitleInput, setVarTitleInput] = useState('');
+  const [varContentInput, setVarContentInput] = useState('');
+  const [isVarSaving, setIsVarSaving] = useState(false);
 
   const [outlineIntent, setOutlineIntent] = useState('');
   const [outlineList, setOutlineList] = useState<ChapterOutlineItem[]>([]);
@@ -1325,6 +1349,225 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     };
   }, []);
 
+  const persistVarSelection = (projId: string | null, ch: number, ids: string[], titles: string[]) => {
+    try {
+      localStorage.setItem(getVarSelStorageKey(projId, ch), JSON.stringify({ ids, titles }));
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  const clearVarSelectionForChapter = (projId: string | null, ch: number) => {
+    setSelectedVarIds([]);
+    setSelectedVarTitles([]);
+    setIfVariable('');
+    try {
+      localStorage.setItem(getVarSelStorageKey(projId, ch), JSON.stringify({ ids: [], titles: [] }));
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  const readLocalVariableNotes = (): VariableNoteItem[] => {
+    try {
+      const raw = localStorage.getItem(VARS_LOCAL_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const writeLocalVariableNotes = (list: VariableNoteItem[]) => {
+    try {
+      localStorage.setItem(VARS_LOCAL_KEY, JSON.stringify(list));
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  const loadVariableNotes = async (): Promise<VariableNoteItem[]> => {
+    setIsVarsLoading(true);
+    try {
+      if (driveConnectedRef.current || driveConnected) {
+        const res = await fetch('/api/variables', { cache: 'no-store', credentials: 'include' });
+        if (res.ok) {
+          const json = (await res.json().catch(() => null)) as { success?: boolean; items?: VariableNoteItem[] } | null;
+          if (json?.success && Array.isArray(json.items)) {
+            setVariableNotes(json.items);
+            return json.items;
+          }
+        }
+      }
+      const localList = readLocalVariableNotes();
+      setVariableNotes(localList);
+      return localList;
+    } catch {
+      const localList = readLocalVariableNotes();
+      setVariableNotes(localList);
+      return localList;
+    } finally {
+      setIsVarsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    void loadVariableNotes();
+  }, [isHydrated, driveConnected]);
+
+  const handleOpenVarRepo = async () => {
+    setVarsNotice('');
+    setIsVarRepoModalOpen(true);
+    await loadVariableNotes();
+  };
+
+  const handleOpenVarApply = async () => {
+    setVarsNotice('');
+    const list = await loadVariableNotes();
+    if (list.length === 0) {
+      setVarsNotice('저장된 가변요소가 없습니다. 먼저 제목과 내용을 작성해 저장해 주세요.');
+      setIsVarRepoModalOpen(true);
+      return;
+    }
+    setIsVarApplyModalOpen(true);
+  };
+
+  const handleSaveVariableNote = async () => {
+    const title = varTitleInput.trim();
+    const content = varContentInput.trim();
+    if (!title || !content) {
+      setVarsNotice('제목과 내용을 모두 입력해 주세요.');
+      return;
+    }
+    setIsVarSaving(true);
+    setVarsNotice('');
+    try {
+      if (driveConnectedRef.current || driveConnected) {
+        const method = editingVarId ? 'PUT' : 'POST';
+        const res = await fetch('/api/variables', {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(editingVarId ? { id: editingVarId, title, content } : { title, content }),
+        });
+        const json = (await res.json().catch(() => null)) as { success?: boolean; item?: VariableNoteItem; error?: string } | null;
+        if (!res.ok || !json?.success || !json.item) {
+          setVarsNotice(json?.error || '저장에 실패했습니다.');
+          return;
+        }
+        const savedItem = json.item;
+        const nextList = editingVarId
+          ? variableNotes.map((n) => (n.id === savedItem.id ? savedItem : n))
+          : [savedItem, ...variableNotes];
+        setVariableNotes(nextList);
+        if (editingVarId && selectedVarIds.includes(editingVarId)) {
+          const nextTitles = selectedVarIds.map((sid) =>
+            sid === editingVarId ? savedItem.title : nextList.find((x) => x.id === sid)?.title || '',
+          ).filter(Boolean);
+          setSelectedVarTitles(nextTitles);
+          persistVarSelection(activeProjectId, currentChapter, selectedVarIds, nextTitles);
+        }
+      } else {
+        const nowIso = new Date().toISOString();
+        let nextList: VariableNoteItem[];
+        if (editingVarId) {
+          nextList = variableNotes.map((n) =>
+            n.id === editingVarId ? { ...n, title, content, updatedAt: nowIso } : n,
+          );
+          if (selectedVarIds.includes(editingVarId)) {
+            const nextTitles = selectedVarIds.map((sid) =>
+              sid === editingVarId ? title : nextList.find((x) => x.id === sid)?.title || '',
+            ).filter(Boolean);
+            setSelectedVarTitles(nextTitles);
+            persistVarSelection(activeProjectId, currentChapter, selectedVarIds, nextTitles);
+          }
+        } else {
+          const localItem: VariableNoteItem = {
+            id: `local_var_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            authorId: 'local',
+            title,
+            content,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          nextList = [localItem, ...variableNotes];
+        }
+        writeLocalVariableNotes(nextList);
+        setVariableNotes(nextList);
+      }
+      setVarsNotice(editingVarId ? '✓ 가변요소가 수정되었습니다.' : '✓ 새 가변요소가 저장되었습니다.');
+      setEditingVarId(null);
+      setVarTitleInput('');
+      setVarContentInput('');
+    } finally {
+      setIsVarSaving(false);
+    }
+  };
+
+  const handleDeleteVariableNote = async (targetId: string, targetTitle: string) => {
+    if (typeof window !== 'undefined' && !window.confirm(`[${targetTitle}] 가변요소를 삭제하시겠습니까?`)) {
+      return;
+    }
+    setVarsNotice('');
+    if (driveConnectedRef.current || driveConnected) {
+      const res = await fetch(`/api/variables?id=${encodeURIComponent(targetId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      if (!res.ok || !json?.success) {
+        setVarsNotice(json?.error || '삭제에 실패했습니다.');
+        return;
+      }
+    }
+    const nextList = variableNotes.filter((n) => n.id !== targetId);
+    setVariableNotes(nextList);
+    if (!(driveConnectedRef.current || driveConnected)) {
+      writeLocalVariableNotes(nextList);
+    }
+    if (selectedVarIds.includes(targetId)) {
+      const nextIds = selectedVarIds.filter((id) => id !== targetId);
+      const nextTitles = nextIds.map((id) => nextList.find((n) => n.id === id)?.title || '').filter(Boolean);
+      setSelectedVarIds(nextIds);
+      setSelectedVarTitles(nextTitles);
+      persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles);
+    }
+    if (editingVarId === targetId) {
+      setEditingVarId(null);
+      setVarTitleInput('');
+      setVarContentInput('');
+    }
+    setVarsNotice('✓ 삭제되었습니다.');
+  };
+
+  const handleToggleSelectVar = (item: VariableNoteItem) => {
+    const exists = selectedVarIds.includes(item.id);
+    const nextIds = exists
+      ? selectedVarIds.filter((id) => id !== item.id)
+      : [...selectedVarIds, item.id];
+    const nextTitles = nextIds
+      .map((id) => (id === item.id ? item.title : variableNotes.find((n) => n.id === id)?.title || ''))
+      .filter(Boolean);
+    setSelectedVarIds(nextIds);
+    setSelectedVarTitles(nextTitles);
+    persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles);
+  };
+
+  const buildSelectedVariablesPrompt = (): string => {
+    if (selectedVarIds.length === 0) return '';
+    const blocks: string[] = [];
+    let idx = 1;
+    for (const id of selectedVarIds) {
+      const found = variableNotes.find((n) => n.id === id);
+      if (!found) continue;
+      blocks.push(`[가변요소 #${idx}: ${found.title}]\n${found.content}`);
+      idx += 1;
+    }
+    return blocks.join('\n\n');
+  };
+
   const hydrateEditorFromProject = (proj: ProjectWorkspaceData) => {
     const norm = normalizeProjectData(proj);
     setSelectedTier(norm.selectedTier);
@@ -1368,6 +1611,20 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     setBulkCharText({});
     setShowTopBulkWorldBox(false);
     setTopBulkWorldText('');
+    try {
+      const selRaw = localStorage.getItem(getVarSelStorageKey(norm.id, norm.currentChapter));
+      if (selRaw) {
+        const parsed = JSON.parse(selRaw) as { ids?: string[]; titles?: string[] };
+        setSelectedVarIds(Array.isArray(parsed.ids) ? parsed.ids.filter((x) => typeof x === 'string') : []);
+        setSelectedVarTitles(Array.isArray(parsed.titles) ? parsed.titles.filter((x) => typeof x === 'string') : []);
+      } else {
+        setSelectedVarIds([]);
+        setSelectedVarTitles([]);
+      }
+    } catch {
+      setSelectedVarIds([]);
+      setSelectedVarTitles([]);
+    }
     setCopiedNovel(false);
     lastAutoSaveFingerprintRef.current = JSON.stringify(norm);
   };
@@ -2818,6 +3075,9 @@ const handleGenerateOutline = async (
     const archived = nextArchive[clamped];
     const outlineItem = outlineList.find((o) => o.chapter === clamped);
 
+    if (clamped !== currentChapter) {
+      clearVarSelectionForChapter(activeProjectId, clamped);
+    }
     setCurrentChapter(clamped);
     setTtsAudioUrl(chapterTtsMap[clamped]?.audioDataUrl || '');
     setTtsNotice('');
@@ -3012,7 +3272,7 @@ const handleGenerateNovel = async (
             .join('\n')
         : '';
 
-      const cleanedIfEvent = ifVariable.trim();
+      const cleanedIfEvent = buildSelectedVariablesPrompt() || ifVariable.trim();
 
       const data = await requestApi(
         'NOVEL',
@@ -3045,6 +3305,9 @@ const handleGenerateNovel = async (
 
       const fullText = `${chapterHeader}\n\n${cleanedBody}`;
 
+      if (targetChapter !== currentChapter) {
+        clearVarSelectionForChapter(activeProjectId, targetChapter);
+      }
       setCurrentChapter(targetChapter);
       setChapterVersion(nextVer);
       setNovelContent(fullText);
@@ -4476,23 +4739,80 @@ const handleGenerateNovel = async (
               )}
             </div>
 
-            <div className="space-y-1 text-xs">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-950 border border-cyan-900/60 rounded-lg p-3 space-y-2 text-xs"
+            >
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className="text-slate-400">
-                  원포인트 시나리오 변경 (제{currentChapter}장 반영)
-                </label>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-cyan-300">
+                    🧩 가변요소 (제{currentChapter}장 반영)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenVarRepo()}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-[11px] font-bold transition"
+                  >
+                    가변요소 저장소
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenVarApply()}
+                    className="px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold transition"
+                  >
+                    가변요소 적용
+                  </button>
+                </div>
                 {currentOutline && (
-                  <span className="text-[11px] text-cyan-300 truncate max-w-md">
+                  <span className="text-[11px] text-slate-400 truncate max-w-md">
                     목차: {currentOutline.title} — {currentOutline.summary}
                   </span>
                 )}
               </div>
-              <input
-                value={ifVariable}
-                onChange={(e) => setIfVariable(e.target.value)}
-                placeholder={ONE_POINT_PLACEHOLDER}
-                className="w-full bg-slate-950 border border-slate-800 rounded p-2 text-slate-200 placeholder:text-slate-600"
-              />
+              {selectedVarIds.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  선택된 가변요소가 없습니다. [가변요소 적용]에서 원석 메모를 중복 선택해 이번 장에 반영할 수 있습니다.
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedVarIds.map((vid, idx) => {
+                    const labelTitle =
+                      variableNotes.find((n) => n.id === vid)?.title ||
+                      selectedVarTitles[idx] ||
+                      '가변요소';
+                    return (
+                      <span
+                        key={vid}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/60 bg-cyan-950/60 px-2.5 py-1 text-[11px] font-semibold text-cyan-200"
+                      >
+                        <span>{labelTitle}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIds = selectedVarIds.filter((id) => id !== vid);
+                            const nextTitles = nextIds
+                              .map((id) => variableNotes.find((n) => n.id === id)?.title || '')
+                              .filter(Boolean);
+                            setSelectedVarIds(nextIds);
+                            setSelectedVarTitles(nextTitles);
+                            persistVarSelection(activeProjectId, currentChapter, nextIds, nextTitles);
+                          }}
+                          className="text-cyan-300 hover:text-white font-bold"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => clearVarSelectionForChapter(activeProjectId, currentChapter)}
+                    className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-rose-300 underline"
+                  >
+                    전체 해제
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -5663,6 +5983,224 @@ const handleGenerateNovel = async (
           </div>
         </div>
       )}
+      {isVarRepoModalOpen && (
+        <div
+          onClick={() => setIsVarRepoModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-3 rounded-xl border border-cyan-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div>
+                <h3 className="text-base font-bold text-cyan-300">🗂️ 가변요소 저장소 (순수 원석 메모)</h3>
+                <p className="text-[11px] text-slate-400">
+                  {driveConnected
+                    ? '저자 본인 계정의 보안 DB(D1)에 작성·수정 시각과 함께 격리 저장됩니다.'
+                    : '현재 비로그인 상태라 브라우저 로컬에 임시 저장됩니다. 로그인 시 계정에 영구 보관됩니다.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsVarRepoModalOpen(false)}
+                className="text-sm font-bold text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
+              <input
+                type="text"
+                value={varTitleInput}
+                onChange={(e) => setVarTitleInput(e.target.value)}
+                placeholder="제목 (예: 비 오는 골목의 배신 장면)"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white placeholder:text-slate-500"
+              />
+              <textarea
+                rows={3}
+                value={varContentInput}
+                onChange={(e) => setVarContentInput(e.target.value)}
+                placeholder="내용 (장면, 반전, 대사, 설정 메모 등 자유롭게 입력)"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-emerald-300">{varsNotice}</span>
+                <div className="flex items-center gap-1.5">
+                  {editingVarId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingVarId(null);
+                        setVarTitleInput('');
+                        setVarContentInput('');
+                      }}
+                      className="rounded bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-slate-200"
+                    >
+                      수정 취소
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isVarSaving}
+                    onClick={() => void handleSaveVariableNote()}
+                    className="rounded bg-cyan-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
+                  >
+                    {isVarSaving ? '저장 중...' : editingVarId ? '수정 저장' : '신규 저장'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
+              {isVarsLoading ? (
+                <div className="py-6 text-center text-slate-400">불러오는 중...</div>
+              ) : variableNotes.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-800 py-8 text-center text-slate-400">
+                  저장된 가변요소가 없습니다. 위에서 첫 원석 메모를 작성해 보세요.
+                </div>
+              ) : (
+                variableNotes.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-bold text-slate-100">{item.title}</div>
+                      <div className="text-[10px] text-slate-500">
+                        수정: {String(item.updatedAt || item.createdAt || '').slice(0, 16)}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingVarId(item.id);
+                          setVarTitleInput(item.title);
+                          setVarContentInput(item.content);
+                          setVarsNotice('');
+                        }}
+                        className="rounded bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-slate-700"
+                      >
+                        수정
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteVariableNote(item.id, item.title)}
+                        className="rounded bg-rose-950 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900"
+                      >
+                        삭제
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-800 pt-2">
+              {variableNotes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsVarRepoModalOpen(false);
+                    setIsVarApplyModalOpen(true);
+                  }}
+                  className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-500"
+                >
+                  가변요소 적용하러 가기
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsVarRepoModalOpen(false)}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isVarApplyModalOpen && (
+        <div
+          onClick={() => setIsVarApplyModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-lg flex-col gap-3 rounded-xl border border-cyan-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div>
+                <h3 className="text-base font-bold text-cyan-300">🧩 제{currentChapter}장 가변요소 적용 (중복 선택 가능)</h3>
+                <p className="text-[11px] text-slate-400">
+                  선택한 가변요소의 제목과 내용이 이번 장 소설 생성 프롬프트에 그대로 반영됩니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsVarApplyModalOpen(false)}
+                className="text-sm font-bold text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
+              {variableNotes.map((item) => {
+                const checked = selectedVarIds.includes(item.id);
+                return (
+                  <label
+                    key={item.id}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition ${
+                      checked
+                        ? 'border-cyan-400 bg-cyan-950/40'
+                        : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => handleToggleSelectVar(item)}
+                      className="mt-0.5 h-4 w-4 accent-cyan-500 shrink-0 cursor-pointer"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-bold text-white">{item.title}</div>
+                      <div className="line-clamp-2 text-[11px] text-slate-400">{item.content}</div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-slate-800 pt-2 text-xs">
+              <span className="font-semibold text-cyan-200">선택됨: {selectedVarIds.length}개</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsVarApplyModalOpen(false);
+                    setIsVarRepoModalOpen(true);
+                  }}
+                  className="rounded-lg bg-slate-800 px-3 py-2 font-semibold text-slate-200"
+                >
+                  저장소 관리
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsVarApplyModalOpen(false)}
+                  className="rounded-lg bg-cyan-600 px-4 py-2 font-bold text-white hover:bg-cyan-500"
+                >
+                  적용 완료
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <EnsChargeModal
         isOpen={isEnsChargeOpen}
         onClose={() => setIsEnsChargeOpen(false)}
