@@ -56,7 +56,7 @@ export default function NoahShopAdminModal({
   const [items, setItems] = useState<AdminShopItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'VOICE' | 'RECENT_LOG' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'RECENT_LOG' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
   const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
@@ -409,11 +409,8 @@ export default function NoahShopAdminModal({
   const recentLogCount = items.filter(
     (it) => it.revision_status === 'AUTHOR_DELETED' || it.revision_status === 'AUTO_REPLACED',
   ).length;
-  const voiceItemCount = items.filter((it) => it.category === 'novelVoice').length;
-
   const filteredItems = items.filter((item) => {
     if (statusFilter === 'ALL') return true;
-    if (statusFilter === 'VOICE') return item.category === 'novelVoice';
     if (statusFilter === 'RECENT_LOG') {
       return item.revision_status === 'AUTHOR_DELETED' || item.revision_status === 'AUTO_REPLACED';
     }
@@ -449,7 +446,6 @@ export default function NoahShopAdminModal({
             {([
               { id: 'ALL', label: '전체' },
               { id: 'APPROVED', label: '출판중' },
-              { id: 'VOICE', label: `보이스북(${voiceItemCount})` },
               { id: 'RECENT_LOG', label: `최근 삭제·교체(${recentLogCount})` },
               { id: 'REVISION', label: '교체검토' },
               { id: 'HIDDEN', label: '임시창고' },
