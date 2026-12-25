@@ -1970,10 +1970,7 @@ export function StoryboardPanel({
         if (!res.ok || cancelled) return;
         const exact =
           list.find((it) => Number(it.chapterNo) === chNum && String(it.title || '').includes(projectTitle)) ||
-          list.find((it) => Number(it.chapterNo) === chNum) ||
-          list.find((it) => { const t = String(it.title || ''); return t.includes(`제${chNum}장`) || t.includes(`${chNum}장`) || t.includes(`${chNum}화`); }) ||
-          list.find((it) => Number((it as Record<string, unknown>).webtoonCutCount ?? (it as Record<string, unknown>).cutCount ?? 0) > 0) ||
-          list[0];
+          list.find((it) => { const t = String(it.title || ''); return t.includes(projectTitle) && (t.includes(`제${chNum}장`) || t.includes(`${chNum}장`) || t.includes(`${chNum}화`)); });
         const id = String(exact?.id ?? '');
         if (!id) {
           if (!cancelled) {
