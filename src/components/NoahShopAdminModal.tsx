@@ -38,7 +38,7 @@ export default function NoahShopAdminModal({
   const [items, setItems] = useState<AdminShopItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
 
@@ -220,7 +220,7 @@ export default function NoahShopAdminModal({
   };
 
   const handlePurgeOrphanVoice = async () => {
-    if (!window.confirm('미채택·비승인 상태의 보이스북(novelVoice) 불용조각과 반려/완료된 미채택 스냅샷을 일괄 정리하시겠습니까?')) {
+    if (!window.confirm('미채택·비승인 상태의 보이스북(novelVoice) 행과 반려/완료된 미채택 스냅샷을 일괄 정리하시겠습니까?')) {
       return;
     }
     const res = await fetch('/api/shop', {
@@ -280,6 +280,9 @@ export default function NoahShopAdminModal({
 
   const filteredItems = items.filter((item) => {
     if (statusFilter === 'ALL') return true;
+    if (statusFilter === 'REVISION') {
+      return item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED' || item.revision_status === 'REJECTED';
+    }
     return item.status === statusFilter;
   });
 
@@ -309,6 +312,7 @@ export default function NoahShopAdminModal({
             {([
               { id: 'ALL', label: '전체' },
               { id: 'APPROVED', label: '출판중' },
+              { id: 'REVISION', label: '교체검토' },
               { id: 'HIDDEN', label: '임시창고' },
               { id: 'BANNED', label: '차단' },
             ] as const).map((tab) => (
