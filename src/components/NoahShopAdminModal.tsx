@@ -62,6 +62,7 @@ export default function NoahShopAdminModal({
   const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [cleaningAll, setCleaningAll] = useState(false);
+  const [d1Plan, setD1Plan] = useState<'FREE' | 'PAID'>('FREE');
 
   const loadStorageStats = async () => {
     setStatsLoading(true);
@@ -153,7 +154,11 @@ export default function NoahShopAdminModal({
     setLoading(true);
     void loadStorageStats();
     try {
-      const res = await fetch('/api/shop?mode=ADMIN', { cache: 'no-store', credentials: 'include' });
+      const res = await fetch('/api/shop?mode=ADMIN', {
+        cache: 'no-store',
+        credentials: 'include',
+        headers: { 'x-chairman-passcode': passcode },
+      });
       const json = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         items?: AdminShopItem[];
@@ -507,46 +512,107 @@ export default function NoahShopAdminModal({
               </button>
             </div>
           </div>
-          {storageStats && (
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
-                <div className="text-[10px] text-slate-400">오디오 조각</div>
-                <div className="font-mono font-bold text-indigo-200">
-                  {storageStats.audioChunks.totalRows}건 · {toIntKb(storageStats.audioChunks.totalBytes + storageStats.inlineAudioBytes)}
+          {storageStats && (() => {
+            const capBytes = d1Plan === 'FREE' ? 500 * 1024 * 1024 : 10 * 1024 * 1024 * 1024;
+            const capLabel = d1Plan === 'FREE' ? '500MB (512,000KB)' : '10GB (10,485,760KB)';
+            const audioBytes = storageStats.audioChunks.totalBytes + storageStats.inlineAudioBytes;
+            const webtoonBytes = storageStats.webtoonCuts.totalBytes;
+            const coverBytes = storageStats.covers.totalBytes + storageStats.coverCandidates.totalBytes;
+            const snapBytes = storageStats.snapshotBytes;
+            const usedBytes = audioBytes + webtoonBytes + coverBytes + snapBytes;
+            const remainBytes = Math.max(0, capBytes - usedBytes);
+            const usedPct = Math.min(100, Math.trunc((usedBytes * 100) / capBytes));
+            const remainPct = Math.max(0, 100 - usedPct);
+            const r = 52;
+            const circ = 2 * Math.PI * r;
+            const segs = [
+              { key: 'audio', label: '오디오(음성)', bytes: audioBytes, color: '#818cf8', dotCls: 'bg-indigo-400', meta: `${storageStats.audioChunks.totalRows}조각 · 고아 ${storageStats.audioChunks.orphanRows}` },
+              { key: 'webtoon', label: '웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 고아 ${storageStats.webtoonCuts.orphanRows}` },
+              { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows}` },
+              { key: 'snap', label: '미채택 스냅샷', bytes: snapBytes, color: '#f87171', dotCls: 'bg-rose-400', meta: `${storageStats.staleSnapshots}건 · 구보이스 ${storageStats.orphanVoiceItems}` },
+            ];
+            let offsetAccum = 0;
+            return (
+              <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
+                <div className="flex flex-col items-center gap-1.5 shrink-0">
+                  <div className="relative h-36 w-36">
+                    <svg viewBox="0 0 130 130" className="h-full w-full -rotate-90">
+                      <circle cx="65" cy="65" r={r} fill="none" stroke="#1e293b" strokeWidth="16" />
+                      {segs.map((s) => {
+                        if (s.bytes <= 0) return null;
+                        const rawLen = (s.bytes / capBytes) * circ;
+                        const segLen = Math.min(circ - offsetAccum, Math.max(2, rawLen));
+                        const curOffset = offsetAccum;
+                        offsetAccum += segLen;
+                        return (
+                          <circle
+                            key={s.key}
+                            cx="65"
+                            cy="65"
+                            r={r}
+                            fill="none"
+                            stroke={s.color}
+                            strokeWidth="16"
+                            strokeDasharray={`${segLen} ${circ}`}
+                            strokeDashoffset={-curOffset}
+                          />
+                        );
+                      })}
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-[9px] text-slate-400">전체 100%</span>
+                      <span className="font-mono text-lg font-extrabold leading-tight text-white">사용 {usedPct}%</span>
+                      <span className="text-[10px] font-bold text-emerald-300">잔여 {remainPct}%</span>
+                    </div>
+                  </div>
+                  <div className="inline-flex rounded border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setD1Plan('FREE')}
+                      className={`rounded px-2 py-0.5 font-bold ${d1Plan === 'FREE' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+                    >
+                      무료 500MB
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setD1Plan('PAID')}
+                      className={`rounded px-2 py-0.5 font-bold ${d1Plan === 'PAID' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+                    >
+                      유료 10GB
+                    </button>
+                  </div>
                 </div>
-                <div className={`text-[10px] font-semibold ${storageStats.audioChunks.orphanRows > 0 ? 'text-rose-300' : 'text-emerald-400'}`}>
-                  고아 {storageStats.audioChunks.orphanRows}건 ({toIntKb(storageStats.audioChunks.orphanBytes)})
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="grid grid-cols-1 gap-1 rounded border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] sm:grid-cols-3">
+                    <div><span className="text-slate-400">전체(100%): </span><span className="font-mono font-bold text-white">{capLabel}</span></div>
+                    <div><span className="text-slate-400">사용({usedPct}%): </span><span className="font-mono font-bold text-amber-200">{toIntKb(usedBytes)}</span></div>
+                    <div><span className="text-slate-400">잔여({remainPct}%): </span><span className="font-mono font-bold text-emerald-300">{toIntKb(remainBytes)}</span></div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                    {segs.map((s) => {
+                      const segPct = Math.trunc((s.bytes * 100) / capBytes);
+                      const shareOfUsed = usedBytes > 0 ? Math.trunc((s.bytes * 100) / usedBytes) : 0;
+                      return (
+                        <div key={`leg-${s.key}`} className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/90 px-2.5 py-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${s.dotCls}`} />
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-slate-100">{s.label}</div>
+                              <div className="text-[10px] text-slate-400">{s.meta}</div>
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right font-mono">
+                            <div className="font-bold text-white">{toIntKb(s.bytes)}</div>
+                            <div className="text-[10px] text-slate-300">전체 {segPct}% · 사용중 {shareOfUsed}%</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
-                <div className="text-[10px] text-slate-400">웹툰 컷</div>
-                <div className="font-mono font-bold text-blue-200">
-                  {storageStats.webtoonCuts.totalRows}컷 · {toIntKb(storageStats.webtoonCuts.totalBytes)}
-                </div>
-                <div className={`text-[10px] font-semibold ${storageStats.webtoonCuts.orphanRows > 0 ? 'text-rose-300' : 'text-emerald-400'}`}>
-                  고아 {storageStats.webtoonCuts.orphanRows}컷 ({toIntKb(storageStats.webtoonCuts.orphanBytes)})
-                </div>
-              </div>
-              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
-                <div className="text-[10px] text-slate-400">표지 / 15컷 후보</div>
-                <div className="font-mono font-bold text-cyan-200">
-                  표지 {storageStats.covers.totalRows} · 후보 {storageStats.coverCandidates.totalRows}
-                </div>
-                <div className={`text-[10px] font-semibold ${storageStats.covers.orphanRows > 0 ? 'text-rose-300' : 'text-emerald-400'}`}>
-                  고아 표지 {storageStats.covers.orphanRows} · 후보 {toIntKb(storageStats.coverCandidates.totalBytes)}
-                </div>
-              </div>
-              <div className="rounded border border-slate-800 bg-slate-900/90 p-2">
-                <div className="text-[10px] text-slate-400">임시 · 구보이스 · 스냅샷</div>
-                <div className="font-mono font-bold text-amber-200">
-                  임시/차단 {storageStats.hiddenItems}건
-                </div>
-                <div className={`text-[10px] font-semibold ${storageStats.orphanVoiceItems + storageStats.staleSnapshots > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>
-                  구보이스 {storageStats.orphanVoiceItems} · 스냅샷 {storageStats.staleSnapshots}
-                </div>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
