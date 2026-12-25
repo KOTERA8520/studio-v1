@@ -35,6 +35,17 @@ interface AdminStorageStats {
   webtoonCuts: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
   covers: { totalRows: number; totalBytes: number; orphanRows: number };
   coverCandidates: { totalRows: number; totalBytes: number };
+  vault?: { vaultCount: number; sheetRows: number; orphanSheets: number; wsCount: number; cutRows: number; totalBytes: number };
+}
+
+interface AdminVaultItem {
+  authorEmail: string;
+  projectTitle: string;
+  updatedAt: string;
+  sheetCount: number;
+  chapterCount: number;
+  cutCount: number;
+  totalBytes: number;
 }
 
 function toIntKb(bytes: number): string {
@@ -56,7 +67,8 @@ export default function NoahShopAdminModal({
   const [items, setItems] = useState<AdminShopItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'RECENT_LOG' | 'HIDDEN' | 'BANNED' | 'REVISION'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'RECENT_LOG' | 'HIDDEN' | 'BANNED' | 'REVISION' | 'VAULT'>('ALL');
+  const [vaultItems, setVaultItems] = useState<AdminVaultItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
   const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
@@ -66,21 +78,53 @@ export default function NoahShopAdminModal({
   const loadStorageStats = async () => {
     setStatsLoading(true);
     try {
-      const res = await fetch('/api/shop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ action: 'ADMIN_STORAGE_STATS', passcode }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; stats?: AdminStorageStats };
-      if (res.ok && json.success && json.stats) {
+      const [statsRes, vaultRes] = await Promise.all([
+        fetch('/api/shop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ action: 'ADMIN_STORAGE_STATS', passcode }),
+        }),
+        fetch('/api/shop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ action: 'ADMIN_VAULT_LIST', passcode }),
+        }),
+      ]);
+      const json = (await statsRes.json().catch(() => ({}))) as { success?: boolean; stats?: AdminStorageStats };
+      if (statsRes.ok && json.success && json.stats) {
         setStorageStats(json.stats);
+      }
+      const vJson = (await vaultRes.json().catch(() => ({}))) as { success?: boolean; vaults?: AdminVaultItem[] };
+      if (vaultRes.ok && vJson.success && Array.isArray(vJson.vaults)) {
+        setVaultItems(vJson.vaults);
       }
     } catch {
       // ignore
     } finally {
       setStatsLoading(false);
     }
+  };
+
+  const handleDeleteVault = async (authorEmail: string, projectTitle: string) => {
+    if (!window.confirm(`[${projectTitle}] (${authorEmail})의 작업실 캐릭터·웹툰 클라우드 금고를 DB에서 삭제하시겠습니까?`)) {
+      return;
+    }
+    setNotice('');
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ action: 'ADMIN_VAULT_DELETE', authorEmail, projectTitle, passcode }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!res.ok || !json.success) {
+      setNotice(json.error || '작업실 금고 삭제 실패');
+      return;
+    }
+    setNotice(`✓ [${projectTitle}] 작업실 금고 삭제 완료`);
+    void loadStorageStats();
   };
 
   const handlePurgeAllOrphans = async () => {
@@ -450,6 +494,7 @@ export default function NoahShopAdminModal({
               { id: 'REVISION', label: '교체검토' },
               { id: 'HIDDEN', label: '임시창고' },
               { id: 'BANNED', label: '차단' },
+              { id: 'VAULT', label: `작업실 금고(${vaultItems.length})` },
             ] as const).map((tab) => (
               <button
                 key={tab.id}
@@ -545,7 +590,8 @@ export default function NoahShopAdminModal({
             const webtoonBytes = storageStats.webtoonCuts.totalBytes;
             const coverBytes = storageStats.covers.totalBytes + storageStats.coverCandidates.totalBytes;
             const snapBytes = storageStats.snapshotBytes;
-            const usedBytes = audioBytes + webtoonBytes + coverBytes + snapBytes;
+            const vaultBytes = storageStats.vault?.totalBytes || 0;
+            const usedBytes = audioBytes + webtoonBytes + coverBytes + snapBytes + vaultBytes;
             const remainBytes = Math.max(0, capBytes - usedBytes);
             const usedPct = Math.min(100, Math.trunc((usedBytes * 100) / capBytes));
             const remainPct = Math.max(0, 100 - usedPct);
@@ -553,7 +599,8 @@ export default function NoahShopAdminModal({
             const circ = 2 * Math.PI * r;
             const segs = [
               { key: 'audio', label: '오디오(음성)', bytes: audioBytes, color: '#818cf8', dotCls: 'bg-indigo-400', meta: `${storageStats.audioChunks.totalRows}조각 · 고아 ${storageStats.audioChunks.orphanRows}` },
-              { key: 'webtoon', label: '웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 고아 ${storageStats.webtoonCuts.orphanRows}` },
+              { key: 'webtoon', label: '상점 웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 고아 ${storageStats.webtoonCuts.orphanRows}` },
+              { key: 'vault', label: '작업실 금고(시트·컷)', bytes: vaultBytes, color: '#34d399', dotCls: 'bg-emerald-400', meta: `시트 ${storageStats.vault?.sheetRows || 0} · 컷 ${storageStats.vault?.cutRows || 0}` },
               { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows}` },
               { key: 'snap', label: '미채택 스냅샷', bytes: snapBytes, color: '#f87171', dotCls: 'bg-rose-400', meta: `${storageStats.staleSnapshots}건 · 구보이스 ${storageStats.orphanVoiceItems}` },
             ];
@@ -628,7 +675,33 @@ export default function NoahShopAdminModal({
         {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
 
         <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
-          {loading ? (
+          {statusFilter === 'VAULT' ? (
+            vaultItems.length === 0 ? (
+              <div className="py-10 text-center text-slate-400">클라우드 금고에 저장된 작업실 캐릭터·웹툰 데이터가 없습니다.</div>
+            ) : (
+              vaultItems.map((v) => (
+                <div
+                  key={`${v.authorEmail}::${v.projectTitle}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-800/60 bg-slate-950 p-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="truncate font-bold text-emerald-200">{v.projectTitle}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {v.authorEmail} · 캐릭터 시트 {v.sheetCount}장 · 작업장 {v.chapterCount}개 · 웹툰 컷 {v.cutCount}컷 ·{' '}
+                      <span className="font-mono font-bold text-white">{toIntKb(v.totalBytes)}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteVault(v.authorEmail, v.projectTitle)}
+                    className="rounded border border-rose-700 bg-rose-950 px-2.5 py-1 font-bold text-rose-200 hover:bg-rose-900"
+                  >
+                    🗑️ 금고 삭제
+                  </button>
+                </div>
+              ))
+            )
+          ) : loading ? (
             <div className="py-10 text-center text-slate-400">조회 중...</div>
           ) : items.length === 0 ? (
             <div className="py-10 text-center text-slate-400">출판된 작품이 없습니다.</div>
@@ -781,7 +854,7 @@ export default function NoahShopAdminModal({
                 </div>
               </div>
             ))
-          )}
+          ))}
         </div>
       </div>
     </div>
