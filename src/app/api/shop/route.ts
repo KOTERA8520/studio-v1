@@ -296,6 +296,182 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim().toUpperCase();
 
+    if (action === 'ADMIN_STORAGE_STATS') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      await ensureAudioChunksTable(db);
+      await ensureWebtoonCutsTable(db);
+      await ensureCoverTables(db);
+
+      const itemStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_count,
+                  SUM(CASE WHEN status IN ('HIDDEN', 'BANNED') THEN 1 ELSE 0 END) AS hidden_count,
+                  SUM(CASE WHEN category = 'novelVoice' AND status != 'APPROVED' AND COALESCE(revision_status, 'NONE') != 'PENDING' THEN 1 ELSE 0 END) AS orphan_voice_count,
+                  SUM(CASE WHEN archive_snapshot IS NOT NULL AND COALESCE(revision_status, 'NONE') IN ('REJECTED', 'APPROVED', 'NONE') THEN 1 ELSE 0 END) AS stale_snapshot_count,
+                  COALESCE(SUM(CASE WHEN audio_base64 IS NOT NULL AND audio_base64 != 'CHUNKED' THEN LENGTH(audio_base64) ELSE 0 END), 0) AS inline_audio_bytes,
+                  COALESCE(SUM(LENGTH(archive_snapshot)), 0) AS snapshot_bytes
+           FROM shop_items`,
+        )
+        .first<{
+          total_count: number;
+          hidden_count: number;
+          orphan_voice_count: number;
+          stale_snapshot_count: number;
+          inline_audio_bytes: number;
+          snapshot_bytes: number;
+        }>();
+
+      const audioStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_rows,
+                  COALESCE(SUM(LENGTH(data)), 0) AS total_bytes,
+                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN 1 ELSE 0 END) AS orphan_rows,
+                  COALESCE(SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN LENGTH(data) ELSE 0 END), 0) AS orphan_bytes
+           FROM shop_audio_chunks`,
+        )
+        .first<{ total_rows: number; total_bytes: number; orphan_rows: number; orphan_bytes: number }>();
+
+      const webtoonStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_rows,
+                  COALESCE(SUM(LENGTH(image_data)), 0) AS total_bytes,
+                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN 1 ELSE 0 END) AS orphan_rows,
+                  COALESCE(SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN LENGTH(image_data) ELSE 0 END), 0) AS orphan_bytes
+           FROM shop_webtoon_cuts`,
+        )
+        .first<{ total_rows: number; total_bytes: number; orphan_rows: number; orphan_bytes: number }>();
+
+      const coverStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_rows,
+                  COALESCE(SUM(LENGTH(cover_image)), 0) AS total_bytes,
+                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN 1 ELSE 0 END) AS orphan_rows
+           FROM shop_item_covers`,
+        )
+        .first<{ total_rows: number; total_bytes: number; orphan_rows: number }>();
+
+      const candStats = await db
+        .prepare(
+          `SELECT COUNT(*) AS total_rows,
+                  COALESCE(SUM(LENGTH(image_data)), 0) AS total_bytes
+           FROM shop_cover_candidates`,
+        )
+        .first<{ total_rows: number; total_bytes: number }>();
+
+      return NextResponse.json(
+        {
+          success: true,
+          stats: {
+            totalItems: Number(itemStats?.total_count || 0),
+            hiddenItems: Number(itemStats?.hidden_count || 0),
+            orphanVoiceItems: Number(itemStats?.orphan_voice_count || 0),
+            staleSnapshots: Number(itemStats?.stale_snapshot_count || 0),
+            inlineAudioBytes: Number(itemStats?.inline_audio_bytes || 0),
+            snapshotBytes: Number(itemStats?.snapshot_bytes || 0),
+            audioChunks: {
+              totalRows: Number(audioStats?.total_rows || 0),
+              totalBytes: Number(audioStats?.total_bytes || 0),
+              orphanRows: Number(audioStats?.orphan_rows || 0),
+              orphanBytes: Number(audioStats?.orphan_bytes || 0),
+            },
+            webtoonCuts: {
+              totalRows: Number(webtoonStats?.total_rows || 0),
+              totalBytes: Number(webtoonStats?.total_bytes || 0),
+              orphanRows: Number(webtoonStats?.orphan_rows || 0),
+              orphanBytes: Number(webtoonStats?.orphan_bytes || 0),
+            },
+            covers: {
+              totalRows: Number(coverStats?.total_rows || 0),
+              totalBytes: Number(coverStats?.total_bytes || 0),
+              orphanRows: Number(coverStats?.orphan_rows || 0),
+            },
+            coverCandidates: {
+              totalRows: Number(candStats?.total_rows || 0),
+              totalBytes: Number(candStats?.total_bytes || 0),
+            },
+          },
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'ADMIN_PURGE_ORPHAN_ALL') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      await ensureAudioChunksTable(db);
+      await ensureWebtoonCutsTable(db);
+      await ensureCoverTables(db);
+
+      const dAudio = await db
+        .prepare(`DELETE FROM shop_audio_chunks WHERE item_id NOT IN (SELECT id FROM shop_items)`)
+        .run();
+      const dWebtoon = await db
+        .prepare(`DELETE FROM shop_webtoon_cuts WHERE item_id NOT IN (SELECT id FROM shop_items)`)
+        .run();
+      const dCovers = await db
+        .prepare(`DELETE FROM shop_item_covers WHERE item_id NOT IN (SELECT id FROM shop_items)`)
+        .run();
+      const dVoice = await db
+        .prepare(
+          `DELETE FROM shop_items WHERE category = 'novelVoice' AND status != 'APPROVED' AND COALESCE(revision_status, 'NONE') != 'PENDING'`,
+        )
+        .run();
+      const dSnap = await db
+        .prepare(
+          `UPDATE shop_items SET archive_snapshot = NULL, updated_at = datetime('now') WHERE archive_snapshot IS NOT NULL AND COALESCE(revision_status, 'NONE') IN ('REJECTED', 'APPROVED', 'NONE')`,
+        )
+        .run();
+      let deletedCandRows = 0;
+      if (body.purgeUnusedCoverCandidates === true) {
+        const dCand = await db
+          .prepare(
+            `DELETE FROM shop_cover_candidates WHERE NOT EXISTS (SELECT 1 FROM shop_items s WHERE s.author_email = shop_cover_candidates.author_email AND s.chapter_no = shop_cover_candidates.chapter_no AND (s.title = shop_cover_candidates.project_title OR s.title = shop_cover_candidates.project_title || ' (제' || shop_cover_candidates.chapter_no || '장)'))`,
+          )
+          .run();
+        deletedCandRows = Number(dCand?.meta?.changes || 0);
+      }
+      return NextResponse.json({
+        success: true,
+        deletedAudioChunks: Number(dAudio?.meta?.changes || 0),
+        deletedWebtoonCuts: Number(dWebtoon?.meta?.changes || 0),
+        deletedCovers: Number(dCovers?.meta?.changes || 0),
+        deletedOrphanVoices: Number(dVoice?.meta?.changes || 0),
+        clearedSnapshots: Number(dSnap?.meta?.changes || 0),
+        deletedCandRows,
+      });
+    }
+
+    if (action === 'ADMIN_PURGE_HIDDEN_ALL') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      await ensureAudioChunksTable(db);
+      await ensureWebtoonCutsTable(db);
+      await ensureCoverTables(db);
+      const hiddenRows = await db
+        .prepare(`SELECT id FROM shop_items WHERE status IN ('HIDDEN', 'BANNED')`)
+        .all<{ id: string }>();
+      let deletedCount = 0;
+      for (const r of hiddenRows.results || []) {
+        await db.prepare(`DELETE FROM shop_items WHERE id = ?`).bind(r.id).run();
+        await deleteShopAudioChunks(db, r.id);
+        await deleteShopWebtoonCuts(db, r.id);
+        try {
+          await db.prepare(`DELETE FROM shop_item_covers WHERE item_id = ?`).bind(r.id).run();
+        } catch {
+          // ignore
+        }
+        deletedCount += 1;
+      }
+      return NextResponse.json({ success: true, deletedCount });
+    }
+
     if (
       action === 'ADMIN_APPROVE' ||
       action === 'ADMIN_REJECT' ||
@@ -365,6 +541,15 @@ export async function POST(req: NextRequest) {
             .prepare(`DELETE FROM shop_items WHERE id = ? AND status IN ('HIDDEN', 'BANNED')`)
             .bind(id)
             .run();
+          if (Number(res?.meta?.changes || 0) > 0) {
+            await deleteShopAudioChunks(db, id);
+            await deleteShopWebtoonCuts(db, id);
+            try {
+              await db.prepare(`DELETE FROM shop_item_covers WHERE item_id = ?`).bind(id).run();
+            } catch {
+              // ignore
+            }
+          }
           deletedCount += Number(res?.meta?.changes || 0);
         }
         return NextResponse.json({ success: true, deletedCount, status: 'PURGED' });
