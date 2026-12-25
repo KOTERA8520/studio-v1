@@ -675,16 +675,28 @@ export default function PublishingShopPage() {
                   저자: {selectedItem.author_name} · 열람가: {selectedItem.price_ens.toLocaleString()}엔스 (저자 50% 자동 적립)
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedItem(null);
-                  setUnlocked(null);
-                }}
-                className="text-sm font-bold text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {(selectedItem.author_email === loggedInEmail || isChairman) &&
+                  (selectedItem.category === 'novel' || selectedItem.category === 'webtoon') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenCoverPicker(selectedItem)}
+                      className="rounded-lg bg-cyan-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-cyan-500"
+                    >
+                      🖼️ 표지 변경
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedItem(null);
+                    setUnlocked(null);
+                  }}
+                  className="text-sm font-bold text-slate-400 hover:text-white"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
             {!unlocked ? (
@@ -872,7 +884,7 @@ export default function PublishingShopPage() {
       {coverModalItem && (
         <div
           onClick={() => setCoverModalItem(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
