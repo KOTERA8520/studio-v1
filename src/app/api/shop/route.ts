@@ -202,7 +202,7 @@ export async function GET(req: NextRequest) {
       }
       const res = await db
         .prepare(
-          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(revision_status, 'NONE') AS revision_status, COALESCE(cancel_reason, '') AS cancel_reason, COALESCE(admin_reason, '') AS admin_reason, COALESCE(resubmit_note, '') AS resubmit_note, COALESCE(pending_ens, 0) AS pending_ens, COALESCE(refunded_at, '') AS refunded_at, COALESCE(LENGTH(audio_base64), 0) AS audio_bytes, CASE WHEN archive_snapshot LIKE '%"audio_base64":"data:%' OR archive_snapshot LIKE '%"audio_base64":"%base64,%' THEN 1 ELSE 0 END AS has_snapshot_audio, created_at, updated_at FROM shop_items ORDER BY CASE WHEN revision_status IN ('PENDING', 'RESUBMITTED') THEN 0 WHEN status = 'CANCEL_REQUESTED' THEN 1 ELSE 2 END, created_at DESC LIMIT 100`,
+          `SELECT id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, status, COALESCE(revision, 1) AS revision, COALESCE(revision_status, 'NONE') AS revision_status, COALESCE(cancel_reason, '') AS cancel_reason, COALESCE(admin_reason, '') AS admin_reason, COALESCE(resubmit_note, '') AS resubmit_note, COALESCE(pending_ens, 0) AS pending_ens, COALESCE(refunded_at, '') AS refunded_at, COALESCE(LENGTH(audio_base64), 0) AS audio_bytes, CASE WHEN archive_snapshot LIKE '%"audio_base64":"data:%' OR archive_snapshot LIKE '%"audio_base64":"%base64,%' THEN 1 ELSE 0 END AS has_snapshot_audio, created_at, updated_at FROM shop_items ORDER BY CASE WHEN revision_status IN ('AUTHOR_DELETED', 'AUTO_REPLACED', 'PENDING', 'RESUBMITTED') THEN 0 WHEN status = 'CANCEL_REQUESTED' THEN 1 ELSE 2 END, updated_at DESC, created_at DESC LIMIT 150`,
         )
         .all<ShopItemRow>();
       return NextResponse.json(
@@ -470,6 +470,22 @@ export async function POST(req: NextRequest) {
         deletedCount += 1;
       }
       return NextResponse.json({ success: true, deletedCount });
+    }
+
+    if (action === 'ADMIN_ACK_LOG') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      const targetItemId = String(body.itemId || '').trim();
+      if (!targetItemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      await db
+        .prepare(`UPDATE shop_items SET revision_status = 'ACKED', updated_at = datetime('now') WHERE id = ?`)
+        .bind(targetItemId)
+        .run();
+      return NextResponse.json({ success: true, itemId: targetItemId, revisionStatus: 'ACKED' });
     }
 
     if (
@@ -1145,6 +1161,36 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === 'AUTHOR_DELETE') {
+      const itemId = String(body.itemId || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 200);
+      if (!itemId || reason.length < 2) {
+        return NextResponse.json({ success: false, error: '삭제 사유를 2자 이상 입력해 주세요.' }, { status: 400 });
+      }
+      const existing = await db
+        .prepare(`SELECT id, author_email, title FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; author_email: string; title: string }>();
+      if (!existing) {
+        return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      if (existing.author_email !== userSession.email) {
+        return NextResponse.json({ success: false, error: '작성자 본인만 출판물을 삭제할 수 있습니다.' }, { status: 403 });
+      }
+      await db
+        .prepare(
+          `UPDATE shop_items SET status = 'HIDDEN', revision_status = 'AUTHOR_DELETED', cancel_reason = ?, updated_at = datetime('now') WHERE id = ?`,
+        )
+        .bind(`[저자삭제] ${reason}`, itemId)
+        .run();
+      return NextResponse.json({
+        success: true,
+        itemId,
+        status: 'HIDDEN',
+        message: '✓ 출판상점에서 즉시 삭제(제외)되었습니다. 기존 구매 독자 열람권은 보호됩니다.',
+      });
+    }
+
     if (action === 'REQUEST_CANCEL') {
       const itemId = String(body.itemId || '').trim();
       const reason = String(body.reason || '').trim().slice(0, 200);
@@ -1231,27 +1277,40 @@ export async function POST(req: NextRequest) {
         sourceVoiceItemId: sourceVoiceItemId || null,
         requestedAt: new Date().toISOString(),
       });
+      const revRow = await db
+        .prepare(`SELECT COALESCE(revision, 1) AS revision FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ revision: number }>();
+      const nextRev = Number(revRow?.revision || 1) + 1;
+      const nextContent = typeof body.contentText === 'string' && body.contentText.trim() ? body.contentText.trim() : existing.content_text;
+      const nextAudio = resolvedAudio || existing.audio_base64 || null;
+      void snapshotJson;
       await db
         .prepare(
           `UPDATE shop_items
-           SET revision_status = 'PENDING',
+           SET revision = ?,
+               content_text = ?,
+               audio_base64 = ?,
+               status = 'APPROVED',
+               revision_status = 'AUTO_REPLACED',
                cancel_reason = ?,
                resubmit_note = '',
-               pending_ens = ?,
+               pending_ens = 0,
                refunded_at = '',
-               archive_snapshot = ?,
+               archive_snapshot = NULL,
                updated_at = datetime('now')
            WHERE id = ?`,
         )
-        .bind(reason, costEns, snapshotJson, itemId)
+        .bind(nextRev, nextContent, nextAudio, `[저자교체] ${reason}`, itemId)
         .run();
       return NextResponse.json({
         success: true,
         itemId,
-        revisionStatus: 'PENDING',
-        pendingEns: costEns,
+        revision: nextRev,
+        revisionStatus: 'AUTO_REPLACED',
+        pendingEns: 0,
         mergedAudio: Boolean(resolvedAudio),
-        message: action === 'ATTACH_VOICEBOOK' ? '보이스북 병합 승인 요청이 접수되었습니다.' : '상품상자 교체 승인 요청이 접수되었습니다.',
+        message: `✓ 승인 대기 없이 즉시 v${nextRev}로 교체되었습니다! (운영진 모니터링 기록됨)`,
       });
     }
 
