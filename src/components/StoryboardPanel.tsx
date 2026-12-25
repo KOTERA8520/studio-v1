@@ -1167,6 +1167,16 @@ export function StoryboardPanel({
       setSlotErrorMap({});
       setConfirmedCutsMap({});
       setConfirmedSlotsMap({});
+      fetch('/api/storyboard/vault', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          mode: 'RESET_CHAPTER_CUTS',
+          projectTitle,
+          chapterNo: currentChapter.chapterNumber,
+        }),
+      }).catch(() => {});
       const isLive = data.source === 'groq' || data.source === 'gemini';
       setScenarioSource(isLive ? data.source! : 'fallback');
       setScenarioSourceDetail(
