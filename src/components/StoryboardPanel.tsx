@@ -2029,73 +2029,109 @@ export function StoryboardPanel({
           >
             {coverSyncing ? '표지 반영 중...' : '🖼️ 표지 15컷 상점 반영'}
           </button>
-          <button
-            type="button"
-            disabled={shopImporting}
-            onClick={async () => {
-              setShopImporting(true);
-              setStatusNote(`제${currentChapter.chapterNumber}장 출판상점 15컷 역가져오기 중...`);
-              try {
-                const res = await fetch(`/api/shop?category=webtoon&chapterNo=${currentChapter.chapterNumber}&projectTitle=${encodeURIComponent(projectTitle)}`, { cache: 'no-store', credentials: 'include' });
-                const json = (await res.json().catch(() => null)) as { items?: Array<{ id?: string; title?: string; chapterNo?: number; webtoonCuts?: Array<{ imageUrl?: string; caption?: string }>; cuts?: Array<{ imageUrl?: string; caption?: string }> }>; item?: { webtoonCuts?: Array<{ imageUrl?: string; caption?: string }>; cuts?: Array<{ imageUrl?: string; caption?: string }> } } | null;
-                const list = Array.isArray(json?.items) ? json.items : [];
-                const matched = list.find((it) => Number(it.chapterNo) === Number(currentChapter.chapterNumber) || String(it.title || '').includes(projectTitle)) || list[0] || json?.item;
-                const rawCuts = Array.isArray(matched?.webtoonCuts) ? matched.webtoonCuts : Array.isArray(matched?.cuts) ? matched.cuts : [];
-                if (rawCuts.length === 0) {
-                  setStatusNote(`제${currentChapter.chapterNumber}장 상점 상품에서 webtoonCuts를 찾지 못했습니다.`);
-                  return;
-                }
-                const scId = `shop_restore_ch${currentChapter.chapterNumber}`;
-                const nextSlotImages: Record<string, [string, string, string]> = {};
-                const nextSlotSnapshots: Record<string, [string, string, string]> = {};
-                const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
-                  const slotKey = `0-${cIdx + 1}`;
-                  const tupleImgs: [string, string, string] = ['', '', ''];
-                  const tupleSnaps: [string, string, string] = ['', '', ''];
-                  const lines: string[] = [];
-                  for (let sIdx = 0; sIdx < 3; sIdx += 1) {
-                    const entry = rawCuts[cIdx * 3 + sIdx];
-                    const imgUrl = String(entry?.imageUrl || '');
-                    const cap = String(entry?.caption || `컷 ${cIdx + 1} · ${sIdx + 1}/3`).trim();
-                    tupleImgs[sIdx] = imgUrl;
-                    tupleSnaps[sIdx] = imgUrl;
-                    lines.push(cap);
+          {selectedChapterNum <= 3 && (
+            <button
+              type="button"
+              disabled={shopImporting}
+              onClick={async () => {
+                setShopImporting(true);
+                const msgPrefix = `[상점역가져오기 · 제${selectedChapterNum}장]`;
+                setStatusNote(`${msgPrefix} 조회 중...`);
+                try {
+                  const listRes = await fetch(`/api/shop?category=webtoon&chapterNo=${selectedChapterNum}&projectTitle=${encodeURIComponent(projectTitle)}`, { cache: 'no-store', credentials: 'include' });
+                  if (!listRes.ok) {
+                    const errText = `${msgPrefix} HTTP ${listRes.status}`;                    setStatusNote(errText);
+                    window.alert(errText);
+                    return;
                   }
-                  nextSlotImages[slotKey] = tupleImgs;
-                  nextSlotSnapshots[slotKey] = tupleSnaps;
-                  return {
-                    index: cIdx + 1,
-                    visualPrompt: `restored from shop chapter ${currentChapter.chapterNumber} cut ${cIdx + 1}`,
-                    dialogue: lines[0] || '',
-                    actionDesc: '',
-                    expressionDesc: '',
-                    cameraAngle: '',
-                    sfx: '',
-                    bgmMood: '',
-                    subtitles: lines.map((text, i) => ({ id: `cut-${cIdx + 1}-sub-${i + 1}`, cutIndex: cIdx + 1, text })),
-                    subtitleText: lines.join('\n'),
-                    subtitleStyle: { fontSize: 38, color: '#ffffff', bgColor: '#090d16', bgOpacity: 0.72, strokeColor: '#000000', strokeWidth: 3, yPercent: 84, align: 'center' },
-                    imageUrl: tupleImgs[0] || '',
-                    status: tupleImgs.some(Boolean) ? 'DONE' : 'IDLE',
-                  } as StoryboardCut;
-                });
-                setScenarios([{ id: scId, title: `상점 복구 · 제${currentChapter.chapterNumber}장`, summary: `출판상점 상품에서 ${rawCuts.length}컷 역가져오기`, cuts }]);
-                setActiveScenarioIdx(0);
-                setActiveCutIdx(0);
-                setSlotImagesMap(nextSlotImages);
-                setSlotSnapshotsMap(nextSlotSnapshots);
-                setBrokenSlotMap({});
-                setStatusNote(`✓ 출판상점에서 제${currentChapter.chapterNumber}장 ${rawCuts.length}컷 역가져오기 완료!`);
-              } catch (err) {
-                setStatusNote(err instanceof Error ? `상점 역가져오기 실패: ${err.message}` : '상점 역가져오기 실패');
-              } finally {
-                setShopImporting(false);
-              }
-            }}
-            className="shrink-0 whitespace-nowrap rounded-lg border border-cyan-400/70 bg-cyan-900/80 px-3 py-1.5 text-xs font-bold text-cyan-100 hover:bg-cyan-800 disabled:opacity-40"
-          >
-            {shopImporting ? '역가져오기 중...' : '📥 상점 15컷 역가져오기'}
-          </button>
+                  const rawJson = (await listRes.json().catch(() => null)) as Record<string, unknown> | null;
+                  const list = Array.isArray(rawJson?.items) ? (rawJson.items as Array<Record<string, unknown>>) : Array.isArray(rawJson?.products) ? (rawJson.products as Array<Record<string, unknown>>) : [];
+                  const matched = list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum) && String(it.title || '').includes(projectTitle)) || list.find((it) => Number(it.chapterNo) === Number(selectedChapterNum)) || (rawJson?.item as Record<string, unknown> | undefined) || list[0];
+                  let detailObj: Record<string, unknown> | undefined = matched;
+                  const itemId = String(matched?.id ?? '');
+                  const hasInlineCuts = Array.isArray(matched?.webtoonCuts) || Array.isArray(matched?.cuts) || typeof matched?.webtoonCutsJson === 'string';
+                  if (itemId && !hasInlineCuts) {
+                    const dRes = await fetch(`/api/shop?id=${encodeURIComponent(itemId)}`, { cache: 'no-store', credentials: 'include' });
+                    if (dRes.ok) {
+                      const dJson = (await dRes.json().catch(() => null)) as Record<string, unknown> | null;
+                      detailObj = (dJson?.item as Record<string, unknown> | undefined) || dJson || matched;
+                    }
+                  }
+                  const parseCuts = (val: unknown): Array<{ imageUrl?: string; caption?: string }> => {
+                    if (Array.isArray(val)) return val as Array<{ imageUrl?: string; caption?: string }>;
+                    if (typeof val === 'string' && val.trim()) {
+                      try { const p = JSON.parse(val); return Array.isArray(p) ? p : []; } catch { return []; }
+                    }
+                    return [];
+                  };
+                  const rawCuts = (() => {
+                    const a = parseCuts(detailObj?.webtoonCuts);
+                    if (a.length > 0) return a;
+                    const b = parseCuts(detailObj?.cuts);
+                    if (b.length > 0) return b;
+                    return parseCuts(detailObj?.webtoonCutsJson);
+                  })();
+                  if (rawCuts.length === 0) {
+                    const keysHint = detailObj ? Object.keys(detailObj).join(',') : 'empty';
+                    const errText = `${msgPrefix} 15컷 데이터 없음 (keys: ${keysHint})`;
+                    setStatusNote(errText);
+                    window.alert(errText);
+                    return;
+                  }
+                  const scId = `shop_restore_ch${selectedChapterNum}`;
+                  const nextSlotImages: Record<string, [string, string, string]> = {};
+                  const nextSlotSnapshots: Record<string, [string, string, string]> = {};
+                  const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
+                    const slotKey = `0-${cIdx + 1}`;
+                    const tupleImgs: [string, string, string] = ['', '', ''];
+                    const tupleSnaps: [string, string, string] = ['', '', ''];
+                    const lines: string[] = [];
+                    for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+                      const entry = rawCuts[cIdx * 3 + sIdx];
+                      const imgUrl = String(entry?.imageUrl || (entry as { url?: string } | undefined)?.url || '');
+                      const cap = String(entry?.caption || (entry as { text?: string } | undefined)?.text || `컷 ${cIdx + 1} · ${sIdx + 1}/3`).trim();
+                      tupleImgs[sIdx] = imgUrl;
+                      tupleSnaps[sIdx] = imgUrl;
+                      lines.push(cap);
+                    }
+                    nextSlotImages[slotKey] = tupleImgs;
+                    nextSlotSnapshots[slotKey] = tupleSnaps;
+                    return {
+                      index: cIdx + 1,
+                      visualPrompt: `restored from shop chapter ${selectedChapterNum} cut ${cIdx + 1}`,
+                      dialogue: lines[0] || '',
+                      actionDesc: '',
+                      expressionDesc: '',
+                      cameraAngle: '',
+                      sfx: '',
+                      bgmMood: '',
+                      subtitles: lines.map((text, i) => ({ id: `cut-${cIdx + 1}-sub-${i + 1}`, cutIndex: cIdx + 1, text })),
+                      subtitleText: lines.join('\n'),
+                      subtitleStyle: { fontSize: 38, color: '#ffffff', bgColor: '#090d16', bgOpacity: 0.72, strokeColor: '#000000', strokeWidth: 3, yPercent: 84, align: 'center' },
+                      imageUrl: tupleImgs[0] || '',
+                      status: tupleImgs.some(Boolean) ? 'DONE' : 'IDLE',
+                    } as StoryboardCut;
+                  });
+                  setScenarios([{ id: scId, title: `상점 복구 · 제${selectedChapterNum}장`, summary: `출판상점 상품에서 ${rawCuts.length}컷 역가져오기`, cuts }]);
+                  setActiveScenarioIdx(0);
+                  setActiveCutIdx(0);
+                  setSlotImagesMap(nextSlotImages);
+                  setSlotSnapshotsMap(nextSlotSnapshots);
+                  setBrokenSlotMap({});
+                  setStatusNote(`✓ ${msgPrefix} ${rawCuts.length}컷 복원 완료!`);
+                } catch (err) {
+                  const errText = `${msgPrefix} 오류: ${err instanceof Error ? err.message : String(err)}`;
+                  setStatusNote(errText);
+                  window.alert(errText);
+                } finally {
+                  setShopImporting(false);
+                }
+              }}
+              className="shrink-0 whitespace-nowrap rounded-lg border border-cyan-400/70 bg-cyan-900/80 px-3 py-1.5 text-xs font-bold text-cyan-100 hover:bg-cyan-800 disabled:opacity-40"
+            >
+              {shopImporting ? '역가져오기 중...' : '📥 상점 15컷 역가져오기'}
+            </button>
+          )}
           <span className="shrink-0 whitespace-nowrap rounded-md bg-slate-800 px-2.5 py-1 text-xs font-semibold text-emerald-300">
             확정 {Object.keys(confirmedCutsMap).length}컷
           </span>
