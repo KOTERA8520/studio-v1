@@ -905,7 +905,7 @@ async function compileEnglishVisualPromptWithGroq(input: {
     `Requested Camera Angle: ${input.cameraAngle || '-'}`,
     `BEAT (DEPICT THIS LITERALLY FIRST): ${input.beatText || input.rawPrompt}`,
     `Action: ${input.actionDesc || '-'}`,
-    `Expression: ${input.expressionDesc || '-'}`,\
+    `Expression: ${input.expressionDesc || '-'}`,
     input.characterRoster ? `Relevant Character Appearances (use ONLY if present in this beat): ${input.characterRoster}` : 'No character roster lock needed unless named in beat.',
   ].join('\n');
 
