@@ -858,10 +858,10 @@ function getSlotCameraDirective(cutIndex: number, slotIndex: number, beatText: s
     return 'FRAMING: tight single-character close-up portrait of the active speaker or reactor inside the story room, clear expressive face, blurred background.';
   }
   if (slotIndex === 2) {
-    const altShots = [\
-      'FRAMING: dramatic low-angle two-shot in the room, dynamic diagonal composition, strong rim shadow.',\
-      'FRAMING: over-the-shoulder rear perspective looking past one foreground character toward the doorway or focal subject.',\
-      'FRAMING: tight side-profile close-up capturing tension and room clue in realistic story lighting.',\
+    const altShots = [
+      'FRAMING: dramatic low-angle two-shot in the room, dynamic diagonal composition, strong rim shadow.',
+      'FRAMING: over-the-shoulder rear perspective looking past one foreground character toward the doorway or focal subject.',
+      'FRAMING: tight side-profile close-up capturing tension and room clue in realistic story lighting.',
     ];
     return altShots[(cutIndex + slotIndex) % altShots.length];
   }
@@ -883,10 +883,10 @@ async function compileEnglishVisualPromptWithGroq(input: {
 }): Promise<string> {
   const groqKey = getGroqApiKey();
   const slotCameraRule = getSlotCameraDirective(input.cutIndex, input.slotIndex, `${input.beatText} ${input.actionDesc}`);
-  const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;\
+  const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
   if (!groqKey || !/[가-힣]/.test(combined)) {
     const cleanRaw = input.rawPrompt.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim();
-    return `${slotCameraRule.replace('FRAMING: ', '')}, ${cleanRaw || 'dramatic narrative webtoon panel'}`;\
+    return `${slotCameraRule.replace('FRAMING: ', '')}, ${cleanRaw || 'dramatic narrative webtoon panel'}`;
   }
 
   const sys = [
@@ -905,7 +905,7 @@ async function compileEnglishVisualPromptWithGroq(input: {
     `Requested Camera Angle: ${input.cameraAngle || '-'}`,
     `BEAT (DEPICT THIS LITERALLY FIRST): ${input.beatText || input.rawPrompt}`,
     `Action: ${input.actionDesc || '-'}`,
-    `Expression: ${input.expressionDesc || '-'}`,
+    `Expression: ${input.expressionDesc || '-'}`,\
     input.characterRoster ? `Relevant Character Appearances (use ONLY if present in this beat): ${input.characterRoster}` : 'No character roster lock needed unless named in beat.',
   ].join('\n');
 
