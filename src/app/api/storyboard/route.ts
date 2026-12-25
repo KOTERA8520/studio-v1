@@ -250,8 +250,8 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
     match: /oil|유화|impasto|canvas|classical/i,
     profile: {
       tokens:
-        'narrative cinematic oil-painted webtoon illustration, cohesive painterly brushwork, crisp anatomical proportions and clear expressive faces, rich layered color, polished story still',
-      lighting: 'warm dramatic practical lighting, natural shadow depth',
+        'authentic classical oil painting on stretched linen canvas, thick visible impasto brushstrokes, palette knife texture, rich layered pigments, no digital cel shading, no comic ink outlines, no flat webtoon coloring',
+      lighting: 'chiaroscuro oil-painting lighting, warm candle and practical highlights, deep umber shadows',
     },
   },
   {
@@ -1032,6 +1032,7 @@ async function generateCutImageWithBfl(
             safety_tolerance: 2,
             output_format: 'jpeg',
             ...(safeSeed ? { seed: safeSeed } : {}),
+            ...(rawRefB64 ? { input_image: rawRefB64 } : {}),
           };
 
   let submitRes: Response | null = null;
@@ -1143,16 +1144,6 @@ async function generateCutImageWithBfl(
   }
 
   const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
-  if (tier === 'FLASH') {
-    return generateCutImageWithBfl(
-      'PRO',
-      resolution,
-      prompt,
-      imageStyleId,
-      referenceImageBase64,
-      seed,
-    );
-  }
   throw new Error(
     `BFL 대기 시간 초과 (${tier}, ${elapsedSec}s, last=${lastStatus})`,
   );
