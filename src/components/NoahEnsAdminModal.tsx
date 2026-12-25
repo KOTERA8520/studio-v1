@@ -51,6 +51,7 @@ export default function NoahEnsAdminModal({
       const res = await fetch(`/api/noah/ens-admin?${params.toString()}`, {
         cache: 'no-store',
         credentials: 'include',
+        headers: { 'x-chairman-passcode': passcode },
       });
       const json = (await res.json().catch(() => ({}))) as {
         success?: boolean;
@@ -111,7 +112,7 @@ export default function NoahEnsAdminModal({
     try {
       const res = await fetch('/api/noah/ens-admin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-chairman-passcode': passcode },
         credentials: 'include',
         body: JSON.stringify({
           passcode,
