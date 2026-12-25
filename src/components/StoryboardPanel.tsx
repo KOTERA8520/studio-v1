@@ -424,6 +424,7 @@ export function StoryboardPanel({
   const [webtoonPublishNotice, setWebtoonPublishNotice] = useState('');
   const [webtoonPublishing, setWebtoonPublishing] = useState(false);
   const [coverSyncing, setCoverSyncing] = useState(false);
+  const [webtoonDupItem, setWebtoonDupItem] = useState<{ id: string; title: string; revision: number } | null>(null);
   const lastAutoSyncedCoverKeyRef = useRef('');
 
   useEffect(() => {
@@ -2584,7 +2585,10 @@ export function StoryboardPanel({
 
       {isWebtoonPublishModalOpen && (
         <div
-          onClick={() => setIsWebtoonPublishModalOpen(false)}
+          onClick={() => {
+            setIsWebtoonPublishModalOpen(false);
+            setWebtoonDupItem(null);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
         >
           <div
@@ -2593,57 +2597,211 @@ export function StoryboardPanel({
           >
             <h3 className="text-base font-bold text-blue-300">📤 웹툰 상점 등록 ({projectTitle} · 제{currentChapter.chapterNumber}장)</h3>
             <p className="rounded-lg border border-blue-500/40 bg-blue-950/30 p-3 text-xs font-semibold leading-relaxed text-blue-100">
-              수익배분은 50:50이며, 안정적인 유료 열람 서비스를 위해 출판된 웹툰 컷 파일은 엔스튜디오 운영진 보안 저장소에 보관·관리됩니다. 동의하시나요?
+              수익배분은 50:50이며, 안정적인 유료 열람 서비스를 위해 출판된 실제 웹툰 컷 이미지 파일은 엔스튜디오 운영진 보안 저장소에 보관·관리됩니다. 동의하시나요?
             </p>
+            {webtoonDupItem && (
+              <div className="space-y-2 rounded-lg border border-amber-400/70 bg-amber-950/50 p-3 text-xs">
+                <div className="font-bold text-amber-200">
+                  ⚠️ 동일 웹툰 상품 존재: {webtoonDupItem.title} (현재 v{webtoonDupItem.revision})
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={webtoonPublishing}
+                    onClick={async () => {
+                      if (!activeScenario) return;
+                      setWebtoonPublishing(true);
+                      setWebtoonPublishNotice('실제 웹툰 컷 최적화 및 교체 중...');
+                      try {
+                        const packedCuts: Array<{ imageUrl: string; caption: string }> = [];
+                        for (const cut of activeScenario.cuts) {
+                          const confKey = makeCutKey(projectTitle, currentChapter.chapterNumber, activeScenario.id, cut.index);
+                          const confRec = confirmedCutsMap[confKey];
+                          const lines = getCutSubtitleLines(cut);
+                          for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+                            const rawSrc = getDisplaySlotSrc(cut, sIdx, confRec);
+                            if (!rawSrc) continue;
+                            const optimized = await resizeImageToCoverThumb(rawSrc, 720, 0.78);
+                            if (optimized) packedCuts.push({ imageUrl: optimized, caption: lines[sIdx] || '' });
+                          }
+                        }
+                        const res = await fetch('/api/shop', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          body: JSON.stringify({
+                            action: 'PUBLISH',
+                            category: 'webtoon',
+                            title: `${projectTitle} (제${currentChapter.chapterNumber}장)`,
+                            chapterNo: currentChapter.chapterNumber,
+                            isCompleted: 0,
+                            webtoonCuts: packedCuts,
+                            agreedRevenueSplit: true,
+                            publishMode: 'REPLACE',
+                            targetItemId: webtoonDupItem.id,
+                          }),
+                        });
+                        const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
+                        if (!res.ok || !json.success) {
+                          setWebtoonPublishNotice(json.error || '웹툰 교체 실패');
+                          return;
+                        }
+                        void handleSyncCoversToShop(true);
+                        setWebtoonDupItem(null);
+                        setWebtoonPublishNotice(`✓ 기존 상품이 실제 ${packedCuts.length}컷 웹툰으로 교체되었습니다!`);
+                        setTimeout(() => {
+                          setIsWebtoonPublishModalOpen(false);
+                          setWebtoonPublishNotice('');
+                        }, 1200);
+                      } finally {
+                        setWebtoonPublishing(false);
+                      }
+                    }}
+                    className="rounded-lg bg-emerald-600 px-3 py-2 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    🔄 기존 상품 교체
+                  </button>
+                  <button
+                    type="button"
+                    disabled={webtoonPublishing}
+                    onClick={async () => {
+                      if (!activeScenario) return;
+                      setWebtoonPublishing(true);
+                      setWebtoonPublishNotice('실제 웹툰 컷 최적화 및 신규 등록 중...');
+                      try {
+                        const packedCuts: Array<{ imageUrl: string; caption: string }> = [];
+                        for (const cut of activeScenario.cuts) {
+                          const confKey = makeCutKey(projectTitle, currentChapter.chapterNumber, activeScenario.id, cut.index);
+                          const confRec = confirmedCutsMap[confKey];
+                          const lines = getCutSubtitleLines(cut);
+                          for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+                            const rawSrc = getDisplaySlotSrc(cut, sIdx, confRec);
+                            if (!rawSrc) continue;
+                            const optimized = await resizeImageToCoverThumb(rawSrc, 720, 0.78);
+                            if (optimized) packedCuts.push({ imageUrl: optimized, caption: lines[sIdx] || '' });
+                          }
+                        }
+                        const res = await fetch('/api/shop', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          body: JSON.stringify({
+                            action: 'PUBLISH',
+                            category: 'webtoon',
+                            title: `${projectTitle} (제${currentChapter.chapterNumber}장)`,
+                            chapterNo: currentChapter.chapterNumber,
+                            isCompleted: 0,
+                            webtoonCuts: packedCuts,
+                            agreedRevenueSplit: true,
+                            publishMode: 'NEW',
+                          }),
+                        });
+                        const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
+                        if (!res.ok || !json.success) {
+                          setWebtoonPublishNotice(json.error || '웹툰 등록 실패');
+                          return;
+                        }
+                        void handleSyncCoversToShop(true);
+                        setWebtoonDupItem(null);
+                        setWebtoonPublishNotice(`✓ 실제 ${packedCuts.length}컷 웹툰이 신규 등록되었습니다!`);
+                        setTimeout(() => {
+                          setIsWebtoonPublishModalOpen(false);
+                          setWebtoonPublishNotice('');
+                        }, 1200);
+                      } finally {
+                        setWebtoonPublishing(false);
+                      }
+                    }}
+                    className="rounded-lg bg-indigo-600 px-3 py-2 font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                  >
+                    ✨ 새 상품 등록
+                  </button>
+                </div>
+              </div>
+            )}
             {webtoonPublishNotice && <div className="text-xs font-semibold text-emerald-300">{webtoonPublishNotice}</div>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setIsWebtoonPublishModalOpen(false)}
+                onClick={() => {
+                  setIsWebtoonPublishModalOpen(false);
+                  setWebtoonDupItem(null);
+                }}
                 className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
               >
                 취소
               </button>
-              <button
-                type="button"
-                disabled={webtoonPublishing}
-                onClick={async () => {
-                  setWebtoonPublishing(true);
-                  setWebtoonPublishNotice('');
-                  try {
-                    const res = await fetch('/api/shop', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      credentials: 'include',
-                      body: JSON.stringify({
-                        action: 'PUBLISH',
-                        category: 'webtoon',
-                        title: `${projectTitle} (제${currentChapter.chapterNumber}장)`,
-                        chapterNo: currentChapter.chapterNumber,
-                        isCompleted: 0,
-                        contentText: `[웹툰 제${currentChapter.chapterNumber}장 컷 모음]\n시나리오: ${activeScenario?.title || '스토리보드'}`,
-                        agreedRevenueSplit: true,
-                      }),
-                    });
-                    const json = (await res.json().catch(() => ({}))) as { success?: boolean; message?: string; error?: string };
-                    if (!res.ok || !json.success) {
-                      setWebtoonPublishNotice(json.error || '웹툰 출판 등록 실패');
-                      return;
+              {!webtoonDupItem && (
+                <button
+                  type="button"
+                  disabled={webtoonPublishing}
+                  onClick={async () => {
+                    if (!activeScenario) return;
+                    setWebtoonPublishing(true);
+                    setWebtoonPublishNotice('실제 웹툰 컷 이미지 최적화 중...');
+                    try {
+                      const packedCuts: Array<{ imageUrl: string; caption: string }> = [];
+                      for (const cut of activeScenario.cuts) {
+                        const confKey = makeCutKey(projectTitle, currentChapter.chapterNumber, activeScenario.id, cut.index);
+                        const confRec = confirmedCutsMap[confKey];
+                        const lines = getCutSubtitleLines(cut);
+                        for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+                          const rawSrc = getDisplaySlotSrc(cut, sIdx, confRec);
+                          if (!rawSrc) continue;
+                          const optimized = await resizeImageToCoverThumb(rawSrc, 720, 0.78);
+                          if (optimized) packedCuts.push({ imageUrl: optimized, caption: lines[sIdx] || '' });
+                        }
+                      }
+                      if (packedCuts.length === 0) {
+                        setWebtoonPublishNotice('출판할 실제 웹툰 컷 이미지가 없습니다.');
+                        return;
+                      }
+                      setWebtoonPublishNotice(`${packedCuts.length}컷 웹툰 출판 등록 중...`);
+                      const res = await fetch('/api/shop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        body: JSON.stringify({
+                          action: 'PUBLISH',
+                          category: 'webtoon',
+                          title: `${projectTitle} (제${currentChapter.chapterNumber}장)`,
+                          chapterNo: currentChapter.chapterNumber,
+                          isCompleted: 0,
+                          webtoonCuts: packedCuts,
+                          agreedRevenueSplit: true,
+                        }),
+                      });
+                      const json = (await res.json().catch(() => ({}))) as {
+                        success?: boolean;
+                        duplicateFound?: boolean;
+                        existingItem?: { id: string; title: string; revision: number };
+                        message?: string;
+                        error?: string;
+                      };
+                      if (res.status === 409 && json.duplicateFound && json.existingItem) {
+                        setWebtoonDupItem(json.existingItem);
+                        setWebtoonPublishNotice('동일한 웹툰 상품이 이미 있습니다. 기존 상품 교체 또는 새 등록을 선택해 주세요.');
+                        return;
+                      }
+                      if (!res.ok || !json.success) {
+                        setWebtoonPublishNotice(json.error || '웹툰 출판 등록 실패');
+                        return;
+                      }
+                      void handleSyncCoversToShop(true);
+                      setWebtoonPublishNotice(`✓ 실제 ${packedCuts.length}컷 웹툰 출판 완료!`);
+                      setTimeout(() => {
+                        setIsWebtoonPublishModalOpen(false);
+                        setWebtoonPublishNotice('');
+                      }, 1200);
+                    } finally {
+                      setWebtoonPublishing(false);
                     }
-                    void handleSyncCoversToShop(true);
-                    setWebtoonPublishNotice(`✓ ${json.message || '웹툰 출판 완료!'}`);
-                    setTimeout(() => {
-                      setIsWebtoonPublishModalOpen(false);
-                      setWebtoonPublishNotice('');
-                    }, 1200);
-                  } finally {
-                    setWebtoonPublishing(false);
-                  }
-                }}
-                className="rounded-lg bg-blue-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-blue-400 disabled:opacity-50"
-              >
-                {webtoonPublishing ? '등록 중...' : '동의 및 웹툰 출판 등록'}
-              </button>
+                  }}
+                  className="rounded-lg bg-blue-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-blue-400 disabled:opacity-50"
+                >
+                  {webtoonPublishing ? '등록 중...' : '동의 및 웹툰 출판 등록'}
+                </button>
+              )}
             </div>
           </div>
         </div>
