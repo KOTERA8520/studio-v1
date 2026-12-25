@@ -1133,19 +1133,12 @@ export async function POST(req: NextRequest) {
       }
 
       if (publishMode !== 'NEW') {
-        const dup = category === 'webtoon'
-          ? await db
-              .prepare(
-                `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
-              )
-              .bind(userSession.email, category, title)
-              .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>()
-          : await db
-              .prepare(
-                `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND chapter_no = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
-              )
-              .bind(userSession.email, category, title, chapterNo)
-              .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>();
+        const dup = await db
+          .prepare(
+            `SELECT id, title, chapter_no, is_completed, price_ens, COALESCE(revision, 1) AS revision, CASE WHEN audio_base64 IS NOT NULL AND LENGTH(audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio FROM shop_items WHERE author_email = ? AND category = ? AND title = ? AND chapter_no = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED') ORDER BY updated_at DESC LIMIT 1`,
+          )
+          .bind(userSession.email, category, title, chapterNo)
+          .first<{ id: string; title: string; chapter_no: number; is_completed: number; price_ens: number; revision: number; has_audio: number }>();
         if (dup) {
           return NextResponse.json(
             {
