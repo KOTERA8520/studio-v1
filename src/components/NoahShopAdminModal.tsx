@@ -24,35 +24,6 @@ interface AdminShopItem {
   created_at: string;
 }
 
-interface AdminStorageStats {
-  totalItems: number;
-  hiddenItems: number;
-  orphanVoiceItems: number;
-  staleSnapshots: number;
-  inlineAudioBytes: number;
-  snapshotBytes: number;
-  audioChunks: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
-  webtoonCuts: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
-  covers: { totalRows: number; totalBytes: number; orphanRows: number };
-  coverCandidates: { totalRows: number; totalBytes: number };
-  vault?: { vaultCount: number; sheetRows: number; orphanSheets: number; wsCount: number; cutRows: number; totalBytes: number };
-}
-
-interface AdminVaultItem {
-  authorEmail: string;
-  projectTitle: string;
-  updatedAt: string;
-  sheetCount: number;
-  chapterCount: number;
-  cutCount: number;
-  totalBytes: number;
-}
-
-function toIntKb(bytes: number): string {
-  const n = Math.max(0, Math.trunc(Number(bytes || 0)));
-  return `${Math.trunc(n / 1024).toLocaleString()}KB`;
-}
-
 interface NoahShopAdminModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -67,141 +38,14 @@ export default function NoahShopAdminModal({
   const [items, setItems] = useState<AdminShopItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'RECENT_LOG' | 'HIDDEN' | 'BANNED' | 'REVISION' | 'VAULT'>('ALL');
-  const [vaultItems, setVaultItems] = useState<AdminVaultItem[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED'>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
-  const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [cleaningAll, setCleaningAll] = useState(false);
-
-  const loadStorageStats = async () => {
-    setStatsLoading(true);
-    try {
-      const [statsRes, vaultRes] = await Promise.all([
-        fetch('/api/shop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ action: 'ADMIN_STORAGE_STATS', passcode }),
-        }),
-        fetch('/api/shop', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ action: 'ADMIN_VAULT_LIST', passcode }),
-        }),
-      ]);
-      const json = (await statsRes.json().catch(() => ({}))) as { success?: boolean; stats?: AdminStorageStats };
-      if (statsRes.ok && json.success && json.stats) {
-        setStorageStats(json.stats);
-      }
-      const vJson = (await vaultRes.json().catch(() => ({}))) as { success?: boolean; vaults?: AdminVaultItem[] };
-      if (vaultRes.ok && vJson.success && Array.isArray(vJson.vaults)) {
-        setVaultItems(vJson.vaults);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setStatsLoading(false);
-    }
-  };
-
-  const handleDeleteVault = async (authorEmail: string, projectTitle: string) => {
-    if (!window.confirm(`[${projectTitle}] (${authorEmail})의 작업실 캐릭터·웹툰 클라우드 금고를 DB에서 삭제하시겠습니까?`)) {
-      return;
-    }
-    setNotice('');
-    const res = await fetch('/api/shop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ action: 'ADMIN_VAULT_DELETE', authorEmail, projectTitle, passcode }),
-    });
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!res.ok || !json.success) {
-      setNotice(json.error || '작업실 금고 삭제 실패');
-      return;
-    }
-    setNotice(`✓ [${projectTitle}] 작업실 금고 삭제 완료`);
-    void loadStorageStats();
-  };
-
-  const handlePurgeAllOrphans = async () => {
-    if (!window.confirm('부모 상품이 없는 고아 오디오 조각·웹툰 컷·표지·구버전 미승인 보이스북·스냅샷을 일괄 청소하시겠습니까? (현재 판매 중인 작품과 제작 중인 표지 후보는 안전하게 보존됩니다)')) {
-      return;
-    }
-    setCleaningAll(true);
-    setNotice('');
-    try {
-      const res = await fetch('/api/shop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_ALL', passcode }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        success?: boolean;
-        error?: string;
-        deletedAudioChunks?: number;
-        deletedWebtoonCuts?: number;
-        deletedCovers?: number;
-        deletedOrphanVoices?: number;
-        clearedSnapshots?: number;
-      };
-      if (!res.ok || !json.success) {
-        setNotice(json.error || '고아 조각 청소 실패');
-        return;
-      }
-      setNotice(
-        `✓ 청소 완료 — 오디오조각 ${json.deletedAudioChunks || 0}건 · 웹툰컷 ${json.deletedWebtoonCuts || 0}건 · 표지 ${json.deletedCovers || 0}건 · 구보이스 ${json.deletedOrphanVoices || 0}건 · 스냅샷 ${json.clearedSnapshots || 0}건 정리`,
-      );
-      void loadItems();
-    } finally {
-      setCleaningAll(false);
-    }
-  };
-
-  const handlePurgeHiddenAll = async () => {
-    const count = storageStats?.hiddenItems || 0;
-    if (count === 0) {
-      setNotice('삭제할 임시창고(HIDDEN)·차단(BANNED) 항목이 없습니다.');
-      return;
-    }
-    if (!window.confirm(`임시창고/차단 작품 ${count}개와 그에 딸린 음성 조각·웹툰 컷·표지를 모두 영구 삭제하시겠습니까?`)) {
-      return;
-    }
-    setCleaningAll(true);
-    setNotice('');
-    try {
-      const res = await fetch('/api/shop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ action: 'ADMIN_PURGE_HIDDEN_ALL', passcode }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; deletedCount?: number };
-      if (!res.ok || !json.success) {
-        setNotice(json.error || '임시창고/차단 일괄 삭제 실패');
-        return;
-      }
-      setNotice(`✓ 임시창고/차단 ${json.deletedCount || 0}개 및 하위 오디오·웹툰 컷 완전 삭제 완료`);
-      setSelectedIds([]);
-      void loadItems();
-    } finally {
-      setCleaningAll(false);
-    }
-  };
 
   const loadItems = async () => {
     setLoading(true);
-    void loadStorageStats();
     try {
-      const res = await fetch('/api/shop?mode=ADMIN', {
-        cache: 'no-store',
-        credentials: 'include',
-        headers: { 'x-chairman-passcode': passcode },
-      });
+      const res = await fetch('/api/shop?mode=ADMIN', { cache: 'no-store', credentials: 'include' });
       const json = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         items?: AdminShopItem[];
@@ -282,22 +126,6 @@ export default function NoahShopAdminModal({
       return;
     }
     setNotice(`✓ 《${title}》 음성파일 정리 완료`);
-    void loadItems();
-  };
-
-  const handleAckLog = async (itemId: string, title: string) => {
-    const res = await fetch('/api/shop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ action: 'ADMIN_ACK_LOG', itemId, passcode }),
-    });
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    if (!res.ok || !json.success) {
-      setNotice(json.error || '확인 처리 실패');
-      return;
-    }
-    setNotice(`✓ 《${title}》 확인 완료 (임시저장/현재 상태 유지)`);
     void loadItems();
   };
 
@@ -392,7 +220,7 @@ export default function NoahShopAdminModal({
   };
 
   const handlePurgeOrphanVoice = async () => {
-    if (!window.confirm('미채택·비승인 상태의 보이스북(novelVoice) 행과 반려/완료된 미채택 스냅샷을 일괄 정리하시겠습니까?')) {
+    if (!window.confirm('미채택·비승인 상태의 보이스북(novelVoice) 불용조각과 반려/완료된 미채택 스냅샷을 일괄 정리하시겠습니까?')) {
       return;
     }
     const res = await fetch('/api/shop', {
@@ -450,17 +278,8 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
-  const recentLogCount = items.filter(
-    (it) => it.revision_status === 'AUTHOR_DELETED' || it.revision_status === 'AUTO_REPLACED',
-  ).length;
   const filteredItems = items.filter((item) => {
     if (statusFilter === 'ALL') return true;
-    if (statusFilter === 'RECENT_LOG') {
-      return item.revision_status === 'AUTHOR_DELETED' || item.revision_status === 'AUTO_REPLACED';
-    }
-    if (statusFilter === 'REVISION') {
-      return item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED' || item.revision_status === 'REJECTED';
-    }
     return item.status === statusFilter;
   });
 
@@ -490,11 +309,8 @@ export default function NoahShopAdminModal({
             {([
               { id: 'ALL', label: '전체' },
               { id: 'APPROVED', label: '출판중' },
-              { id: 'RECENT_LOG', label: `최근 삭제·교체(${recentLogCount})` },
-              { id: 'REVISION', label: '교체검토' },
               { id: 'HIDDEN', label: '임시창고' },
               { id: 'BANNED', label: '차단' },
-              { id: 'VAULT', label: `작업실 금고(${vaultItems.length})` },
             ] as const).map((tab) => (
               <button
                 key={tab.id}
@@ -551,157 +367,10 @@ export default function NoahShopAdminModal({
           </div>
         </div>
 
-        <div className="space-y-2 rounded-lg border border-cyan-800/70 bg-slate-950/90 p-2.5 text-[11px]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-cyan-300">
-              📊 D1 저장소 용량 & 고아 쓰레기 계기판 {statsLoading ? '(집계 중...)' : ''}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={statsLoading || cleaningAll}
-                onClick={() => void loadStorageStats()}
-                className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-              >
-                🔄 새로고침
-              </button>
-              <button
-                type="button"
-                disabled={cleaningAll}
-                onClick={() => void handlePurgeAllOrphans()}
-                className="rounded border border-emerald-500/70 bg-emerald-700 px-2.5 py-1 font-bold text-white hover:bg-emerald-600 disabled:opacity-50"
-              >
-                {cleaningAll ? '청소 중...' : '🧹 고아 조각 일괄 청소'}
-              </button>
-              <button
-                type="button"
-                disabled={cleaningAll || (storageStats?.hiddenItems || 0) === 0}
-                onClick={() => void handlePurgeHiddenAll()}
-                className="rounded border border-rose-600/70 bg-rose-950 px-2.5 py-1 font-bold text-rose-200 hover:bg-rose-900 disabled:opacity-40"
-              >
-                🗑️ 임시·차단 전체 삭제 ({storageStats?.hiddenItems || 0})
-              </button>
-            </div>
-          </div>
-          {storageStats && (() => {
-            const capBytes = 500 * 1024 * 1024;
-            const capLabel = '500MB (512,000KB)';
-            const audioBytes = storageStats.audioChunks.totalBytes + storageStats.inlineAudioBytes;
-            const webtoonBytes = storageStats.webtoonCuts.totalBytes;
-            const coverBytes = storageStats.covers.totalBytes + storageStats.coverCandidates.totalBytes;
-            const snapBytes = storageStats.snapshotBytes;
-            const vaultBytes = storageStats.vault?.totalBytes || 0;
-            const usedBytes = audioBytes + webtoonBytes + coverBytes + snapBytes + vaultBytes;
-            const remainBytes = Math.max(0, capBytes - usedBytes);
-            const usedPct = Math.min(100, Math.trunc((usedBytes * 100) / capBytes));
-            const remainPct = Math.max(0, 100 - usedPct);
-            const r = 52;
-            const circ = 2 * Math.PI * r;
-            const segs = [
-              { key: 'audio', label: '오디오(음성)', bytes: audioBytes, color: '#818cf8', dotCls: 'bg-indigo-400', meta: `${storageStats.audioChunks.totalRows}조각 · 고아 ${storageStats.audioChunks.orphanRows}` },
-              { key: 'webtoon', label: '상점 웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 고아 ${storageStats.webtoonCuts.orphanRows}` },
-              { key: 'vault', label: '작업실 금고(시트·컷)', bytes: vaultBytes, color: '#34d399', dotCls: 'bg-emerald-400', meta: `시트 ${storageStats.vault?.sheetRows || 0} · 컷 ${storageStats.vault?.cutRows || 0}` },
-              { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows}` },
-              { key: 'snap', label: '미채택 스냅샷', bytes: snapBytes, color: '#f87171', dotCls: 'bg-rose-400', meta: `${storageStats.staleSnapshots}건 · 구보이스 ${storageStats.orphanVoiceItems}` },
-            ];
-            let offsetAccum = 0;
-            return (
-              <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
-                <div className="flex flex-col items-center gap-1 shrink-0">
-                  <div className="relative h-36 w-36">
-                    <svg viewBox="0 0 130 130" className="h-full w-full -rotate-90">
-                      <circle cx="65" cy="65" r={r} fill="none" stroke="#1e293b" strokeWidth="16" />
-                      {segs.map((s) => {
-                        if (s.bytes <= 0) return null;
-                        const rawLen = (s.bytes / capBytes) * circ;
-                        const segLen = Math.min(circ - offsetAccum, Math.max(2, rawLen));
-                        const curOffset = offsetAccum;
-                        offsetAccum += segLen;
-                        return (
-                          <circle
-                            key={s.key}
-                            cx="65"
-                            cy="65"
-                            r={r}
-                            fill="none"
-                            stroke={s.color}
-                            strokeWidth="16"
-                            strokeDasharray={`${segLen} ${circ}`}
-                            strokeDashoffset={-curOffset}
-                          />
-                        );
-                      })}
-                    </svg>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                      <span className="text-[9px] text-slate-400">창고#1 (500MB)</span>
-                      <span className="font-mono text-lg font-extrabold leading-tight text-white">사용 {usedPct}%</span>
-                      <span className="text-[10px] font-bold text-emerald-300">잔여 {remainPct}%</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="grid grid-cols-1 gap-1 rounded border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] sm:grid-cols-3">
-                    <div><span className="text-slate-400">전체(100%): </span><span className="font-mono font-bold text-white">{capLabel}</span></div>
-                    <div><span className="text-slate-400">사용({usedPct}%): </span><span className="font-mono font-bold text-amber-200">{toIntKb(usedBytes)}</span></div>
-                    <div><span className="text-slate-400">잔여({remainPct}%): </span><span className="font-mono font-bold text-emerald-300">{toIntKb(remainBytes)}</span></div>
-                  </div>
-                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                    {segs.map((s) => {
-                      const segPct = Math.trunc((s.bytes * 100) / capBytes);
-                      const shareOfUsed = usedBytes > 0 ? Math.trunc((s.bytes * 100) / usedBytes) : 0;
-                      return (
-                        <div key={`leg-${s.key}`} className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900/90 px-2.5 py-1.5">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${s.dotCls}`} />
-                            <div className="min-w-0">
-                              <div className="truncate font-bold text-slate-100">{s.label}</div>
-                              <div className="text-[10px] text-slate-400">{s.meta}</div>
-                            </div>
-                          </div>
-                          <div className="shrink-0 text-right font-mono">
-                            <div className="font-bold text-white">{toIntKb(s.bytes)}</div>
-                            <div className="text-[10px] text-slate-300">전체 {segPct}% · 사용중 {shareOfUsed}%</div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-
         {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
 
         <div className="flex-1 space-y-2 overflow-y-auto pr-1 text-xs">
-          {statusFilter === 'VAULT' ? (
-            vaultItems.length === 0 ? (
-              <div className="py-10 text-center text-slate-400">클라우드 금고에 저장된 작업실 캐릭터·웹툰 데이터가 없습니다.</div>
-            ) : (
-              vaultItems.map((v) => (
-                <div
-                  key={`${v.authorEmail}::${v.projectTitle}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-800/60 bg-slate-950 p-3"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="truncate font-bold text-emerald-200">{v.projectTitle}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {v.authorEmail} · 캐릭터 시트 {v.sheetCount}장 · 작업장 {v.chapterCount}개 · 웹툰 컷 {v.cutCount}컷 ·{' '}
-                      <span className="font-mono font-bold text-white">{toIntKb(v.totalBytes)}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteVault(v.authorEmail, v.projectTitle)}
-                    className="rounded border border-rose-700 bg-rose-950 px-2.5 py-1 font-bold text-rose-200 hover:bg-rose-900"
-                  >
-                    🗑️ 금고 삭제
-                  </button>
-                </div>
-              ))
-            )
-          ) : loading ? (
+          {loading ? (
             <div className="py-10 text-center text-slate-400">조회 중...</div>
           ) : items.length === 0 ? (
             <div className="py-10 text-center text-slate-400">출판된 작품이 없습니다.</div>
@@ -734,20 +403,8 @@ export default function NoahShopAdminModal({
                     {item.author_name} ({item.author_email}) · {item.price_ens.toLocaleString()}엔스 · 상태:{' '}
                     <span className="font-bold text-emerald-300">{item.status}</span>
                     {item.revision_status && item.revision_status !== 'NONE' && (
-                      <span className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        item.revision_status === 'AUTHOR_DELETED'
-                          ? 'bg-rose-950 text-rose-200'
-                          : item.revision_status === 'AUTO_REPLACED'
-                            ? 'bg-amber-950 text-amber-200'
-                            : 'bg-indigo-950 text-indigo-200'
-                      }`}>
-                        {item.revision_status === 'AUTHOR_DELETED'
-                          ? '저자삭제'
-                          : item.revision_status === 'AUTO_REPLACED'
-                            ? '저자교체'
-                            : item.revision_status === 'ACKED'
-                              ? '확인완료'
-                              : `교체:${item.revision_status}`}
+                      <span className="ml-2 rounded bg-indigo-950 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                        교체:{item.revision_status}
                       </span>
                     )}
                     {Number(item.pending_ens || 0) > 0 && (
@@ -783,15 +440,6 @@ export default function NoahShopAdminModal({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {(item.revision_status === 'AUTHOR_DELETED' || item.revision_status === 'AUTO_REPLACED') && (
-                    <button
-                      type="button"
-                      onClick={() => void handleAckLog(item.id, item.title)}
-                      className="rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500"
-                    >
-                      ✓ 확인
-                    </button>
-                  )}
                   {(item.revision_status === 'PENDING' || item.revision_status === 'RESUBMITTED') && (
                     <>
                       <button
