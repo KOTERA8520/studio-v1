@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 interface ShopItem {
   id: string;
@@ -23,6 +23,9 @@ interface UnlockedContent {
   chapterNo: number;
   contentText: string | null;
   audioBase64?: string | null;
+  hasAudio?: boolean;
+  voiceUnlocked?: boolean;
+  voiceAddonPriceEns?: number;
   driveFileId: string | null;
   reRead: boolean;
 }
@@ -54,6 +57,7 @@ export default function PublishingShopPage() {
   const [filterCat, setFilterCat] = useState<'all' | 'novel' | 'novelVoice' | 'webtoon' | 'shortform'>('all');
   const [items, setItems] = useState<ShopItem[]>([]);
   const [purchasedIds, setPurchasedIds] = useState<string[]>([]);
+  const [voicePurchasedIds, setVoicePurchasedIds] = useState<string[]>([]);
   const [loggedInEmail, setLoggedInEmail] = useState('');
   const [isChairman, setIsChairman] = useState(false);
   const [balanceEns, setBalanceEns] = useState(0);
@@ -67,7 +71,15 @@ export default function PublishingShopPage() {
   const [resubmitNote, setResubmitNote] = useState('');
   const [submittingRevision, setSubmittingRevision] = useState(false);
   const [audioPlaybackRate, setAudioPlaybackRate] = useState(1.0);
+  const [voiceUnlocking, setVoiceUnlocking] = useState(false);
+  const [isVoiceConfirmOpen, setIsVoiceConfirmOpen] = useState(false);
+  const [autoFocusEnabled, setAutoFocusEnabled] = useState(true);
+  const [activeParaIdx, setActiveParaIdx] = useState(-1);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const shopAudioRef = useRef<HTMLAudioElement | null>(null);
+  const readerScrollRef = useRef<HTMLDivElement | null>(null);
+  const paraRefs = useRef<Array<HTMLParagraphElement | null>>([]);
+  const userScrollPauseUntilRef = useRef(0);
 
   const loadShop = async (cat: typeof filterCat) => {
     setLoading(true);
@@ -81,12 +93,14 @@ export default function PublishingShopPage() {
         success?: boolean;
         items?: ShopItem[];
         purchasedIds?: string[];
+        voicePurchasedIds?: string[];
         loggedInEmail?: string;
         isChairman?: boolean;
       };
       if (shopJson.success) {
         setItems(shopJson.items || []);
         setPurchasedIds(shopJson.purchasedIds || []);
+        setVoicePurchasedIds(shopJson.voicePurchasedIds || []);
         setLoggedInEmail(shopJson.loggedInEmail || '');
         setIsChairman(Boolean(shopJson.isChairman));
       }
@@ -271,6 +285,104 @@ export default function PublishingShopPage() {
       ? unlocked.audioBase64
       : `data:audio/mpeg;base64,${unlocked.audioBase64}`
     : '';
+
+  const readerParagraphs = useMemo(() => {
+    if (!unlocked?.contentText || unlocked.contentText.startsWith('{')) return [];
+    const lines = unlocked.contentText
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    let cumChars = 0;
+    const raw = lines.map((text) => {
+      const len = Math.max(1, text.length);
+      const start = cumChars;
+      cumChars += len;
+      return { text, start, end: cumChars };
+    });
+    const total = Math.max(1, cumChars);
+    return raw.map((item) => ({
+      text: item.text,
+      startRatio: item.start / total,
+      endRatio: item.end / total,
+    }));
+  }, [unlocked?.contentText]);
+
+  useEffect(() => {
+    setActiveParaIdx(-1);
+    setIsAudioPlaying(false);
+    setIsVoiceConfirmOpen(false);
+    paraRefs.current = [];
+  }, [unlocked?.id]);
+
+  const syncAudioFocus = () => {
+    const el = shopAudioRef.current;
+    if (!el || !el.duration || !Number.isFinite(el.duration) || readerParagraphs.length === 0) return;
+    const progress = Math.max(0, Math.min(0.9999, el.currentTime / el.duration));
+    let foundIdx = readerParagraphs.findIndex((p) => progress >= p.startRatio && progress < p.endRatio);
+    if (foundIdx === -1) foundIdx = readerParagraphs.length - 1;
+    setActiveParaIdx(foundIdx);
+    if (autoFocusEnabled && Date.now() > userScrollPauseUntilRef.current) {
+      const container = readerScrollRef.current;
+      const targetPara = paraRefs.current[foundIdx];
+      if (container && targetPara) {
+        const p = readerParagraphs[foundIdx];
+        const span = Math.max(0.0001, p.endRatio - p.startRatio);
+        const intra = Math.max(0, Math.min(1, (progress - p.startRatio) / span));
+        const paraTop = targetPara.offsetTop - container.offsetTop;
+        const desired = Math.max(0, paraTop + targetPara.offsetHeight * intra * 0.7 - container.clientHeight * 0.35);
+        container.scrollTo({ top: desired, behavior: 'smooth' });
+      }
+    }
+  };
+
+  const handleUnlockVoice = async () => {
+    if (!unlocked) return;
+    setVoiceUnlocking(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'UNLOCK_VOICE', itemId: unlocked.id }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        reRead?: boolean;
+        paidEns?: number;
+        balanceEns?: number;
+        audioBase64?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !json.success || !json.audioBase64) {
+        setNotice(json.error || '보이스북 추가 결제에 실패했습니다.');
+        return;
+      }
+      if (typeof json.balanceEns === 'number') setBalanceEns(json.balanceEns);
+      if (!voicePurchasedIds.includes(unlocked.id)) {
+        setVoicePurchasedIds((prev) => [...prev, unlocked.id]);
+      }
+      setIsVoiceConfirmOpen(false);
+      setUnlocked((prev) =>
+        prev ? { ...prev, audioBase64: json.audioBase64, voiceUnlocked: true } : prev,
+      );
+      setNotice(
+        json.reRead
+          ? '✓ 이미 보유한 보이스북입니다 (추가 차감 0엔스).'
+          : `✓ 보이스북 추가 결제(${(json.paidEns ?? 120).toLocaleString()}엔스) 완료 · 저자에게 50% 자동 적립됨.`,
+      );
+      setTimeout(() => {
+        if (shopAudioRef.current) {
+          shopAudioRef.current.playbackRate = audioPlaybackRate;
+          void shopAudioRef.current.play().catch(() => {});
+        }
+      }, 150);
+    } catch {
+      setNotice('보이스북 결제 요청 중 통신 오류가 발생했습니다.');
+    } finally {
+      setVoiceUnlocking(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -511,6 +623,51 @@ export default function PublishingShopPage() {
             ) : (
               <div className="flex min-h-0 flex-1 flex-col gap-2">
                 {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
+                {unlocked.hasAudio && !unlocked.voiceUnlocked && (
+                  <div className="space-y-2 rounded-xl border border-indigo-500/60 bg-indigo-950/50 p-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-indigo-200">🎙️ 보이스북(TTS) 듣기 가능</div>
+                        <div className="text-[11px] text-slate-300">
+                          추가 {(unlocked.voiceAddonPriceEns ?? 120).toLocaleString()}엔스 결제 시 음성 듣기·배속 스크롤·MP3 다운로드가 열립니다 (재청취 0엔스).
+                        </div>
+                      </div>
+                      {!isVoiceConfirmOpen && (
+                        <button
+                          type="button"
+                          onClick={() => setIsVoiceConfirmOpen(true)}
+                          className="rounded-lg bg-indigo-500 px-3 py-1.5 font-extrabold text-white hover:bg-indigo-400"
+                        >
+                          ▶️ 듣기 (+{(unlocked.voiceAddonPriceEns ?? 120).toLocaleString()}엔스)
+                        </button>
+                      )}
+                    </div>
+                    {isVoiceConfirmOpen && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/50 bg-slate-950/90 p-2.5">
+                        <span className="text-[11px] font-semibold text-amber-200">
+                          추가로 {(unlocked.voiceAddonPriceEns ?? 120).toLocaleString()}엔스를 결제하시겠습니까? (저자 50% 자동 적립)
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setIsVoiceConfirmOpen(false)}
+                            className="rounded bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            disabled={voiceUnlocking}
+                            onClick={() => void handleUnlockVoice()}
+                            className="rounded bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                          >
+                            {voiceUnlocking ? '결제 중...' : `${(unlocked.voiceAddonPriceEns ?? 120).toLocaleString()}엔스 결제하고 듣기`}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {audioSrc && (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-700/60 bg-slate-950 p-2.5">
                     <audio
@@ -520,14 +677,29 @@ export default function PublishingShopPage() {
                       onLoadedMetadata={() => {
                         if (shopAudioRef.current) shopAudioRef.current.playbackRate = audioPlaybackRate;
                       }}
-                      className="h-9 flex-1 min-w-[200px]"
+                      onPlay={() => {
+                        setIsAudioPlaying(true);
+                        syncAudioFocus();
+                      }}
+                      onPause={() => setIsAudioPlaying(false)}
+                      onEnded={() => {
+                        setIsAudioPlaying(false);
+                        setActiveParaIdx(-1);
+                      }}
+                      onSeeked={syncAudioFocus}
+                      onRateChange={syncAudioFocus}
+                      onTimeUpdate={syncAudioFocus}
+                      className="h-9 flex-1 min-w-[180px]"
                     />
                     <select
                       value={audioPlaybackRate}
                       onChange={(e) => {
                         const rate = Number(e.target.value);
                         setAudioPlaybackRate(rate);
-                        if (shopAudioRef.current) shopAudioRef.current.playbackRate = rate;
+                        if (shopAudioRef.current) {
+                          shopAudioRef.current.playbackRate = rate;
+                          syncAudioFocus();
+                        }
                       }}
                       className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-indigo-200"
                     >
@@ -536,6 +708,17 @@ export default function PublishingShopPage() {
                       <option value={1.2}>1.2x</option>
                       <option value={1.5}>1.5x</option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => setAutoFocusEnabled((prev) => !prev)}
+                      className={`rounded border px-2 py-1 text-[11px] font-bold transition ${
+                        autoFocusEnabled
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      {autoFocusEnabled ? '포커스 ON' : '포커스 OFF'}
+                    </button>
                     <a
                       href={audioSrc}
                       download={`${unlocked.title}_제${unlocked.chapterNo}장_보이스북.mp3`}
@@ -545,12 +728,44 @@ export default function PublishingShopPage() {
                     </a>
                   </div>
                 )}
-                <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200">
+                <div
+                  ref={readerScrollRef}
+                  onWheel={() => {
+                    userScrollPauseUntilRef.current = Date.now() + 3000;
+                  }}
+                  onTouchMove={() => {
+                    userScrollPauseUntilRef.current = Date.now() + 3000;
+                  }}
+                  className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200"
+                >
                   {unlocked.contentText?.startsWith('{') ? (
                     <div className="space-y-2">
                       {JSON.parse(unlocked.contentText).cuts.map((c: { imageUrl: string }, i: number) => (
                         <img key={i} src={c.imageUrl} alt={`컷 ${i + 1}`} className="w-full rounded" />
                       ))}
+                    </div>
+                  ) : readerParagraphs.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {readerParagraphs.map((para, idx) => {
+                        const isActive = autoFocusEnabled && Boolean(audioSrc) && idx === activeParaIdx;
+                        return (
+                          <p
+                            key={`para-${idx}`}
+                            ref={(el) => {
+                              paraRefs.current[idx] = el;
+                            }}
+                            className={`rounded-lg px-2.5 py-1.5 transition-colors duration-300 ${
+                              isActive
+                                ? isAudioPlaying
+                                  ? 'bg-indigo-500/20 font-semibold text-amber-100 ring-1 ring-indigo-400/40'
+                                  : 'bg-indigo-500/10 text-slate-100'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {para.text}
+                          </p>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="whitespace-pre-wrap">
