@@ -763,57 +763,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, itemIds, updatedCount, status: nextStatus });
       }
 
-      if (action === 'ADMIN_PURGE_HIDDEN') {
-        const rawIds = Array.isArray(body.itemIds) ? body.itemIds : targetItemId ? [targetItemId] : [];
-        const itemIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
-        if (itemIds.length === 0) {
-          return NextResponse.json({ success: false, error: '완전 삭제할 임시창고 항목을 선택해 주세요.' }, { status: 400 });
-        }
-        let deletedCount = 0;
-        for (const id of itemIds) {
-          const res = await db
-            .prepare(`DELETE FROM shop_items WHERE id = ? AND status IN ('HIDDEN', 'BANNED')`)
-            .bind(id)
-            .run();
-          if (Number(res?.meta?.changes || 0) > 0) {
-            await deleteShopAudioChunks(db, id);
-            await deleteShopWebtoonCuts(db, id);
-            try {
-              await db.prepare(`DELETE FROM shop_item_covers WHERE item_id = ?`).bind(id).run();
-            } catch {
-              // ignore
-            }
-          }
-          deletedCount += Number(res?.meta?.changes || 0);
-        }
-        return NextResponse.json({ success: true, deletedCount, status: 'PURGED' });
-      }
-
-      if (action === 'ADMIN_PURGE_ORPHAN_VOICE') {
-        const delVoice = await db
-          .prepare(
-            `DELETE FROM shop_items
-             WHERE category = 'novelVoice'
-               AND status != 'APPROVED'
-               AND COALESCE(revision_status, 'NONE') != 'PENDING'`,
-          )
-          .run();
-        const clearedSnapshot = await db
-          .prepare(
-            `UPDATE shop_items
-             SET archive_snapshot = NULL,
-                 updated_at = datetime('now')
-             WHERE archive_snapshot IS NOT NULL
-               AND COALESCE(revision_status, 'NONE') IN ('REJECTED', 'APPROVED', 'NONE')`,
-          )
-          .run();
-        return NextResponse.json({
-          success: true,
-          deletedVoiceCount: Number(delVoice?.meta?.changes || 0),
-          clearedSnapshotCount: Number(clearedSnapshot?.meta?.changes || 0),
-        });
-      }
-
       if (action === 'ADMIN_CLEAR_AUDIO') {
         const rawIds = Array.isArray(body.itemIds) ? body.itemIds : targetItemId ? [targetItemId] : [];
         const itemIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
