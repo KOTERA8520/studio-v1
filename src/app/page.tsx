@@ -5395,7 +5395,7 @@ const handleGenerateNovel = async (
                       setTtsNotice(`제${currentChapter}장 구간별 음성 생성 중... (${selectedVoiceName})`);
                       try {
                         const idempKey = `${currentChapter}_${Date.now()}`;
-                        const res = await fetch('/api/tts', {
+                        const res = await fetch('/api/ens', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           credentials: 'include',
