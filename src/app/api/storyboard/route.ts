@@ -784,27 +784,30 @@ function extractActorPropBindings(
  * (특히 5열 구도 고착 및 재생성 유사도 과다 원천 차단)
  */
 const CAMERA_FRAMING_MATRIX: string[][] = [
-  // slot 0 (1/3) 변형 풀
   [
-    'Wide 28mm establishing shot from an off-center left diagonal angle, deep architectural perspective, natural grounded character blocking across foreground and midground',
-    'Medium-wide 35mm tracking shot from a three-quarter side angle, asymmetric rule-of-thirds composition, characters positioned at contrasting depths',
-    'Low-horizon 32mm cinematic wide shot looking slightly across the room, strong environmental storytelling, characters engaged in natural mid-action movement',
-    'High-corner 28mm observational wide shot capturing spatial tension and room geography, off-axis framing with dynamic negative space',
+    'Wide 24mm establishing shot from an off-center diagonal angle, deep environmental perspective and rich atmosphere',
+    'Medium-wide 35mm angle from a three-quarter perspective, asymmetric rule-of-thirds framing',
+    'Low-horizon 28mm wide shot emphasizing scale, weather, lighting, and location atmosphere',
+    'High-corner 28mm wide observational angle capturing full scene geography and depth',
   ],
-  // slot 1 (2/3) 변형 풀
   [
-    'Tight 85mm over-the-shoulder medium close-up from behind the foreground speaker shoulder, sharp focus on the listener facial reaction, shallow depth of field',
-    'Intimate 50mm side-angle two-shot with strong foreground-to-background depth separation, dramatic motivated key light across profiles',
-    'Close-up 75mm reaction shot angled 45 degrees off-axis, capturing subtle eye movement and physical tension, clean uncluttered background',
-    'Low-angle 50mm medium shot tilted subtly toward the dominant action, foreground prop or hand framing the lower corner naturally',
+    'Medium 50mm shot focused cleanly on the exact subject or detail described in the beat, shallow depth of field',
+    'Close-up 75mm angle tilted 45 degrees off-axis, sharp focus on key texture, light reflection, or expression',
+    'Low-angle 50mm shot isolating the primary focal subject with dramatic environmental depth',
+    'Tight 85mm detail framing capturing immediate tension and motion from the beat',
   ],
-  // slot 2 (3/3) 변형 풀
   [
-    'Dramatic low-angle 35mm reverse-shot from the opposite axis of the previous beat, strong silhouette separation and rim light',
-    'Tight 65mm Dutch-angle medium close-up emphasizing sudden narrative shift, asymmetrical staging with clear spatial direction',
-    'Rear three-quarter 40mm perspective looking past the protagonist back toward the unfolding consequence ahead, cinematic depth',
-    'High-angle 35mm crane-down payoff shot revealing the immediate aftermath across the floor and surrounding space',
+    'Dramatic low-angle 35mm reverse perspective with strong contrast and atmospheric rim lighting',
+    'Tight 65mm dynamic Dutch-angle shot emphasizing the climax or transition of the scene',
+    'Three-quarter 40mm establishing payoff shot revealing the wider surroundings and mood',
+    'High-angle 35mm downward angle framing the full scene layout and atmosphere',
   ],
+];
+
+const SCENERY_ONLY_CAMERA_POOL: string[] = [
+  'Wide 24mm atmospheric environmental shot with zero human portrait close-ups, 100 percent focused on scenery, weather, architecture, and lighting',
+  'Low street-level 35mm detail shot capturing wet pavement reflections, rain, or architectural exterior with no standing posed portraits',
+  'Dramatic exterior wide shot establishing the exact location mood and lighting described in the beat, empty of unrequested foreground people',
 ];
 
 const REGEN_VARIATION_DIRECTIVES: string[] = [
@@ -820,14 +823,15 @@ function getSlotCameraDirective(
   beatText: string,
   variationIndex: number,
   isPhotoStyle = false,
+  hasCharacters = true,
 ): string {
   const safeSlot = Math.max(0, Math.min(2, slotIndex));
-  const pool = CAMERA_FRAMING_MATRIX[safeSlot];
+  const pool = hasCharacters ? CAMERA_FRAMING_MATRIX[safeSlot] : SCENERY_ONLY_CAMERA_POOL;
   const idx =
     Math.abs(cutIndex * 3 + safeSlot * 5 + variationIndex * 7) % pool.length;
   const maskedBeat = maskNonWeaponKoreanWords(beatText);
   const mentionsObjectOnly =
-    /(단검|식칼|칼날|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝|권총|비비탄|구두)/.test(
+    /(단검|식칼|칼날|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝|권총|비비탄|구두|빗물|하수구|파편)/.test(
       maskedBeat,
     );
 
@@ -835,8 +839,8 @@ function getSlotCameraDirective(
     ? 'Single continuous full-bleed 16:9 widescreen cinema frame filling the entire canvas edge-to-edge.'
     : 'Single continuous full-bleed 16:9 widescreen illustrated digital artwork filling the entire canvas edge-to-edge.';
 
-  if (safeSlot === 1 && mentionsObjectOnly && variationIndex % 2 === 1) {
-    return `${singleFrameCue} CAMERA: Tight close-up detail insert shot focusing on the key object in action, dramatic composition.`;
+  if (mentionsObjectOnly && (safeSlot === 1 || !hasCharacters)) {
+    return `${singleFrameCue} CAMERA: Tight close-up detail shot focusing directly on the physical object, texture, and atmosphere described.`;
   }
 
   const extraVar =
@@ -1434,6 +1438,43 @@ async function extractCharactersFromChapterWithGroq(
   return { characters: [], source: 'empty', reason: 'EXTRACTION_FAILED' };
 }
 
+const BEAT_SCENE_LEXICON: Array<{ keys: string[]; en: string }> = [
+  { keys: ['장대비', '폭우', '비 내리는', '비가 쏟아', '빗속'], en: 'heavy pouring rainstorm' },
+  { keys: ['빗물', '물웅덩이', '고인 빗물', '젖은'], en: 'rain-drenched wet asphalt puddles reflecting city lights' },
+  { keys: ['하수구', '배수구'], en: 'dark street storm drain gutter with rushing rainwater' },
+  { keys: ['도심의 밤', '한밤', '밤거리', '밤바다', '밤'], en: 'dark midnight urban night atmosphere' },
+  { keys: ['검붉은', '붉고 푸른', '네온사인', '네온', '간판'], en: 'glowing crimson red and electric blue neon signs reflected on wet surfaces' },
+  { keys: ['도심 한복판', '도로 위', '거리', '골목'], en: 'dense Seoul downtown city street' },
+  { keys: ['회원제 클럽', '나이트클럽', '클럽'], en: 'exclusive luxury VIP private club exterior with dark marble entrance and subtle gold signage' },
+  { keys: ['고급 레스토랑', '레스토랑'], en: 'upscale luxury fine-dining restaurant entrance' },
+  { keys: ['문지기', '경비원', '가드', '보디가드'], en: 'formal bouncer guard standing by the entrance in a sharp black tuxedo suit and earpiece' },
+  { keys: ['구두', '신발', '보도블록'], en: 'close-up of wet polished leather dress shoes stepping onto rain-soaked sidewalk pavement' },
+  { keys: ['유리 파편', '파편', '깨진 유리'], en: 'flying shattered glass shards bursting through the air' },
+  { keys: ['붉은 실선', '피가', '피빛', '상처', '뺨'], en: 'thin bleeding laceration cut across the cheek with intense crimson fury' },
+  { keys: ['정장', '수트', '양복'], en: 'tailored dark business suit and tie' },
+  { keys: ['드레스', '원피스'], en: 'fitted elegant dress' },
+  { keys: ['계단'], en: 'dimly lit luxury stairwell' },
+  { keys: ['복도'], en: 'long dimly lit corridor' },
+  { keys: ['차 안', '자동차', '리무진', '차량'], en: 'interior of a dark luxury sedan' },
+];
+
+function translateKoreanSceneFallback(koText: string): string {
+  const compact = String(koText || '').replace(/ /g, '');
+  const hits = BEAT_SCENE_LEXICON.filter((e) => e.keys.some((k) => compact.includes(k.replace(/ /g, '')))).map((e) => e.en);
+  return Array.from(new Set(hits)).join(', ');
+}
+
+function translateCharacterRosterToEnglish(roster: string): string {
+  if (!roster.trim()) return '';
+  const entries = roster.split(';').map((s) => s.trim()).filter(Boolean);
+  const translated = entries.map((entry) => {
+    const spec = buildDeterministicCharSpec('character', entry, entry, entry, '');
+    const cleanAscii = stripKoreanAndClean(entry);
+    return [spec.identityEn, spec.wardrobeEn !== 'practical everyday clothing' ? `wearing ${spec.wardrobeEn}` : '', cleanAscii].filter(Boolean).join(', ');
+  });
+  return translated.filter(Boolean).join(' ; ');
+}
+
 async function compileEnglishVisualPromptWithGroq(
   input: {
     rawPrompt: string;
@@ -1453,22 +1494,30 @@ async function compileEnglishVisualPromptWithGroq(
     actorPropBinding: ActorPropBinding;
   },
   budget: SubrequestBudget,
-): Promise<string> {
+): Promise<{ prompt: string; compiler: 'groq' | 'offline_fallback' }> {
   const groqKey = getGroqApiKey();
   const isPhotoStyle = /35mm|cinema|film|movie|real|photo/i.test(String(input.styleAnchor || ''));
+  const hasCharacters = Boolean(input.characterRoster && input.characterRoster.trim());
   const slotCameraRule = getSlotCameraDirective(
     input.cutIndex,
     input.slotIndex,
     `${input.beatText} ${input.actionDesc}`,
     input.variationIndex,
     isPhotoStyle,
+    hasCharacters,
   );
-  const combined = `${input.beatText} ${input.dialogue || ''} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
+  const safeAction = input.actionDesc.includes('현장 행동') ? '' : input.actionDesc;
+  const sceneEnFallback = translateKoreanSceneFallback(`${input.beatText} ${safeAction}`);
+  const rosterEnFallback = translateCharacterRosterToEnglish(input.characterRoster || '');
+  const combined = `${input.beatText} ${input.dialogue || ''} ${safeAction} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
   if (!groqKey || !/[가-힣]/.test(combined) || !budget.canConsume(1)) {
     const cleanRaw = sanitizeVisualPromptTokens(input.rawPrompt);
-    return sanitizeVisualPromptTokens(
-      `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${cleanRaw || 'dramatic Korean narrative scene'}`,
-    );
+    return {
+      prompt: sanitizeVisualPromptTokens(
+        `${slotCameraRule} ${sceneEnFallback || cleanRaw || 'dramatic Korean narrative scene'} ${rosterEnFallback ? `Characters: ${rosterEnFallback}.` : ''} ${input.actorPropBinding.bindingDirective}`,
+      ),
+      compiler: 'offline_fallback',
+    };
   }
 
   const sys = [
@@ -1487,7 +1536,8 @@ async function compileEnglishVisualPromptWithGroq(
     `Chapter Context: ${input.sceneContext || 'Korean dramatic scene'}`,
     `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3, Regeneration Variation #${input.variationIndex}`,
     slotCameraRule,
-    `6-Axis Direction -> Dialogue: ${input.dialogue || '-'} | Action: ${input.actionDesc || '-'} | Expression: ${input.expressionDesc || '-'} | Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`,
+    `6-Axis Direction -> Dialogue: ${input.dialogue || '-'} | Action: ${safeAction || '-'} | Expression: ${input.expressionDesc || '-'} | Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`,
+    sceneEnFallback ? `MANDATORY SCENE ELEMENTS (DO NOT IGNORE): ${sceneEnFallback}` : '',
     input.actorPropBinding.bindingDirective
       ? `MANDATORY ACTOR-PROP BINDING: ${input.actorPropBinding.bindingDirective}`
       : '',
@@ -1535,16 +1585,19 @@ async function compileEnglishVisualPromptWithGroq(
         afterThink.split('"').join(' ').split("'").join(' ').split('`').join(' '),
       );
       if (out.length >= 25) {
-        return `${slotCameraRule} ${out}`;
+        return { prompt: `${slotCameraRule} ${out}`, compiler: 'groq' };
       }
     } catch {
       // try next model
     }
   }
 
-  return sanitizeVisualPromptTokens(
-    `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${input.rawPrompt || 'dramatic Korean narrative scene'}`,
-  );
+  return {
+    prompt: sanitizeVisualPromptTokens(
+      `${slotCameraRule} ${sceneEnFallback || input.rawPrompt || 'dramatic Korean narrative scene'} ${rosterEnFallback ? `Characters: ${rosterEnFallback}.` : ''} ${input.actorPropBinding.bindingDirective}`,
+    ),
+    compiler: 'offline_fallback',
+  };
 }
 
 interface BflGenerationResult {
@@ -2152,8 +2205,8 @@ export async function POST(req: NextRequest) {
         characterRoster,
       );
 
-      // 2) 영문 연출 프롬프트 컴파일 (화풍·6대연출안·재생성 각도 전면 반영)
-      const compiledPrompt = await compileEnglishVisualPromptWithGroq(
+      // 2) 영문 연출 프롬프트 컴파일 (화풍·6대연출안·오프라인 한영 백업 포함)
+      const compiled = await compileEnglishVisualPromptWithGroq(
         {
           rawPrompt,
           beatText,
@@ -2174,13 +2227,14 @@ export async function POST(req: NextRequest) {
         budget,
       );
 
-      const rosterAnchor = characterRoster
-        ? `ACTIVE CHARACTERS (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${characterRoster}. `
-        : 'ENVIRONMENT AND OBJECT FOCUS (Korean setting, grounded cinematic atmosphere, no unrequested portrait faces). ';
+      const englishRoster = translateCharacterRosterToEnglish(characterRoster);
+      const rosterAnchor = englishRoster
+        ? `ACTIVE CHARACTERS (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${englishRoster}. `
+        : 'ENVIRONMENT AND OBJECT FOCUS (Korean setting, grounded cinematic atmosphere, zero unrequested portrait faces). ';
       const propAnchor = actorPropBinding.bindingDirective
         ? `${actorPropBinding.bindingDirective} `
         : '';
-      const lockedPrompt = `${propAnchor}${rosterAnchor}${compiledPrompt}`;
+      const lockedPrompt = `${propAnchor}${rosterAnchor}${compiled.prompt}`;
 
       // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
       let activeSeed = computeDecoupledSeed({
@@ -2246,6 +2300,7 @@ export async function POST(req: NextRequest) {
         imageHash,
         regenNonce,
         usedPrompt: lockedPrompt,
+        promptCompiler: compiled.compiler,
         actorPropLock: actorPropBinding.bindingDirective || null,
         tier: generated.effectiveTier,
         requestedTier: generated.requestedTier,
