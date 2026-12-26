@@ -5298,7 +5298,7 @@ const handleGenerateNovel = async (
                     title="Google Cloud TTS ko-KR 화자(Voice) 선택"
                     className="max-w-[260px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
                   >
-                    {(['chirp3-hd', 'neural2', 'wavenet', 'standard'] as const).map((tierKey) => {
+                    {(['neural2', 'wavenet', 'standard'] as const).map((tierKey) => {
                       const groupVoices = ttsVoiceOptions.filter((v) => v.tier === tierKey);
                       if (groupVoices.length === 0) return null;
                       return (
