@@ -1308,17 +1308,26 @@ export function StoryboardPanel({
       const givenName = full.length >= 3 ? full.slice(1) : full;
       return (Boolean(full) && text.includes(full)) || (givenName.length >= 2 && text.includes(givenName));
     };
-    const hasPersonCueInBeat = ['남자', '여자', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물'].some((k) => beatOnly.includes(k));
-    const hasSceneryOrObjectCue = ['구두', '신발', '빗물', '장대비', '네온', '도로', '하수구', '보도블록', '간판', '빌딩', '클럽 외관', '문', '시계', '전화기', '유리창', '복도'].some((k) => beatOnly.includes(k));
+    const hasPersonCueInBeat = ['남자', '여자', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물', '고개', '얼굴', '미소', '마주', '시선', '눈빛', '손끝', '가슴', '흉골', '숨', '걸음', '목소리', '거물', '수트', '정장'].some((k) => beatOnly.includes(k));
+    const hasSceneryOrObjectCue = ['구두', '신발', '빗물', '장대비', '네온', '도로', '하수구', '보도블록', '간판', '빌딩', '클럽 외관', '시계', '전화기', '유리창', '복도'].some((k) => beatOnly.includes(k));
+    const prevCut = cutIdx > 0 ? sc.cuts[cutIdx - 1] : null;
+    const prevCutContext = prevCut
+      ? `${getCutSubtitleLines(prevCut).join(' ')} ${prevCut.dialogue || ''} ${prevCut.actionDesc || ''}`.toLowerCase()
+      : '';
     const directBeatMatches = characters.filter((ch) => matchesCharInText(ch, beatOnly));
     const contextCutMatches = characters.filter((ch) => matchesCharInText(ch, cutFullContext));
+    const prevCutMatches = prevCutContext ? characters.filter((ch) => matchesCharInText(ch, prevCutContext)) : [];
     const matchedChars =
       directBeatMatches.length > 0
         ? directBeatMatches
         : hasSceneryOrObjectCue && !hasPersonCueInBeat
           ? []
-          : hasPersonCueInBeat && contextCutMatches.length > 0
-            ? contextCutMatches.slice(0, 1)
+          : hasPersonCueInBeat
+            ? contextCutMatches.length > 0
+              ? contextCutMatches.slice(0, 2)
+              : prevCutMatches.length > 0
+                ? prevCutMatches.slice(0, 1)
+                : characters.slice(0, 1)
             : [];
     const activeCharsForBeat = matchedChars.slice(0, 2);
     const characterRoster = activeCharsForBeat
@@ -1328,7 +1337,8 @@ export function StoryboardPanel({
         return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
       })
       .join('; ');
-    const faceRefCandidate = !isRegen && activeCharsForBeat.length === 1 && slotIdx === 0
+    const allowRefForTier = !(targetTier === 'FLASH' && isRegen);
+    const faceRefCandidate = allowRefForTier && activeCharsForBeat.length > 0
       ? activeCharsForBeat.find((ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || '')) ||
         activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront))
       : undefined;
