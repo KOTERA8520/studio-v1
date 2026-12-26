@@ -1139,6 +1139,57 @@ export default function OneStopStudioPage() {
   return <StudioMainContent />;
 }
 
+type TtsMoodKey = 'default' | 'calm' | 'tense' | 'deep' | 'bright';
+type TtsVoiceTier = 'chirp3-hd' | 'neural2' | 'wavenet' | 'standard' | 'other';
+
+interface TtsVoiceOption {
+  name: string;
+  tier: TtsVoiceTier;
+  gender: string;
+  label: string;
+  supportsPitch: boolean;
+}
+
+const TTS_LEGACY_VOICE_MAP: Record<'male' | 'female' | 'calm', string> = {
+  male: 'ko-KR-Neural2-C',
+  female: 'ko-KR-Neural2-A',
+  calm: 'ko-KR-Neural2-B',
+};
+
+const TTS_MOOD_OPTIONS: Array<{
+  key: TtsMoodKey;
+  label: string;
+  speakingRate: number;
+  pitch: number;
+}> = [
+  { key: 'default', label: '기본', speakingRate: 1.0, pitch: 0 },
+  { key: 'calm', label: '차분(내레이션)', speakingRate: 0.92, pitch: -0.5 },
+  { key: 'tense', label: '긴박/스릴러', speakingRate: 1.12, pitch: -1.5 },
+  { key: 'deep', label: '중후한 저음', speakingRate: 0.88, pitch: -3.5 },
+  { key: 'bright', label: '밝은/경쾌함', speakingRate: 1.06, pitch: 2.0 },
+];
+
+const TTS_TIER_GROUP_LABELS: Record<Exclude<TtsVoiceTier, 'other'>, string> = {
+  'chirp3-hd': 'Chirp 3: HD (초고품질 · 음높이 자동 제외)',
+  neural2: 'Neural2 (고품질)',
+  wavenet: 'WaveNet (자연스러움)',
+  standard: 'Standard (표준)',
+};
+
+const TTS_FALLBACK_VOICES: TtsVoiceOption[] = [
+  { name: 'ko-KR-Neural2-A', tier: 'neural2', gender: 'FEMALE', label: '[Neural2] A (여)', supportsPitch: true },
+  { name: 'ko-KR-Neural2-B', tier: 'neural2', gender: 'FEMALE', label: '[Neural2] B (여)', supportsPitch: true },
+  { name: 'ko-KR-Neural2-C', tier: 'neural2', gender: 'MALE', label: '[Neural2] C (남)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-A', tier: 'wavenet', gender: 'FEMALE', label: '[WaveNet] A (여)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-B', tier: 'wavenet', gender: 'FEMALE', label: '[WaveNet] B (여)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-C', tier: 'wavenet', gender: 'MALE', label: '[WaveNet] C (남)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-D', tier: 'wavenet', gender: 'MALE', label: '[WaveNet] D (남)', supportsPitch: true },
+  { name: 'ko-KR-Standard-A', tier: 'standard', gender: 'FEMALE', label: '[Standard] A (여)', supportsPitch: true },
+  { name: 'ko-KR-Standard-B', tier: 'standard', gender: 'FEMALE', label: '[Standard] B (여)', supportsPitch: true },
+  { name: 'ko-KR-Standard-C', tier: 'standard', gender: 'MALE', label: '[Standard] C (남)', supportsPitch: true },
+  { name: 'ko-KR-Standard-D', tier: 'standard', gender: 'MALE', label: '[Standard] D (남)', supportsPitch: true },
+];
+
 function StudioMainContent() {
   const [isHydrated, setIsHydrated] = useState(false);
 
@@ -1170,12 +1221,28 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [isEnsChargeOpen, setIsEnsChargeOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [voiceType, setVoiceType] = useState<'male' | 'female' | 'calm'>('male');
+  const [selectedVoiceName, setSelectedVoiceName] = useState<string>(TTS_LEGACY_VOICE_MAP.male);
+  const [ttsMood, setTtsMood] = useState<TtsMoodKey>('default');
+  const [ttsPitch, setTtsPitch] = useState<number>(0);
+  const [ttsVoiceOptions, setTtsVoiceOptions] = useState<TtsVoiceOption[]>(TTS_FALLBACK_VOICES);
+  const [ttsVoiceSource, setTtsVoiceSource] = useState<'loading' | 'live' | 'cache' | 'fallback'>('loading');
   const [ttsSpeed, setTtsSpeed] = useState<number>(1.0);
   const [isTtsLoading, setIsTtsLoading] = useState(false);
   const [ttsAudioUrl, setTtsAudioUrl] = useState('');
   const [ttsNotice, setTtsNotice] = useState('');
   const [chapterTtsMap, setChapterTtsMap] = useState<
-    Record<number, { audioDataUrl: string; voiceType: 'male' | 'female' | 'calm'; speed: number; combined?: boolean }>
+    Record<
+      number,
+      {
+        audioDataUrl: string;
+        voiceType: 'male' | 'female' | 'calm';
+        voiceName?: string;
+        mood?: TtsMoodKey;
+        pitch?: number;
+        speed: number;
+        combined?: boolean;
+      }
+    >
   >({});
   const [isTtsResultModalOpen, setIsTtsResultModalOpen] = useState(false);
   const [isTtsPlayerOpen, setIsTtsPlayerOpen] = useState(true);
@@ -1297,6 +1364,36 @@ const [driveConnected, setDriveConnected] = useState(false);
   const driveConnectedRef = useRef(false);
   const lastAutoSaveFingerprintRef = useRef('');
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/tts', { cache: 'no-store', credentials: 'include' });
+        if (!res.ok || cancelled) {
+          if (!cancelled) setTtsVoiceSource('fallback');
+          return;
+        }
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          voiceSource?: 'live' | 'cache' | 'fallback';
+          voices?: TtsVoiceOption[];
+        } | null;
+        if (cancelled) return;
+        if (Array.isArray(json?.voices) && json.voices.length > 0) {
+          setTtsVoiceOptions(json.voices);
+          setTtsVoiceSource(json.voiceSource || 'live');
+        } else {
+          setTtsVoiceSource('fallback');
+        }
+      } catch {
+        if (!cancelled) setTtsVoiceSource('fallback');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setChapterTtsMap({});
@@ -5127,28 +5224,95 @@ const handleGenerateNovel = async (
               onClick={(e) => e.stopPropagation()}
               className="bg-slate-950 border border-indigo-800/60 rounded-lg p-3 space-y-2 text-xs"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-bold text-indigo-300">
-                    🎙️ 보이스북 MP3 제작 (제{currentChapter}장 · 200엔스)
-                  </span>
-                  {chapterTtsMap[currentChapter]?.combined && (
-                    <span className="rounded border border-emerald-600/70 bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      ✓ 소설 결합됨
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-indigo-300">
+                      🎙️ 보이스북 MP3 제작 (제{currentChapter}장 · 200엔스)
                     </span>
-                  )}
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                        ttsVoiceSource === 'live' || ttsVoiceSource === 'cache'
+                          ? 'border-emerald-700/70 bg-emerald-950/70 text-emerald-300'
+                          : 'border-amber-700/70 bg-amber-950/60 text-amber-200'
+                      }`}
+                    >
+                      화자 풀: {ttsVoiceSource === 'live' ? `실시간 ${ttsVoiceOptions.length}종` : ttsVoiceSource === 'cache' ? `캐시 ${ttsVoiceOptions.length}종` : ttsVoiceSource === 'loading' ? '조회 중' : `폴백 ${ttsVoiceOptions.length}종`}
+                    </span>
+                    {chapterTtsMap[currentChapter]?.combined && (
+                      <span className="rounded border border-emerald-600/70 bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        ✓ 소설 결합됨
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[10px] text-slate-400 mr-0.5">빠른 선택:</span>
+                    {([
+                      { key: 'male', label: '남성' },
+                      { key: 'female', label: '여성' },
+                      { key: 'calm', label: '차분' },
+                    ] as const).map((preset) => {
+                      const active = voiceType === preset.key && selectedVoiceName === TTS_LEGACY_VOICE_MAP[preset.key];
+                      return (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          disabled={isTtsLoading}
+                          onClick={() => {
+                            setVoiceType(preset.key);
+                            setSelectedVoiceName(TTS_LEGACY_VOICE_MAP[preset.key]);
+                            if (preset.key === 'calm') {
+                              const calmMood = TTS_MOOD_OPTIONS.find((m) => m.key === 'calm');
+                              setTtsMood('calm');
+                              if (calmMood) {
+                                setTtsSpeed(calmMood.speakingRate);
+                                setTtsPitch(calmMood.pitch);
+                              }
+                            }
+                          }}
+                          className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                            active
+                              ? 'border-indigo-400 bg-indigo-600/40 text-indigo-100'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   <select
-                    value={voiceType}
-                    onChange={(e) => setVoiceType(e.target.value as 'male' | 'female' | 'calm')}
+                    value={selectedVoiceName}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setSelectedVoiceName(nextName);
+                      const found = ttsVoiceOptions.find((v) => v.name === nextName);
+                      if (found?.gender === 'FEMALE') setVoiceType('female');
+                      else if (found?.gender === 'MALE') setVoiceType('male');
+                    }}
                     disabled={isTtsLoading}
-                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
+                    title="Google Cloud TTS ko-KR 화자(Voice) 선택"
+                    className="max-w-[260px] rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
                   >
-                    <option value="male">남성 내레이션</option>
-                    <option value="female">여성 내레이션</option>
-                    <option value="calm">차분한 내레이션</option>
+                    {(['chirp3-hd', 'neural2', 'wavenet', 'standard'] as const).map((tierKey) => {
+                      const groupVoices = ttsVoiceOptions.filter((v) => v.tier === tierKey);
+                      if (groupVoices.length === 0) return null;
+                      return (
+                        <optgroup key={tierKey} label={TTS_TIER_GROUP_LABELS[tierKey]}>
+                          {groupVoices.map((v) => (
+                            <option key={v.name} value={v.name}>
+                              {v.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
                   </select>
+
                   <select
                     value={ttsSpeed}
                     onChange={(e) => {
@@ -5157,16 +5321,54 @@ const handleGenerateNovel = async (
                       if (ttsAudioRef.current) ttsAudioRef.current.playbackRate = rate;
                     }}
                     disabled={isTtsLoading}
+                    title="말하기 속도 (서버 합성 범위 0.75x ~ 1.25x)"
                     className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-50"
                   >
                     <option value={0.8}>0.8x</option>
+                    <option value={0.88}>0.88x</option>
                     <option value={0.9}>0.9x</option>
+                    <option value={0.92}>0.92x</option>
                     <option value={1.0}>1.0x</option>
+                    <option value={1.06}>1.06x</option>
                     <option value={1.1}>1.1x</option>
+                    <option value={1.12}>1.12x</option>
                     <option value={1.2}>1.2x</option>
+                    <option value={1.25}>1.25x</option>
                     <option value={1.3}>1.3x</option>
                     <option value={1.5}>1.5x</option>
                   </select>
+
+                  {(() => {
+                    const activeVoice = ttsVoiceOptions.find((v) => v.name === selectedVoiceName);
+                    const pitchSupported = activeVoice ? activeVoice.supportsPitch : !/Chirp/i.test(selectedVoiceName);
+                    return (
+                      <>
+                        <select
+                          value={ttsPitch}
+                          onChange={(e) => setTtsPitch(Number(e.target.value))}
+                          disabled={isTtsLoading || !pitchSupported}
+                          title={pitchSupported ? '음높이(pitch)' : '선택한 모델은 음높이(pitch) 파라미터를 지원하지 않아 자동 제외됩니다.'}
+                          className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 disabled:opacity-40"
+                        >
+                          <option value={-4}>음높이 -4</option>
+                          <option value={-3.5}>음높이 -3.5</option>
+                          <option value={-2}>음높이 -2</option>
+                          <option value={-1.5}>음높이 -1.5</option>
+                          <option value={-0.5}>음높이 -0.5</option>
+                          <option value={0}>음높이 0</option>
+                          <option value={1}>음높이 +1</option>
+                          <option value={2}>음높이 +2</option>
+                          <option value={4}>음높이 +4</option>
+                        </select>
+                        {!pitchSupported && (
+                          <span className="rounded border border-amber-600/60 bg-amber-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                            음높이 자동 제외
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()}
+
                   <button
                     type="button"
                     disabled={isTtsLoading}
@@ -5190,10 +5392,10 @@ const handleGenerateNovel = async (
                         return;
                       }
                       setIsTtsLoading(true);
-                      setTtsNotice(`제${currentChapter}장 구간별 음성 생성 중...`);
+                      setTtsNotice(`제${currentChapter}장 구간별 음성 생성 중... (${selectedVoiceName})`);
                       try {
                         const idempKey = `${currentChapter}_${Date.now()}`;
-                        const res = await fetch('/api/ens', {
+                        const res = await fetch('/api/tts', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           credentials: 'include',
@@ -5203,7 +5405,10 @@ const handleGenerateNovel = async (
                             text: novelContent,
                             chapterNo: currentChapter,
                             voiceType,
+                            voiceName: selectedVoiceName,
+                            mood: ttsMood === 'default' ? undefined : ttsMood,
                             speakingRate: ttsSpeed,
+                            pitch: ttsPitch,
                             idempotencyKey: idempKey,
                           }),
                         });
@@ -5212,7 +5417,12 @@ const handleGenerateNovel = async (
                           success?: boolean;
                           audioDataUrl?: string;
                           balanceEns?: number;
+                          earnedEns?: number;
                           chunkCount?: number;
+                          voiceName?: string;
+                          mood?: string | null;
+                          filteredParams?: string[];
+                          fallbackApplied?: boolean;
                           error?: string;
                         } = {};
                         try {
@@ -5221,15 +5431,26 @@ const handleGenerateNovel = async (
                           // non-JSON response
                         }
                         if (typeof json.balanceEns === 'number') setEnsBalance(json.balanceEns);
+                        if (typeof json.earnedEns === 'number') setEnsEarned(json.earnedEns);
                         if (!res.ok || !json.success || !json.audioDataUrl) {
                           setTtsNotice(json.error || `보이스북 생성 실패 (HTTP ${res.status}: ${rawText.slice(0, 120)})`);
                           return;
                         }
+                        const usedVoice = json.voiceName || selectedVoiceName;
+                        const filteredNote =
+                          Array.isArray(json.filteredParams) && json.filteredParams.length > 0
+                            ? ` · 자동제외:${json.filteredParams.join(',')}`
+                            : '';
+                        const fallbackNote = json.fallbackApplied ? ' · 폴백적용' : '';
+                        const moodLabel = TTS_MOOD_OPTIONS.find((m) => m.key === ttsMood)?.label || '기본';
                         setChapterTtsMap((prev) => ({
                           ...prev,
                           [currentChapter]: {
                             audioDataUrl: json.audioDataUrl!,
                             voiceType,
+                            voiceName: usedVoice,
+                            mood: ttsMood,
+                            pitch: ttsPitch,
                             speed: ttsSpeed,
                             combined: prev[currentChapter]?.combined,
                           },
@@ -5237,16 +5458,43 @@ const handleGenerateNovel = async (
                         setTtsAudioUrl(json.audioDataUrl);
                         setIsTtsPlayerOpen(true);
                         setIncludeTtsInPublish(true);
-                        setTtsNotice(`✓ 제${currentChapter}장 보이스북 MP3 완성! (${json.chunkCount || 1}구간 병합 · 200엔스 차감)`);
+                        setTtsNotice(`✓ 제${currentChapter}장 보이스북 MP3 완성! (${usedVoice} · ${moodLabel} · ${json.chunkCount || 1}구간 병합${filteredNote}${fallbackNote} · 200엔스 차감)`);
                         setIsTtsResultModalOpen(true);
                       } finally {
                         setIsTtsLoading(false);
                       }
                     }}
-                    className="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1 text-[11px] font-bold text-white transition"
+                    className="ml-auto rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-1 text-[11px] font-bold text-white transition"
                   >
                     {isTtsLoading ? '음성 생성 중...' : '🎙️ 보이스북 제작 (200엔스)'}
                   </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] text-slate-400 mr-0.5">톤/모드:</span>
+                  {TTS_MOOD_OPTIONS.map((m) => {
+                    const active = ttsMood === m.key;
+                    return (
+                      <button
+                        key={m.key}
+                        type="button"
+                        disabled={isTtsLoading}
+                        onClick={() => {
+                          setTtsMood(m.key);
+                          setTtsSpeed(m.speakingRate);
+                          setTtsPitch(m.pitch);
+                          if (ttsAudioRef.current) ttsAudioRef.current.playbackRate = m.speakingRate;
+                        }}
+                        className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                          active
+                            ? 'border-cyan-400 bg-cyan-600/30 text-cyan-100'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               {ttsNotice && <div className="text-[11px] font-semibold text-emerald-300">{ttsNotice}</div>}
@@ -5874,6 +6122,9 @@ const handleGenerateNovel = async (
                     [currentChapter]: {
                       audioDataUrl: ttsAudioUrl,
                       voiceType,
+                      voiceName: selectedVoiceName,
+                      mood: ttsMood,
+                      pitch: ttsPitch,
                       speed: ttsSpeed,
                       combined: true,
                     },
