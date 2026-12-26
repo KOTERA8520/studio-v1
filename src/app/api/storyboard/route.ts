@@ -213,9 +213,9 @@ const BFL_ENDPOINTS: Record<Tier, string> = {
 const BFL_PRO_LEGACY_ENDPOINT = 'https://api.bfl.ai/v1/flux-pro-1.1';
 
 const TIER_FALLBACK_CHAIN: Record<Tier, Tier[]> = {
-  FLASH: ['FLASH', 'PRO', 'ULTRA'],
-  PRO: ['PRO', 'ULTRA'],
-  ULTRA: ['ULTRA', 'PRO'],
+  FLASH: ['FLASH'],
+  PRO: ['PRO'],
+  ULTRA: ['ULTRA'],
 };
 
 function getBflFlashEndpoint(): string {
@@ -1569,8 +1569,13 @@ async function generateCutImageWithBfl(
       pollJson.status === 'Request Moderated' ||
       pollJson.error
     ) {
+      const isModerated =
+        pollJson.status === 'Moderated' ||
+        pollJson.status === 'Request Moderated';
       throw new Error(
-        `BFL 생성 실패 (${effectiveTier}/${pollJson.status || 'ERROR'}): ${pollJson.error || '모더레이션 차단'}`,
+        isModerated
+          ? `MODERATED_BLOCKED:${effectiveTier}:${pollJson.error || '모더레이션 차단'}`
+          : `BFL 생성 실패 (${effectiveTier}/${pollJson.status || 'ERROR'}): ${pollJson.error || '알 수 없는 오류'}`,
       );
     }
   }
@@ -1950,6 +1955,23 @@ export async function POST(req: NextRequest) {
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : '스토리보드 API 오류';
+    if (message.startsWith('MODERATED_BLOCKED:')) {
+      const [, blockedTier, reason] = message.split(':');
+      return NextResponse.json(
+        {
+          error: `BFL 생성 실패 (${blockedTier}/Request Moderated): ${reason || '모더레이션 차단'}`,
+          code: 'MODERATION_BLOCKED',
+          tier: blockedTier,
+          requiresUserConfirmation: true,
+          options: [
+            { id: 'RETRY_FLASH_SANITIZED', label: '문구 완화 후 FLASH 재시도 (무료)', targetTier: 'FLASH', sanitizePrompt: true },
+            { id: 'PROMOTE_PRO', label: 'PRO 티어로 재시도 (엔스 소모 동의)', targetTier: 'PRO', requiresConsent: true },
+            { id: 'CANCEL', label: '취소', action: 'CANCEL' },
+          ],
+        },
+        { status: 422 },
+      );
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
