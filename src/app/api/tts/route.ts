@@ -126,7 +126,7 @@ async function fetchKoKrVoices(apiKey: string): Promise<{ voices: VoiceOption[];
       const name = typeof v.name === 'string' ? v.name.trim() : '';
       if (!name || !isSafeKoKrVoiceName(name)) continue;
       const tier = classifyVoiceTier(name);
-      if (tier === 'other') continue;
+      if (tier === 'chirp3-hd' || tier === 'other') continue;
       const gender = typeof v.ssmlGender === 'string' ? v.ssmlGender.toUpperCase() : 'NEUTRAL';
       map.set(name, {
         name,
