@@ -851,23 +851,24 @@ async function extractCharactersFromChapterWithGroq(
 function getSlotCameraDirective(cutIndex: number, slotIndex: number, beatText: string): string {
   const text = `${beatText}`;
   const mentionsObjectOnly = /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝)/.test(text);
+  const singleFrameLock = 'SINGLE FULL-BLEED FRAME ONLY, strictly 1 unified canvas, NO split screen, NO side-by-side diptych, NO collage, NO grid, NO inset boxes, NO borders.';
   if (slotIndex === 1 && mentionsObjectOnly) {
-    return 'FRAMING: focused close-up insert shot centered on the key object or hands in the exact story room, shallow depth of field, clear realistic anatomy.';
+    return `${singleFrameLock} FRAMING: extreme tight close-up insert on the single key object or hands only, shallow depth of field, no split panels.`;
   }
   if (slotIndex === 1) {
-    return 'FRAMING: tight single-character close-up portrait of the active speaker or reactor inside the story room, clear expressive face, blurred background.';
+    return `${singleFrameLock} FRAMING: intimate tight close-up or over-the-shoulder reaction shot of ONE focal character, shifted camera angle from panel 1, no split panels.`;
   }
   if (slotIndex === 2) {
     const altShots = [
-      'FRAMING: dramatic low-angle two-shot in the room, dynamic diagonal composition, strong rim shadow.',
-      'FRAMING: over-the-shoulder rear perspective looking past one foreground character toward the doorway or focal subject.',
-      'FRAMING: tight side-profile close-up capturing tension and room clue in realistic story lighting.',
+      'FRAMING: dramatic low-angle shot looking up at the action, strong rim light, single unified frame.',
+      'FRAMING: rear over-the-shoulder perspective looking past the subject toward the focal threat, single unified frame.',
+      'FRAMING: high-angle birds-eye or Dutch-tilt payoff shot capturing the aftermath, single unified frame.',
     ];
-    return altShots[(cutIndex + slotIndex) % altShots.length];
+    return `${singleFrameLock} ${altShots[(cutIndex + slotIndex) % altShots.length]}`;
   }
   return cutIndex % 2 === 0
-    ? 'FRAMING: dynamic medium two-shot showing specific room architecture and character action.'
-    : 'FRAMING: atmospheric wide establishing shot inside the story room showing spatial depth and characters in motion.';
+    ? `${singleFrameLock} FRAMING: wide environmental establishing shot with clear spatial depth and architectural context.`
+    : `${singleFrameLock} FRAMING: full-body medium-wide action shot showing blocking and distance between subjects.`.
 }
 
 async function compileEnglishVisualPromptWithGroq(input: {
@@ -987,9 +988,9 @@ async function generateCutImageWithBfl(
     .trim();
 
   const frameCue = isLandscapeSlot
-    ? 'Single full-bleed horizontal 16:9 cinematic panel, full heads faces and hands clearly framed inside safe area'
-    : 'Single full-bleed vertical frame';
-  const cleanPrompt = `${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. ${frameCue}, edge-to-edge composition, completely free of text, letters, speech bubbles, captions, borders, or panels.`;
+    ? 'Single full-bleed horizontal 16:9 cinematic panel, one unbroken image edge-to-edge, no split screen, no diptych, no collage, no multi-panel layout, full heads faces and hands clearly framed inside safe area'
+    : 'Single full-bleed vertical frame, one unbroken image edge-to-edge, no split screen, no collage';
+  const cleanPrompt = `${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. ${frameCue}, completely free of text, letters, quotation marks, speech bubbles, captions, borders, or panels.`;
 
   const rawRefB64 = String(referenceImageBase64 || '')
     .replace(/^data:image\/[^;]+;base64,/, '')
