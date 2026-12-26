@@ -20,6 +20,23 @@ const VOICE_PRESETS: Record<string, string> = {
   standard: 'ko-KR-Standard-A',
 };
 
+type MoodKey = 'calm' | 'tense' | 'deep' | 'bright';
+
+const MOOD_PRESETS: Record<MoodKey, { speakingRate: number; pitch: number }> = {
+  calm: { speakingRate: 0.92, pitch: -0.5 },
+  tense: { speakingRate: 1.12, pitch: -1.5 },
+  deep: { speakingRate: 0.88, pitch: -3.5 },
+  bright: { speakingRate: 1.06, pitch: 2.0 },
+};
+
+function isPitchRestrictedVoice(name: string): boolean {
+  return /Chirp/i.test(name);
+}
+
+function isSafeKoKrVoiceName(name: string): boolean {
+  return /^ko-KR-[A-Za-z0-9-]+$/.test(name);
+}
+
 function utf8ByteLength(str: string): number {
   return new TextEncoder().encode(str).length;
 }
@@ -106,9 +123,22 @@ async function synthesizeChunk(
   text: string,
   voiceName: string,
   speakingRate: number,
-): Promise<{ ok: boolean; bytes?: Uint8Array; error?: string }> {
-  const callApi = async (targetVoice: string) =>
-    fetch(`${TTS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
+  pitch: number,
+): Promise<{
+  ok: boolean;
+  bytes?: Uint8Array;
+  error?: string;
+  usedVoiceName?: string;
+  appliedSpeakingRate?: number;
+  appliedPitch?: number;
+  filteredParams?: string[];
+  fallbackApplied?: boolean;
+}> {
+  const callApi = async (targetVoice: string, includeRate: boolean, includePitch: boolean) => {
+    const audioConfig: Record<string, unknown> = { audioEncoding: 'MP3' };
+    if (includeRate) audioConfig.speakingRate = speakingRate;
+    if (includePitch) audioConfig.pitch = pitch;
+    return fetch(`${TTS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(20000),
@@ -118,20 +148,55 @@ async function synthesizeChunk(
           languageCode: 'ko-KR',
           name: targetVoice,
         },
-        audioConfig: {
-          audioEncoding: 'MP3',
-          speakingRate,
-        },
+        audioConfig,
       }),
     });
+  };
+
+  const filteredParams: string[] = [];
+  const addFiltered = (key: string) => {
+    if (!filteredParams.includes(key)) filteredParams.push(key);
+  };
+
+  let usedVoiceName = voiceName;
+  let fallbackApplied = false;
+  let sendRate = true;
+  let sendPitch = pitch !== 0 && !isPitchRestrictedVoice(voiceName);
+  if (pitch !== 0 && isPitchRestrictedVoice(voiceName)) {
+    addFiltered('pitch');
+  }
 
   let res: Response | null = null;
   let lastErrMsg = '';
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      res = await callApi(voiceName);
-      if ((res.status === 400 || res.status === 404) && voiceName !== 'ko-KR-Standard-A') {
-        res = await callApi('ko-KR-Standard-A');
+      res = await callApi(usedVoiceName, sendRate, sendPitch);
+      if (res.status === 400 && sendPitch) {
+        sendPitch = false;
+        addFiltered('pitch');
+        res = await callApi(usedVoiceName, sendRate, sendPitch);
+      }
+      if (res.status === 400 && sendRate) {
+        sendRate = false;
+        addFiltered('speakingRate');
+        res = await callApi(usedVoiceName, sendRate, sendPitch);
+      }
+      if ((res.status === 400 || res.status === 404) && usedVoiceName !== 'ko-KR-Standard-A') {
+        usedVoiceName = 'ko-KR-Standard-A';
+        fallbackApplied = true;
+        sendRate = true;
+        sendPitch = pitch !== 0;
+        res = await callApi(usedVoiceName, sendRate, sendPitch);
+        if (res.status === 400 && sendPitch) {
+          sendPitch = false;
+          addFiltered('pitch');
+          res = await callApi(usedVoiceName, sendRate, sendPitch);
+        }
+        if (res.status === 400 && sendRate) {
+          sendRate = false;
+          addFiltered('speakingRate');
+          res = await callApi(usedVoiceName, sendRate, sendPitch);
+        }
       }
       if (res.ok) break;
       lastErrMsg = `Google TTS HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 180)}`;
@@ -147,7 +212,15 @@ async function synthesizeChunk(
   if (!data?.audioContent) {
     return { ok: false, error: 'Google TTS 응답에 오디오 데이터가 없습니다.' };
   }
-  return { ok: true, bytes: decodeBase64ToBytes(data.audioContent) };
+  return {
+    ok: true,
+    bytes: decodeBase64ToBytes(data.audioContent),
+    usedVoiceName,
+    appliedSpeakingRate: sendRate ? speakingRate : 1,
+    appliedPitch: sendPitch ? pitch : 0,
+    filteredParams,
+    fallbackApplied,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -228,9 +301,24 @@ export async function POST(req: NextRequest) {
       const rawText = String(body.text || '').trim();
       const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
       const voiceKey = String(body.voiceType || 'male').trim();
-      const voiceName = VOICE_PRESETS[voiceKey] || VOICE_PRESETS.male;
-      const rawRate = Number(body.speakingRate ?? 1);
+      const requestedVoiceRaw = String(body.voiceName || '').trim();
+      const voiceName = isSafeKoKrVoiceName(requestedVoiceRaw)
+        ? requestedVoiceRaw
+        : VOICE_PRESETS[voiceKey] || VOICE_PRESETS.male;
+      const rawMood = String(body.mood || '').trim();
+      const moodKey: MoodKey | null = Object.prototype.hasOwnProperty.call(MOOD_PRESETS, rawMood)
+        ? (rawMood as MoodKey)
+        : voiceKey === 'calm'
+          ? 'calm'
+          : null;
+      const moodPreset = moodKey ? MOOD_PRESETS[moodKey] : null;
+      const hasExplicitRate =
+        body.speakingRate !== undefined && body.speakingRate !== null && body.speakingRate !== '';
+      const rawRate = hasExplicitRate ? Number(body.speakingRate) : moodPreset?.speakingRate ?? 1;
       const speakingRate = Number.isFinite(rawRate) ? Math.max(0.8, Math.min(1.5, rawRate)) : 1;
+      const hasExplicitPitch = body.pitch !== undefined && body.pitch !== null && body.pitch !== '';
+      const rawPitch = hasExplicitPitch ? Number(body.pitch) : moodPreset?.pitch ?? 0;
+      const pitch = Number.isFinite(rawPitch) ? Math.max(-6, Math.min(6, rawPitch)) : 0;
       const idempotencyKey = String(body.idempotencyKey || '').trim().slice(0, 40);
 
       if (rawText.length < 30) {
@@ -288,8 +376,14 @@ export async function POST(req: NextRequest) {
       }
 
       const audioChunks: Uint8Array[] = [];
+      let effectiveVoiceName = voiceName;
+      let appliedSpeakingRate = speakingRate;
+      let appliedPitch = pitch;
+      let fallbackApplied = false;
+      const filteredParamSet = new Set<string>();
+
       for (const chunkText of chunks) {
-        const synth = await synthesizeChunk(ttsApiKey, chunkText, voiceName, speakingRate);
+        const synth = await synthesizeChunk(ttsApiKey, chunkText, voiceName, speakingRate, pitch);
         if (!synth.ok || !synth.bytes) {
           const refund = await adjustEnsBalance(
             db,
@@ -308,6 +402,13 @@ export async function POST(req: NextRequest) {
             { status: 502, headers: { 'Cache-Control': 'no-store' } },
           );
         }
+        if (synth.usedVoiceName) effectiveVoiceName = synth.usedVoiceName;
+        if (typeof synth.appliedSpeakingRate === 'number') appliedSpeakingRate = synth.appliedSpeakingRate;
+        if (typeof synth.appliedPitch === 'number') appliedPitch = synth.appliedPitch;
+        if (synth.fallbackApplied) fallbackApplied = true;
+        if (Array.isArray(synth.filteredParams)) {
+          for (const p of synth.filteredParams) filteredParamSet.add(p);
+        }
         audioChunks.push(synth.bytes);
       }
 
@@ -323,8 +424,13 @@ export async function POST(req: NextRequest) {
           earnedEns: deductRes.user.earned_ens,
           chunkCount: chunks.length,
           charCount: rawText.length,
-          voiceName,
-          speakingRate,
+          requestedVoiceName: voiceName,
+          voiceName: effectiveVoiceName,
+          mood: moodKey,
+          speakingRate: appliedSpeakingRate,
+          pitch: appliedPitch,
+          filteredParams: Array.from(filteredParamSet),
+          fallbackApplied,
           audioDataUrl,
           audioBase64: mp3Base64,
         },
