@@ -868,7 +868,7 @@ function getSlotCameraDirective(cutIndex: number, slotIndex: number, beatText: s
   }
   return cutIndex % 2 === 0
     ? `${singleFrameLock} FRAMING: wide environmental establishing shot with clear spatial depth and architectural context.`
-    : `${singleFrameLock} FRAMING: full-body medium-wide action shot showing blocking and distance between subjects.`.
+    : `${singleFrameLock} FRAMING: full-body medium-wide action shot showing blocking and distance between subjects.`;
 }
 
 async function compileEnglishVisualPromptWithGroq(input: {
