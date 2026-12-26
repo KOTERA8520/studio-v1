@@ -1654,9 +1654,12 @@ async function generateCutImageWithBfl(
 
   const profile = getStyleProfile(options.imageStyleId);
   const strippedCore = sanitizeVisualPromptTokens(prompt);
+  const isPhotoStyle = /35mm|cinema|film|movie|real|photo/i.test(String(options.imageStyleId ?? ''));
+  const mediumWord = isPhotoStyle ? 'film frame' : 'illustration artwork';
+  const verticalWord = isPhotoStyle ? 'photograph' : 'illustration artwork';
   const frameCue = isLandscapeSlot
-    ? 'Single continuous horizontal 16:9 widescreen film frame filling the canvas edge-to-edge, full heads faces and hands cleanly framed inside safe margins'
-    : 'Single continuous vertical full-bleed photograph filling the canvas edge-to-edge';
+    ? `Single continuous horizontal 16:9 widescreen ${mediumWord} filling the canvas edge-to-edge, clean composition framed inside safe margins`
+    : `Single continuous vertical full-bleed ${verticalWord} filling the canvas edge-to-edge`;
 
   const stagingCue = options.forceFreshStaging
     ? 'Preserve only character facial identity and wardrobe from the reference; compose a completely new camera angle, fresh posture, and distinct spatial staging.'
