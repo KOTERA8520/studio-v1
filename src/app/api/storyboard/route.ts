@@ -2134,11 +2134,7 @@ export async function POST(req: NextRequest) {
             : 0;
       const variationIndex = regenNonce > 0 ? (regenNonce % 4) + 1 : 0;
 
-      const rawRefInput =
-        typeof bodyObj.referenceImageBase64 === 'string'
-          ? bodyObj.referenceImageBase64
-          : '';
-      const referenceImageBase64 = tier === 'FLASH' && regenNonce > 0 ? '' : rawRefInput;
+      const referenceImageBase64 = '';
 
       if (!rawPrompt && !beatText) {
         return NextResponse.json(
