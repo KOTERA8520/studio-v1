@@ -693,16 +693,21 @@ export function StoryboardPanel({
   const handleGenerateCharacterSheet = async (
     char: CharacterBibleItem,
     sheetType: CharSheetType,
-    overrideFaceRefB64?: string,
+    overrideRefB64?: string,
   ): Promise<string> => {
     const busyKey = `${char.id}:${sheetType}`;
+    const sheetLabel = CHAR_SHEET_LABELS.find((s) => s.key === sheetType)?.label || '캐릭터 시트';
     setCharGeneratingKey(busyKey);
     setCharErrorMap((prev) => ({ ...prev, [busyKey]: '' }));
     const chapterOutfit = chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
     const charSeed = char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`);
-    const allowRef = sheetType === 'faceSide' || sheetType === 'bodyBack';
-    const refB64 = allowRef ? (overrideFaceRefB64 || charSnapshotsMap[char.id]?.faceFront || '') : '';
-    setStatusNote(`[${char.name}] ${sheetType} 시트 생성 중... (시드 ${charSeed})`);
+    const refB64 =
+      sheetType === 'faceSide'
+        ? overrideRefB64 || charSnapshotsMap[char.id]?.faceFront || ''
+        : sheetType === 'bodyBack'
+          ? overrideRefB64 || charSnapshotsMap[char.id]?.bodyFront || charSnapshotsMap[char.id]?.faceFront || ''
+          : '';
+    setStatusNote(`[${char.name}] ${sheetLabel} 생성 중... (시드 ${charSeed})`);
     try {
       const allowed = await consumeEnsBeforeAction(
         `img_${effectiveImageTier.toLowerCase()}_${resolution}`,
@@ -710,31 +715,13 @@ export function StoryboardPanel({
       );
       if (!allowed) return '';
       const rawKo = `${char.identityPrompt} ${char.role} ${chapterOutfit || char.defaultWardrobe}`;
-      const isFemale = /(여성|여자|여배우|드레스|원피스|치마|소녀|모녀|female|woman|lady|dress)/i.test(rawKo);
-      const isMale = !isFemale && /(남성|남자|남배우|정장|수트|male|man)/i.test(rawKo);
-      const translateWardrobeBackend = (koOutfit: string) => {
-        const out: string[] = [];
-        if (/벨벳/.test(koOutfit)) out.push('velvet');
-        if (/검정|블랙|흑색/.test(koOutfit)) out.push('black');
-        if (/드레스|원피스/.test(koOutfit)) out.push('fitted dress');
-        if (/정장|수트/.test(koOutfit)) out.push('tailored suit');
-        if (/코트/.test(koOutfit)) out.push('coat');
-        return out.join(' ');
-      };
+      const isFemale = /(여성|여자|여배우|미녀|여인|그녀|아내|어머니|딸|드레스|원피스|치마|스커트|블라우스|하이힐|소녀|모녀|female|woman|lady|dress)/i.test(rawKo);
+      const isMale = !isFemale && /(남성|남자|남배우|미남|남편|아버지|아들|정장|수트|male|man)/i.test(rawKo);
       const backendGender = isFemale
-        ? 'adult woman, feminine face, no facial hair, not male'
+        ? 'adult Korean woman, feminine face, no facial hair, not male'
         : isMale
-          ? 'adult man, masculine face, not female'
-          : 'adult character';
-      const backendSheet =
-        sheetType === 'faceFront'
-          ? 'front headshot portrait, head and shoulders'
-          : sheetType === 'faceSide'
-            ? 'side profile headshot, same person as front reference'
-            : sheetType === 'bodyFront'
-              ? 'full body front reference, head to toe visible'
-              : 'full body back reference, rear view, head to toe visible';
-      const backendWardrobe = translateWardrobeBackend(chapterOutfit || char.defaultWardrobe || '');
+          ? 'adult Korean man, masculine face, not female'
+          : 'adult Korean character';
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -742,9 +729,10 @@ export function StoryboardPanel({
           mode: 'CHARACTER_SHEET',
           sheetType,
           characterName: char.name,
+          role: char.role,
           identityPrompt: char.identityPrompt,
           wardrobePrompt: chapterOutfit || char.defaultWardrobe,
-          backendPromptLock: `${backendGender}; ${backendSheet}; ${backendWardrobe}; ${char.identityPrompt}`.trim(),
+          backendPromptLock: backendGender,
           imageStyleId: selectedStyleId,
           tier: effectiveImageTier,
           resolution,
@@ -752,7 +740,7 @@ export function StoryboardPanel({
           referenceImageBase64: refB64 || undefined,
         }),
       });
-      const data = (await res.json()) as { imageUrl?: string; error?: string };
+      const data = (await res.json()) as { imageUrl?: string; error?: string; refUsed?: boolean };
       if (!res.ok || !data.imageUrl) throw new Error(data.error || `HTTP ${res.status}`);
       const url = data.imageUrl;
       setCharacters((prev) =>
@@ -781,7 +769,7 @@ export function StoryboardPanel({
       } catch {
         // ignore
       }
-      setStatusNote(`[${char.name}] ${sheetType} 시트 생성 완료. 검수 후 [확정]을 누르세요.`);
+      setStatusNote(`[${char.name}] ${sheetLabel} 생성 완료. 검수 후 [확정]을 누르세요.`);
       return savedSnap;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '시트 생성 실패';
@@ -811,12 +799,14 @@ export function StoryboardPanel({
         const res = await handleGenerateCharacterSheet(ch, 'faceSide', faceSnap);
         if (res) generatedCount += 1;
       }
-      if (!ch.sheets.bodyFront?.confirmed && !charSnapshotsMap[ch.id]?.bodyFront && !ch.sheets.bodyFront?.imageUrl) {
-        const res = await handleGenerateCharacterSheet(ch, 'bodyFront');
-        if (res) generatedCount += 1;
+      let bodyFrontSnap = charSnapshotsMap[ch.id]?.bodyFront || '';
+      if (!ch.sheets.bodyFront?.confirmed && !bodyFrontSnap && !ch.sheets.bodyFront?.imageUrl) {
+        bodyFrontSnap = await handleGenerateCharacterSheet(ch, 'bodyFront');
+        if (bodyFrontSnap) generatedCount += 1;
       }
       if (!ch.sheets.bodyBack?.confirmed && !charSnapshotsMap[ch.id]?.bodyBack && !ch.sheets.bodyBack?.imageUrl) {
-        const res = await handleGenerateCharacterSheet(ch, 'bodyBack', faceSnap);
+        const backRef = bodyFrontSnap || faceSnap;
+        const res = await handleGenerateCharacterSheet(ch, 'bodyBack', backRef);
         if (res) generatedCount += 1;
       }
     }
@@ -899,7 +889,8 @@ export function StoryboardPanel({
             },
       ),
     );
-    setStatusNote(`[${char.name}] ${sheetType} 시트 확정 잠금 완료 (1~30장 공통 유지).`);
+    const sheetLabel = CHAR_SHEET_LABELS.find((s) => s.key === sheetType)?.label || '캐릭터 시트';
+    setStatusNote(`[${char.name}] ${sheetLabel} 확정 잠금 완료 (1~30장 공통 유지).`);
   };
 
   useEffect(() => {
