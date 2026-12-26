@@ -709,22 +709,32 @@ export function StoryboardPanel({
         `캐릭터시트(${effectiveImageTier}/${resolution})`,
       );
       if (!allowed) return '';
-      const rawIdentity = `${char.identityPrompt} ${char.role}`;
-      const isFemale = /(여성|여자|여배우|드레스|원피스|female|woman|lady|dress)/i.test(rawIdentity);
-      const isMale = !isFemale && /(남성|남자|남배우|정장|suit|male|man)/i.test(rawIdentity);
-      const genderAnchor = isFemale
-        ? 'adult woman, late 40s appearance, feminine facial structure, NOT male, NOT man'
+      const rawKo = `${char.identityPrompt} ${char.role} ${chapterOutfit || char.defaultWardrobe}`;
+      const isFemale = /(여성|여자|여배우|드레스|원피스|치마|소녀|모녀|female|woman|lady|dress)/i.test(rawKo);
+      const isMale = !isFemale && /(남성|남자|남배우|정장|수트|male|man)/i.test(rawKo);
+      const translateWardrobeBackend = (koOutfit: string) => {
+        const out: string[] = [];
+        if (/벨벳/.test(koOutfit)) out.push('velvet');
+        if (/검정|블랙|흑색/.test(koOutfit)) out.push('black');
+        if (/드레스|원피스/.test(koOutfit)) out.push('fitted dress');
+        if (/정장|수트/.test(koOutfit)) out.push('tailored suit');
+        if (/코트/.test(koOutfit)) out.push('coat');
+        return out.join(' ');
+      };
+      const backendGender = isFemale
+        ? 'adult woman, feminine face, no facial hair, not male'
         : isMale
-          ? 'adult man, masculine facial structure, NOT female'
-          : 'neutral adult character';
-      const sheetAnchor =
+          ? 'adult man, masculine face, not female'
+          : 'adult character';
+      const backendSheet =
         sheetType === 'faceFront'
-          ? 'tight headshot portrait, front-facing eyes, neutral studio lighting, head and shoulders only'
+          ? 'front headshot portrait, head and shoulders'
           : sheetType === 'faceSide'
-            ? 'strict 90-degree profile headshot, matching the exact faceFront person, head and shoulders only'
+            ? 'side profile headshot, same person as front reference'
             : sheetType === 'bodyFront'
-              ? 'full-length front view character reference, head to toe visible, exact requested outfit'
-              : 'full-length back view character reference, rear silhouette and hair, exact requested outfit';
+              ? 'full body front reference, head to toe visible'
+              : 'full body back reference, rear view, head to toe visible';
+      const backendWardrobe = translateWardrobeBackend(chapterOutfit || char.defaultWardrobe || '');
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -732,8 +742,9 @@ export function StoryboardPanel({
           mode: 'CHARACTER_SHEET',
           sheetType,
           characterName: char.name,
-          identityPrompt: `${genderAnchor}; ${char.identityPrompt}; ${sheetAnchor}`,
+          identityPrompt: char.identityPrompt,
           wardrobePrompt: chapterOutfit || char.defaultWardrobe,
+          backendPromptLock: `${backendGender}; ${backendSheet}; ${backendWardrobe}; ${char.identityPrompt}`.trim(),
           imageStyleId: selectedStyleId,
           tier: effectiveImageTier,
           resolution,
@@ -2462,14 +2473,14 @@ export function StoryboardPanel({
                     value={ch.identityPrompt}
                     onChange={(e) => setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, identityPrompt: e.target.value } : it)))}
                     className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
-                    placeholder="[고정 정체성 영문] 얼굴·체형·헤어·연령대 (1장~30장 불변)"
+                    placeholder="고정 정체성(한글 입력) — 얼굴·체형·헤어·연령대 (1장~30장 불변)"
                   />
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
                       value={ch.defaultWardrobe}
                       onChange={(e) => setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, defaultWardrobe: e.target.value } : it)))}
                       className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300"
-                      placeholder="기본 복장 (영문)"
+                      placeholder="기본 복장 (한글 입력)"
                     />
                     <input
                       value={chOutfit}
