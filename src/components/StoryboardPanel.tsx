@@ -1280,22 +1280,25 @@ export function StoryboardPanel({
       const firstToken = full.split(/\s+/)[0] || '';
       return (full && beatContext.includes(full)) || (firstToken.length >= 2 && beatContext.includes(firstToken));
     });
-    const activeCharsForBeat = matchedChars.slice(0, 2);
+    const activeCharsForBeat = (matchedChars.length > 0 ? matchedChars : characters).slice(0, 2);
     const characterRoster = activeCharsForBeat
-      .filter((ch) => ch.identityPrompt.trim() || ch.defaultWardrobe.trim())
       .map((ch) => {
-        const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe;
-        const idDesc = ch.identityPrompt.trim().length > 6 ? ch.identityPrompt.trim() : '';
-        return `${ch.name}${idDesc ? ` (${idDesc})` : ''}${outfit ? ` wearing ${outfit.trim()}` : ''}`;
+        const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
+        const idDesc = ch.identityPrompt.trim() || 'European non-East-Asian lead character, consistent facial structure';
+        return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
       })
       .join('; ');
     const faceRefCandidate = activeCharsForBeat.find(
       (ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || ''),
-    );
+    ) || activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront));
     const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
-    const primaryCharSeed = faceRefCandidate?.seed || activeCharsForBeat[0]?.seed;
-    const slotAngles = ['wide establishing or medium action shot', 'tight close-up on speaker/object', 'reverse over-the-shoulder or dramatic low-angle'];
-    const slotPrompt = `${cut.visualPrompt} | panel ${slotIdx + 1}/3 | framing: ${slotAngles[slotIdx % 3]} | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc}`;
+    const slotBeatNonce = Date.now() % 100000;
+    const slotFramingPlan = [
+      'beat 1/3: wide establishing shot, environment & silhouettes, no crouching knife close-up, distinct composition',
+      'beat 2/3: medium-close reaction & hands/prop focus, shifted camera axis, distinct lighting',
+      'beat 3/3: dramatic low-angle or over-the-shoulder tension shot, climax framing, distinct pose',
+    ];
+    const slotPrompt = `[REGISTRY LOCK: ${characterRoster || 'European cast, non-East-Asian features'}] | ${slotFramingPlan[slotIdx % 3]} | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc} | scene: ${cut.visualPrompt}`;
 
     setSlotStatusMap((prev) => {
       const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
@@ -1353,7 +1356,7 @@ export function StoryboardPanel({
           cutIndex: cut.index,
           slotIndex: slotIdx,
           characterRoster,
-          seed: primaryCharSeed ? primaryCharSeed + slotIdx * 7919 : undefined,
+          seed: ((primaryCharSeed ?? makeStableCharSeed(`${projectTitle}:${currentChapter.chapterNumber}:${cut.index}`)) + (slotIdx + 1) * 104729 + (Date.now() % 9973)) % 2147483647,
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
