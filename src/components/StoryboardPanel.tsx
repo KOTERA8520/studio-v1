@@ -709,6 +709,22 @@ export function StoryboardPanel({
         `캐릭터시트(${effectiveImageTier}/${resolution})`,
       );
       if (!allowed) return '';
+      const rawIdentity = `${char.identityPrompt} ${char.role}`;
+      const isFemale = /(여성|여자|여배우|드레스|원피스|female|woman|lady|dress)/i.test(rawIdentity);
+      const isMale = !isFemale && /(남성|남자|남배우|정장|suit|male|man)/i.test(rawIdentity);
+      const genderAnchor = isFemale
+        ? 'adult woman, late 40s appearance, feminine facial structure, NOT male, NOT man'
+        : isMale
+          ? 'adult man, masculine facial structure, NOT female'
+          : 'neutral adult character';
+      const sheetAnchor =
+        sheetType === 'faceFront'
+          ? 'tight headshot portrait, front-facing eyes, neutral studio lighting, head and shoulders only'
+          : sheetType === 'faceSide'
+            ? 'strict 90-degree profile headshot, matching the exact faceFront person, head and shoulders only'
+            : sheetType === 'bodyFront'
+              ? 'full-length front view character reference, head to toe visible, exact requested outfit'
+              : 'full-length back view character reference, rear silhouette and hair, exact requested outfit';
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -716,8 +732,8 @@ export function StoryboardPanel({
           mode: 'CHARACTER_SHEET',
           sheetType,
           characterName: char.name,
-          identityPrompt: char.identityPrompt,
-          wardrobePrompt: chapterOutfit,
+          identityPrompt: `${genderAnchor}; ${char.identityPrompt}; ${sheetAnchor}`,
+          wardrobePrompt: chapterOutfit || char.defaultWardrobe,
           imageStyleId: selectedStyleId,
           tier: effectiveImageTier,
           resolution,
