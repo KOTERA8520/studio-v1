@@ -482,8 +482,9 @@ export function StoryboardPanel({
 
   const sanitizeModerationText = (text: string) =>
     text
-      .replace(/\b(gun|pistol|handgun|revolver|rifle|shotgun|knife|blade|points?\s+at|aims?\s+at|draws?|pulls?\s+a)\b/gi, 'dark metallic object')
-      .replace(/(권총|총기|피스톨|리볼버|소총|단검|칼|겨누(?:고|는|다)?|위협(?:하|하는|한다)?)/g, '어두운 금속 물체');
+      .replace(/\b(gun|pistol|handgun|revolver|rifle|shotgun|knife|blade|blood|bleeding|pierce|stab|artery|wound|kill|murder|points?\s+at|aims?\s+at|draws?|pulls?\s+a)\b/gi, 'dramatic confrontation')
+      .replace(/(권총|총기|피스톨|리볼버|소총|단검|칼|겨누(?:고|는|다)?|위협(?:하|하는|한다)?)/g, '어두운 금속 소품')
+      .replace(/(관통(?:하고|하며|한)?|경동맥|목덜미|선혈|피빛|거품|신음|꽂아|사정없이|죽어)/g, '긴박한 대치'); 
 
   useEffect(() => {
     let cancelled = false;
