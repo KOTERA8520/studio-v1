@@ -40,27 +40,289 @@ class SubrequestBudget {
   }
 }
 
+type CharGenderLock = 'FEMALE' | 'MALE' | 'UNKNOWN';
+
+interface CompiledCharacterSheetSpec {
+  gender: CharGenderLock;
+  identityEn: string;
+  wardrobeEn: string;
+  isDressLike: boolean;
+}
+
+const KO_TO_EN_COLOR_MAP: Array<{ keys: string[]; en: string }> = [
+  { keys: ['검정색', '검정', '검은색', '검은', '블랙', '흑색'], en: 'black' },
+  { keys: ['흰색', '하얀색', '하얀', '화이트', '백색'], en: 'white' },
+  { keys: ['빨간색', '빨강', '붉은색', '붉은', '레드', '진홍', '버건디', '와인색', '와인'], en: 'crimson red' },
+  { keys: ['파란색', '파랑', '푸른색', '푸른', '블루'], en: 'blue' },
+  { keys: ['남색', '네이비'], en: 'navy blue' },
+  { keys: ['초록색', '초록', '녹색', '그린', '에메랄드'], en: 'emerald green' },
+  { keys: ['노란색', '노랑', '옐로우'], en: 'yellow' },
+  { keys: ['베이지', '아이보리', '크림색', '크림'], en: 'ivory beige' },
+  { keys: ['회색', '그레이', '은회색', '차콜'], en: 'charcoal gray' },
+  { keys: ['갈색', '브라운', '밤색', '카멜'], en: 'brown' },
+  { keys: ['보라색', '보라', '퍼플', '바이올렛'], en: 'purple' },
+  { keys: ['분홍색', '분홍', '핑크', '로즈'], en: 'pink' },
+  { keys: ['금색', '골드'], en: 'gold' },
+  { keys: ['은색', '실버'], en: 'silver' },
+];
+
+const KO_TO_EN_FABRIC_MAP: Array<{ keys: string[]; en: string }> = [
+  { keys: ['벨벳', '비로드'], en: 'velvet' },
+  { keys: ['실크', '비단'], en: 'silk' },
+  { keys: ['새틴', '공단'], en: 'satin' },
+  { keys: ['레이스'], en: 'lace' },
+  { keys: ['가죽', '레더'], en: 'leather' },
+  { keys: ['데님', '청재킷', '청바지'], en: 'denim' },
+  { keys: ['니트', '스웨터'], en: 'knit' },
+  { keys: ['울', '모직', '트위드'], en: 'wool' },
+  { keys: ['린넨'], en: 'linen' },
+  { keys: ['시폰', '쉬폰'], en: 'chiffon' },
+];
+
+const KO_TO_EN_GARMENT_MAP: Array<{ keys: string[]; en: string; dressLike?: boolean }> = [
+  { keys: ['이브닝드레스', '이브닝 드레스', '칵테일드레스', '파티드레스', '롱드레스', '드레스'], en: 'fitted evening dress', dressLike: true },
+  { keys: ['원피스'], en: 'tailored one-piece dress', dressLike: true },
+  { keys: ['스커트', '치마'], en: 'skirt', dressLike: true },
+  { keys: ['한복'], en: 'traditional Korean hanbok', dressLike: true },
+  { keys: ['블라우스'], en: 'blouse' },
+  { keys: ['트렌치코트', '트렌치 코트', '코트'], en: 'tailored coat' },
+  { keys: ['재킷', '자켓', '블레이저'], en: 'tailored jacket' },
+  { keys: ['정장', '수트', '슈트'], en: 'tailored suit' },
+  { keys: ['셔츠'], en: 'button-up shirt' },
+  { keys: ['티셔츠', '반팔'], en: 't-shirt' },
+  { keys: ['청바지', '슬랙스', '바지', '팬츠'], en: 'trousers' },
+  { keys: ['하이힐', '펌프스'], en: 'high heels' },
+  { keys: ['부츠'], en: 'boots' },
+  { keys: ['구두'], en: 'dress shoes' },
+];
+
+function detectCharGender(rawText: string): CharGenderLock {
+  const text = String(rawText || '');
+  const lower = text.toLowerCase();
+  const femaleKeys = ['여성', '여자', '여배우', '미녀', '여인', '그녀', '아내', '엄마', '어머니', '딸', '소녀', '숙녀', '모녀', '드레스', '원피스', '치마', '스커트', '블라우스', '하이힐', 'adult woman', 'female', 'woman', 'lady', 'feminine'];
+  const maleKeys = ['남성', '남자', '남배우', '미남', '남편', '아빠', '아버지', '아들', '소년', '신사', '형님', 'adult man', 'masculine'];
+  const maleStrongFemaleOverride = ['드레스', '원피스', '치마', '스커트', '블라우스', '미녀', '여성', '여자', 'adult woman', 'female', 'woman'];
+  const hasFemaleCue = femaleKeys.some((k) => lower.includes(k));
+  const tokens = lower.replace(/[^a-z가-힣]+/g, ' ').split(' ');
+  const hasMaleCue = maleKeys.some((k) => lower.includes(k)) || tokens.includes('male') || tokens.includes('man');
+  if (hasFemaleCue && !lower.includes('not female') && !lower.includes('남성전용') && !lower.includes('남성 전용')) {
+    if (!hasMaleCue || maleStrongFemaleOverride.some((k) => lower.includes(k))) {
+      return 'FEMALE';
+    }
+  }
+  if (hasMaleCue) return 'MALE';
+  return 'UNKNOWN';
+}
+
+function stripKoreanAndClean(text: string): string {
+  return String(text || '')
+    .replace(/[가-힣ㄱ-ㅎㅏ-ㅣ]+/g, ' ')
+    .split('"').join(' ')
+    .split("'").join(' ')
+    .split('`').join(' ')
+    .split(',').map((p) => p.trim()).filter(Boolean).join(', ')
+    .split(';').map((p) => p.trim()).filter(Boolean).join('; ')
+    .split(' ').filter(Boolean).join(' ')
+    .trim();
+}
+
+function buildDeterministicCharSpec(
+  name: string,
+  role: string,
+  identityPrompt: string,
+  wardrobePrompt: string,
+  backendPromptLock: string,
+): CompiledCharacterSheetSpec {
+  const combined = `${identityPrompt} ${role} ${wardrobePrompt} ${backendPromptLock}`;
+  const compact = combined.replace(/ /g, '').toLowerCase();
+  const gender = detectCharGender(combined);
+
+  let ageEn = 'adult';
+  if (['10대', '십대', '청소년', '학생'].some((k) => compact.includes(k))) ageEn = 'late teens';
+  else if (compact.includes('20대초반')) ageEn = 'early 20s';
+  else if (compact.includes('20대후반')) ageEn = 'late 20s';
+  else if (compact.includes('20대') || compact.includes('이십대')) ageEn = 'mid 20s';
+  else if (compact.includes('30대초반')) ageEn = 'early 30s';
+  else if (compact.includes('30대후반')) ageEn = 'late 30s';
+  else if (compact.includes('30대') || compact.includes('삼십대')) ageEn = 'mid 30s';
+  else if (compact.includes('40대초반')) ageEn = 'early 40s';
+  else if (compact.includes('40대후반')) ageEn = 'late 40s';
+  else if (compact.includes('40대') || compact.includes('사십대')) ageEn = 'mid 40s';
+  else if (compact.includes('50대') || compact.includes('오십대')) ageEn = '50s';
+  else if (compact.includes('60대') || compact.includes('육십대') || compact.includes('노인')) ageEn = '60s';
+
+  const isKorean = compact.includes('한국') || compact.includes('조선') || compact.includes('korean') || /[가-힣]/.test(combined);
+  const originEn = isKorean ? 'Korean' : '';
+  const genderNoun = gender === 'FEMALE' ? 'woman' : gender === 'MALE' ? 'man' : 'person';
+  const beautyCue =
+    gender === 'FEMALE' && ['미녀', '예쁜', '아름다운', '미모', '화려한', '세련된', '도회적', '우아한', '매혹적', '섹시', '청순'].some((k) => compact.includes(k))
+      ? 'strikingly beautiful, refined graceful feminine features, poised posture'
+      : gender === 'MALE' && ['미남', '잘생긴', '준수한', '샤프한'].some((k) => compact.includes(k))
+        ? 'handsome, sharp masculine features'
+        : '';
+  const hairCue = ['긴생머리', '긴머리', '장발'].some((k) => compact.includes(k))
+    ? 'long dark hair'
+    : ['단발', '보브'].some((k) => compact.includes(k))
+      ? 'shoulder-length dark bob hair'
+      : ['웨이브', '파마', '컬'].some((k) => compact.includes(k))
+        ? 'soft wavy dark hair'
+        : ['올림머리', '업스타일'].some((k) => compact.includes(k))
+          ? 'elegant dark updo hairstyle'
+          : '';
+  const residualId = stripKoreanAndClean(identityPrompt);
+
+  const wardrobeCompact = wardrobePrompt.replace(/ /g, '');
+  const colors = KO_TO_EN_COLOR_MAP.filter((c) => c.keys.some((k) => wardrobeCompact.includes(k.replace(/ /g, '')))).map((c) => c.en);
+  const fabrics = KO_TO_EN_FABRIC_MAP.filter((f) => f.keys.some((k) => wardrobeCompact.includes(k.replace(/ /g, '')))).map((f) => f.en);
+  const matchedGarments = KO_TO_EN_GARMENT_MAP.filter((g) => g.keys.some((k) => wardrobeCompact.includes(k.replace(/ /g, ''))));
+  const garments = matchedGarments.map((g) => g.en);
+  const isDressLike = matchedGarments.some((g) => g.dressLike);
+  const residualWardrobe = stripKoreanAndClean(wardrobePrompt);
+
+  const identityParts = [
+    [originEn, genderNoun, ageEn !== 'adult' ? `in ${gender === 'FEMALE' ? 'her' : 'his'} ${ageEn}` : ''].filter(Boolean).join(' '),
+    beautyCue,
+    hairCue,
+    residualId,
+  ].filter(Boolean);
+
+  const wardrobeParts = [
+    colors.join(' '),
+    fabrics.join(' '),
+    garments.join(', '),
+    residualWardrobe,
+  ].filter(Boolean);
+
+  return {
+    gender,
+    identityEn: identityParts.join(', ') || `${originEn || 'Korean'} ${genderNoun}, consistent proportions`,
+    wardrobeEn: wardrobeParts.join(' ').trim() || (isDressLike ? 'fitted evening dress' : 'practical everyday clothing'),
+    isDressLike,
+  };
+}
+
+async function compileCharacterSheetSpecWithGroq(
+  input: {
+    name: string;
+    role: string;
+    identityPrompt: string;
+    wardrobePrompt: string;
+    backendPromptLock: string;
+  },
+  budget: SubrequestBudget,
+): Promise<CompiledCharacterSheetSpec> {
+  const fallback = buildDeterministicCharSpec(
+    input.name,
+    input.role,
+    input.identityPrompt,
+    input.wardrobePrompt,
+    input.backendPromptLock,
+  );
+  const groqKey = getGroqApiKey();
+  const combinedKo = `${input.role} ${input.identityPrompt} ${input.wardrobePrompt}`;
+  if (!groqKey || !/[가-힣]/.test(combinedKo) || !budget.canConsume(1)) {
+    return fallback;
+  }
+
+  const models = ['llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
+  for (const model of models) {
+    if (!budget.canConsume(1)) break;
+    try {
+      budget.consume(`groq_charsheet_${model}`);
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 320,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Translate Korean character sheet inputs into precise English visual descriptors for BFL FLUX. Output strict JSON only with keys: gender (FEMALE, MALE, or UNKNOWN), identityEn, wardrobeEn, isDressLike (boolean). Preserve gender, nationality, age range, beauty/build, hair, and exact garment color/fabric/silhouette. Never output Korean characters.',
+            },
+            {
+              role: 'user',
+              content: [
+                `Role: ${input.role}`,
+                `Identity (Korean): ${input.identityPrompt}`,
+                `Wardrobe (Korean): ${input.wardrobePrompt}`,
+                input.backendPromptLock ? `Extra Lock Hint: ${input.backendPromptLock}` : '',
+              ]
+                .filter(Boolean)
+                .join(' | '),
+            },
+          ],
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json().catch(() => null)) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      } | null;
+      const contentRaw = String(data?.choices?.[0]?.message?.content || '');
+      const thinkEnd = contentRaw.indexOf('</think>');
+      const afterThink = thinkEnd >= 0 ? contentRaw.slice(thinkEnd + 8) : contentRaw;
+      const raw = afterThink.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const parsed = JSON.parse(raw) as {
+        gender?: string;
+        identityEn?: string;
+        wardrobeEn?: string;
+        isDressLike?: boolean;
+      };
+      const parsedGender = String(parsed.gender || '').toUpperCase();
+      const gender: CharGenderLock =
+        parsedGender === 'FEMALE' || parsedGender === 'MALE'
+          ? parsedGender
+          : fallback.gender;
+      const identityEn = stripKoreanAndClean(parsed.identityEn || '') || fallback.identityEn;
+      const wardrobeEn = stripKoreanAndClean(parsed.wardrobeEn || '') || fallback.wardrobeEn;
+      const lowerWardrobe = wardrobeEn.toLowerCase();
+      const isDressLike = Boolean(parsed.isDressLike) || fallback.isDressLike || ['dress', 'gown', 'skirt', 'hanbok'].some((w) => lowerWardrobe.includes(w));
+      return { gender, identityEn, wardrobeEn, isDressLike };
+    } catch {
+      // try next model
+    }
+  }
+  return fallback;
+}
+
 function buildCharacterSheetPrompt(
   sheetType: CharacterSheetType,
   name: string,
-  identityPrompt: string,
-  wardrobePrompt: string,
+  spec: CompiledCharacterSheetSpec,
+  hasReference: boolean,
 ): string {
-  const idText =
-    identityPrompt.trim() ||
-    'Korean adult character, consistent build and proportions';
-  const outfitText = wardrobePrompt.trim() || 'practical everyday clothing';
+  const safeName = stripKoreanAndClean(name) || 'the character';
+  const genderAnchor =
+    spec.gender === 'FEMALE'
+      ? 'STRICT SUBJECT GENDER LOCK: adult woman, unmistakably feminine anatomy, graceful feminine proportions, delicate feminine face, zero facial hair, not male, not masculine'
+      : spec.gender === 'MALE'
+        ? 'STRICT SUBJECT GENDER LOCK: adult man, unmistakably masculine anatomy and face, not female, not feminine'
+        : 'Consistent adult character proportions';
+  const outfitAnchor = spec.isDressLike
+    ? `STRICT WARDROBE LOCK: wearing exclusively ${spec.wardrobeEn}, continuous dress or skirt silhouette clearly visible down to hemline and matching footwear, NOT wearing trousers, NOT wearing pants, NOT wearing a t-shirt, NOT wearing a mens jacket`
+    : `STRICT WARDROBE LOCK: wearing exclusively ${spec.wardrobeEn}`;
+  const idText = spec.identityEn;
+  const refCue = hasReference
+    ? 'Strictly preserve the exact same person identity, skin tone, hair texture, body proportions, and garment fabric/color from the reference image.'
+    : '';
 
   if (sheetType === 'bodyFront') {
-    return `Single continuous studio turnaround photograph of ${name}, strict neck-down framing cropped cleanly below the collarbone and shoulders down to the shoes, torso arms hands legs and footwear centered in neutral standing front pose. Body build and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, flat even lighting, clean silhouette.`;
+    return `${genderAnchor}. ${outfitAnchor}. Single continuous studio turnaround photograph of ${safeName}, strict neck-down framing cropped cleanly below the collarbone and shoulders down to the dress hem and shoes (headless neck-down reference, no face visible), torso arms hands legs and footwear centered in neutral standing front pose. Body build and identity: ${idText}. Plain solid light gray studio background, flat even lighting, clean silhouette.`;
   }
   if (sheetType === 'bodyBack') {
-    return `Single continuous studio reference photograph, full body rear back view of ${name}, neutral A-pose standing straight facing away from camera, clear back of hairstyle, shoulders, jacket and footwear details. Character and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, even flat studio lighting, completely clean background.`;
+    return `${genderAnchor}. ${outfitAnchor}. ${refCue} Single continuous studio reference photograph, full body rear back view of ${safeName}, standing straight facing completely away from the camera, clear back of natural head and hairstyle, shoulders, back tailoring of the exact same outfit down to hemline and shoes. Body build and identity: ${idText}. Plain solid light gray studio background, even flat studio lighting, completely clean background.`;
   }
   if (sheetType === 'faceFront') {
-    return `Single continuous studio portrait photograph, strict front view head and shoulders close-up of ${name}, neutral calm expression looking directly at camera, clear eyes, eyebrows, nose, lips, jawline, skin tone, and exact hairstyle. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting, symmetrical composition.`;
+    return `${genderAnchor}. ${outfitAnchor}. Single continuous studio portrait photograph, strict front view head and shoulders close-up of ${safeName}, neutral calm expression looking directly at camera, clear eyes, eyebrows, nose, lips, jawline, skin tone, and exact hairstyle. Identity: ${idText}, neckline collar matching ${spec.wardrobeEn}. Plain solid light gray studio background, even flat studio lighting, symmetrical composition.`;
   }
-  return `Single continuous studio portrait photograph, strict 90-degree side profile head and shoulders close-up of ${name}, facing right, clear forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting.`;
+  return `${genderAnchor}. ${outfitAnchor}. ${refCue} Single continuous studio portrait photograph, strict 90-degree side profile head and shoulders close-up of ${safeName}, facing right, exact same facial structure, forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette as the front portrait. Identity: ${idText}, neckline collar matching ${spec.wardrobeEn}. Plain solid light gray studio background, even flat studio lighting.`;
 }
 
 function stripStageDirections(text: string): string {
@@ -1751,23 +2013,35 @@ export async function POST(req: NextRequest) {
           : 'faceFront';
       const charName =
         String(bodyObj.characterName ?? 'Character').trim() || 'Character';
+      const charRole = String(bodyObj.role ?? '').trim();
       const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
       const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
+      const backendPromptLock = String(bodyObj.backendPromptLock ?? '').trim();
       const seedNum = Number(bodyObj.seed);
       const sheetSeed =
         Number.isFinite(seedNum) && seedNum > 0
           ? Math.floor(seedNum)
           : undefined;
-      const allowFaceRef = sheetType === 'faceSide' || sheetType === 'bodyBack';
+      const allowRef = sheetType === 'faceSide' || sheetType === 'bodyBack';
       const refB64 =
-        allowFaceRef && typeof bodyObj.referenceImageBase64 === 'string'
+        allowRef && typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
           : '';
+      const compiledSpec = await compileCharacterSheetSpecWithGroq(
+        {
+          name: charName,
+          role: charRole,
+          identityPrompt,
+          wardrobePrompt,
+          backendPromptLock,
+        },
+        budget,
+      );
       const sheetPrompt = buildCharacterSheetPrompt(
         sheetType,
         charName,
-        identityPrompt,
-        wardrobePrompt,
+        compiledSpec,
+        Boolean(refB64),
       );
       const generated = await generateCutImageWithBfl(
         tier,
@@ -1778,12 +2052,16 @@ export async function POST(req: NextRequest) {
           imageStyleId: body.imageStyleId,
           referenceImageBase64: refB64,
           seed: sheetSeed,
-          forceFreshStaging: false,
+          forceFreshStaging: sheetType === 'bodyBack' && Boolean(refB64),
         },
       );
       return NextResponse.json({
         imageUrl: generated.imageUrl,
         sheetType,
+        genderLock: compiledSpec.gender,
+        compiledIdentity: compiledSpec.identityEn,
+        compiledWardrobe: compiledSpec.wardrobeEn,
+        refUsed: Boolean(refB64),
         usedPrompt: sheetPrompt,
         seed: sheetSeed,
         tier: generated.effectiveTier,
