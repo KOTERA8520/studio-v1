@@ -1292,6 +1292,7 @@ export function StoryboardPanel({
       (ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || ''),
     ) || activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront));
     const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
+    const primaryCharSeed = faceRefCandidate?.seed || activeCharsForBeat[0]?.seed;
     const slotBeatNonce = Date.now() % 100000;
     const slotFramingPlan = [
       'beat 1/3: wide establishing shot, environment & silhouettes, no crouching knife close-up, distinct composition',
