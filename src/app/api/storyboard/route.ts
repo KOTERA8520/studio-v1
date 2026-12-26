@@ -805,9 +805,9 @@ const CAMERA_FRAMING_MATRIX: string[][] = [
 ];
 
 const SCENERY_ONLY_CAMERA_POOL: string[] = [
-  'Wide 24mm atmospheric environmental shot with zero human portrait close-ups, 100 percent focused on scenery, weather, architecture, and lighting',
-  'Low street-level 35mm detail shot capturing wet pavement reflections, rain, or architectural exterior with no standing posed portraits',
-  'Dramatic exterior wide shot establishing the exact location mood and lighting described in the beat, empty of unrequested foreground people',
+  'Wide 24mm uninhabited architectural and weather scenery shot, empty street, pure environmental atmosphere, wet asphalt, neon light reflections, rain, and buildings',
+  'Low street-level 35mm uninhabited macro landscape shot capturing wet pavement reflections, storm drain water flow, and dark urban texture',
+  'Dramatic uninhabited exterior establishing wide shot focusing purely on architecture, weather mood, and cinematic night lighting',
 ];
 
 const REGEN_VARIATION_DIRECTIVES: string[] = [
@@ -1524,7 +1524,7 @@ async function compileEnglishVisualPromptWithGroq(
     'You are a senior storyboard director writing ONE single-frame English visual prompt for BFL FLUX.',
     'Faithfully follow the requested visual STYLE MODE (when it is webtoon, manhwa, oil painting, watercolor, or anime, describe stylized drawn/painted art and never mention camera lenses, film grain, or photography). Follow the KOREAN BEAT caption and ALL 6 direction fields.',
     'Convert the beat into ONE vivid literal English scene description (55 to 95 words).',
-    'CRITICAL CHARACTER COUNT RULE: Only include characters explicitly mentioned in the beat. If the beat describes ONLY scenery, weather, city streets, buildings, neon lights, rain, or close-up objects (such as wet shoes on pavement), describe ZERO standing full-body faces and focus 100 percent on that environment or object.',
+    'CRITICAL CHARACTER COUNT RULE: Only include characters explicitly mentioned in the beat. If the beat describes scenery, weather, city streets, buildings, neon lights, rain, puddles, drains, or objects, describe a completely uninhabited empty setting focusing 100 percent on environment, weather, lighting, and objects without describing any people.',
     'CRITICAL NO-HALLUCINATED-WEAPON RULE: Never draw knives, guns, or weapons unless explicitly present in the Korean beat caption itself. Do not invent weapons for dramatic tension.',
     'CRITICAL BACKGROUND RULE: Always describe a rich, full-bleed environmental background matching the exact time of day, weather, and mood (never white or empty studio paper background). Never write split screen, collage, diptych, grid, panel, or comic borders.',
     'CRITICAL REGEN RULE: When Variation is greater than 0, invent a dramatically DIFFERENT camera viewpoint, distance, elevation, and staging from the previous angle while keeping the story beat accurate.',
@@ -1544,7 +1544,7 @@ async function compileEnglishVisualPromptWithGroq(
     `EXACT KOREAN BEAT TO DEPICT: ${input.beatText || input.rawPrompt}`,
     input.characterRoster
       ? `ACTIVE CHARACTERS FOR THIS BEAT ONLY (Korean cast, exact ages, hair, outfits): ${input.characterRoster}`
-      : 'ACTIVE CHARACTERS FOR THIS BEAT: NONE REQUIRED (scenery, atmosphere, or object close-up focus unless beat demands a silhouette).',
+      : 'SCENE TYPE: UNINHABITED EMPTY ENVIRONMENT OR OBJECT DETAIL (focus exclusively on scenery, weather, architecture, lighting, and physical objects).',
   ]
     .filter(Boolean)
     .join(' | ');
@@ -2230,7 +2230,7 @@ export async function POST(req: NextRequest) {
       const englishRoster = translateCharacterRosterToEnglish(characterRoster);
       const rosterAnchor = englishRoster
         ? `ACTIVE CHARACTERS (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${englishRoster}. `
-        : 'ENVIRONMENT AND OBJECT FOCUS (Korean setting, grounded cinematic atmosphere, zero unrequested portrait faces). ';
+        : 'UNINHABITED ENVIRONMENT AND OBJECT SCENE (Korean urban setting, empty atmospheric scenery, focus strictly on weather, architecture, lighting, and objects). ';
       const propAnchor = actorPropBinding.bindingDirective
         ? `${actorPropBinding.bindingDirective} `
         : '';
