@@ -373,18 +373,44 @@ export async function POST(req: NextRequest) {
       await ensureVaultInspectTables(db);
       const charRows = await db
         .prepare(
-          `SELECT v.author_email, v.project_title, v.updated_at, COALESCE(LENGTH(v.characters_json), 0) + COALESCE(LENGTH(v.wardrobe_json), 0) AS meta_bytes, (SELECT COUNT(*) FROM author_character_sheets s WHERE s.author_email = v.author_email AND s.project_title = v.project_title) AS sheet_count, (SELECT COALESCE(SUM(LENGTH(s.image_data)), 0) FROM author_character_sheets s WHERE s.author_email = v.author_email AND s.project_title = v.project_title) AS sheet_bytes, (SELECT COUNT(*) FROM author_webtoon_ws w WHERE w.author_email = v.author_email AND w.project_title = v.project_title) AS chapter_count, (SELECT COUNT(*) FROM author_webtoon_cut_imgs c WHERE c.author_email = v.author_email AND c.project_title = v.project_title) AS cut_count, (SELECT COALESCE(SUM(LENGTH(c.image_data)), 0) FROM author_webtoon_cut_imgs c WHERE c.author_email = v.author_email AND c.project_title = v.project_title) AS cut_bytes FROM author_character_vault v ORDER BY v.updated_at DESC LIMIT 100`,
+          `SELECT keys.author_email,
+                  keys.project_title,
+                  COALESCE(v.updated_at, (SELECT MAX(w.updated_at) FROM author_webtoon_ws w WHERE w.author_email = keys.author_email AND w.project_title = keys.project_title), '') AS updated_at,
+                  COALESCE(LENGTH(v.characters_json), 0) + COALESCE(LENGTH(v.wardrobe_json), 0) AS meta_bytes,
+                  (SELECT COUNT(*) FROM author_character_sheets s WHERE s.author_email = keys.author_email AND s.project_title = keys.project_title) AS sheet_count,
+                  (SELECT COALESCE(SUM(LENGTH(s.image_data)), 0) FROM author_character_sheets s WHERE s.author_email = keys.author_email AND s.project_title = keys.project_title) AS sheet_bytes,
+                  (SELECT COUNT(*) FROM author_webtoon_ws w WHERE w.author_email = keys.author_email AND w.project_title = keys.project_title) AS chapter_count,
+                  (SELECT COALESCE(SUM(LENGTH(w.workspace_json)), 0) FROM author_webtoon_ws w WHERE w.author_email = keys.author_email AND w.project_title = keys.project_title) AS ws_bytes,
+                  (SELECT COUNT(*) FROM author_webtoon_cut_imgs c WHERE c.author_email = keys.author_email AND c.project_title = keys.project_title) AS cut_count,
+                  (SELECT COALESCE(SUM(LENGTH(c.image_data)), 0) FROM author_webtoon_cut_imgs c WHERE c.author_email = keys.author_email AND c.project_title = keys.project_title) AS cut_bytes
+           FROM (
+             SELECT author_email, project_title FROM author_character_vault
+             UNION
+             SELECT author_email, project_title FROM author_character_sheets
+             UNION
+             SELECT author_email, project_title FROM author_webtoon_ws
+             UNION
+             SELECT author_email, project_title FROM author_webtoon_cut_imgs
+           ) keys
+           LEFT JOIN author_character_vault v ON v.author_email = keys.author_email AND v.project_title = keys.project_title
+           LIMIT 150`,
         )
-        .all<{ author_email: string; project_title: string; updated_at: string; meta_bytes: number; sheet_count: number; sheet_bytes: number; chapter_count: number; cut_count: number; cut_bytes: number }>();
-      const vaults = (charRows.results || []).map((r) => ({
-        authorEmail: r.author_email,
-        projectTitle: r.project_title,
-        updatedAt: r.updated_at,
-        sheetCount: Number(r.sheet_count || 0),
-        chapterCount: Number(r.chapter_count || 0),
-        cutCount: Number(r.cut_count || 0),
-        totalBytes: Number(r.meta_bytes || 0) + Number(r.sheet_bytes || 0) + Number(r.cut_bytes || 0),
-      }));
+        .all<{ author_email: string; project_title: string; updated_at: string; meta_bytes: number; sheet_count: number; sheet_bytes: number; chapter_count: number; ws_bytes: number; cut_count: number; cut_bytes: number }>();
+      const vaults = (charRows.results || [])
+        .map((r) => ({
+          authorEmail: r.author_email,
+          projectTitle: r.project_title,
+          updatedAt: r.updated_at,
+          sheetCount: Number(r.sheet_count || 0),
+          chapterCount: Number(r.chapter_count || 0),
+          cutCount: Number(r.cut_count || 0),
+          totalBytes:
+            Number(r.meta_bytes || 0) +
+            Number(r.sheet_bytes || 0) +
+            Number(r.ws_bytes || 0) +
+            Number(r.cut_bytes || 0),
+        }))
+        .sort((a, b) => b.totalBytes - a.totalBytes);
       return NextResponse.json({ success: true, vaults }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
     }
 
