@@ -65,8 +65,6 @@ export default function NoahShopAdminModal({
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'HIDDEN' | 'BANNED'>('ALL');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkRadioStatus, setBulkRadioStatus] = useState<'APPROVED' | 'HIDDEN' | 'BANNED'>('HIDDEN');
   const [storageStats, setStorageStats] = useState<AdminStorageStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [cleaningAll, setCleaningAll] = useState(false);
@@ -93,7 +91,7 @@ export default function NoahShopAdminModal({
   };
 
   const handlePurgeAllOrphans = async () => {
-    if (!window.confirm('부모 상품이 없는 고아(유령) 오디오 조각·웹툰 컷·표지·미사용 표지후보·구버전 보이스북·스냅샷·작업실 고아 시트를 일괄 청소하시겠습니까? (현재 상점 작품과 연결된 표지 후보는 안전하게 보존됩니다)')) {
+    if (!window.confirm('부모 상품이 없는 불용조각(오디오·웹툰 컷·표지·미사용 표지후보·구버전 보이스북·스냅샷·작업실 미사용 시트)을 일괄 청소하시겠습니까? (현재 상점 작품과 연결된 표지 후보는 안전하게 보존됩니다)')) {
       return;
     }
     setCleaningAll(true);
@@ -117,11 +115,11 @@ export default function NoahShopAdminModal({
         deletedVaultOrphans?: number;
       };
       if (!res.ok || !json.success) {
-        setNotice(json.error || '고아 조각 청소 실패');
+        setNotice(json.error || '불용조각 청소 실패');
         return;
       }
       setNotice(
-        `✓ 청소 완료 — 오디오조각 ${json.deletedAudioChunks || 0} · 웹툰컷 ${json.deletedWebtoonCuts || 0} · 표지 ${json.deletedCovers || 0} · 미사용후보 ${json.deletedCandRows || 0} · 구보이스 ${json.deletedOrphanVoices || 0} · 스냅샷 ${json.clearedSnapshots || 0} · 금고고아 ${json.deletedVaultOrphans || 0}건 정리`,
+        `✓ 청소 완료 — 오디오조각 ${json.deletedAudioChunks || 0} · 웹툰컷 ${json.deletedWebtoonCuts || 0} · 표지 ${json.deletedCovers || 0} · 미사용후보 ${json.deletedCandRows || 0} · 구보이스 ${json.deletedOrphanVoices || 0} · 스냅샷 ${json.clearedSnapshots || 0} · 금고불용조각 ${json.deletedVaultOrphans || 0}건 정리`,
       );
       void loadItems();
     } finally {
@@ -153,7 +151,6 @@ export default function NoahShopAdminModal({
         return;
       }
       setNotice(`✓ 임시창고/차단 ${json.deletedCount || 0}개 및 하위 오디오·웹툰 컷 완전 삭제 완료`);
-      setSelectedIds([]);
       void loadItems();
     } finally {
       setCleaningAll(false);
@@ -229,7 +226,6 @@ export default function NoahShopAdminModal({
             ? '✓ 즉시 차단 및 저자 인앱 통보 완료'
             : '✓ 영구 삭제 완료',
     );
-    setSelectedIds((prev) => prev.filter((id) => id !== itemId));
     void loadItems();
   };
 
@@ -288,60 +284,6 @@ export default function NoahShopAdminModal({
     void loadItems();
   };
 
-  const handleBulkStatusApply = async () => {
-    if (selectedIds.length === 0) {
-      setNotice('일괄 변경할 항목을 먼저 선택해 주세요.');
-      return;
-    }
-    const res = await fetch('/api/shop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        action: 'ADMIN_SET_STATUS',
-        itemIds: selectedIds,
-        nextStatus: bulkRadioStatus,
-        passcode,
-      }),
-    });
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; updatedCount?: number };
-    if (!res.ok || !json.success) {
-      setNotice(json.error || '일괄 상태 변경 실패');
-      return;
-    }
-    setNotice(`✓ ${json.updatedCount || selectedIds.length}개 항목을 ${bulkRadioStatus} 상태로 변경했습니다.`);
-    setSelectedIds([]);
-    void loadItems();
-  };
-
-  const handleBulkClearAudio = async () => {
-    if (selectedIds.length === 0) {
-      setNotice('음성파일을 일괄 비울 항목을 먼저 선택해 주세요.');
-      return;
-    }
-    if (!window.confirm(`선택한 ${selectedIds.length}개 작품의 음성파일(audio_base64·스냅샷)을 일괄 비우시겠습니까?`)) {
-      return;
-    }
-    const res = await fetch('/api/shop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        action: 'ADMIN_CLEAR_AUDIO',
-        itemIds: selectedIds,
-        passcode,
-      }),
-    });
-    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; clearedCount?: number };
-    if (!res.ok || !json.success) {
-      setNotice(json.error || '음성 일괄 비우기 실패');
-      return;
-    }
-    setNotice(`✓ ${json.clearedCount || selectedIds.length}개 작품 음성파일 일괄 정리 완료`);
-    setSelectedIds([]);
-    void loadItems();
-  };
-
   const handlePurgeOrphanVoice = async () => {
     if (!window.confirm('미채택·비승인 상태의 보이스북(novelVoice) 불용조각과 반려/완료된 미채택 스냅샷을 일괄 정리하시겠습니까?')) {
       return;
@@ -350,7 +292,7 @@ export default function NoahShopAdminModal({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_VOICE', itemId: items[0]?.id || 'bulk', passcode }),
+      body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_VOICE', passcode }),
     });
     const json = (await res.json().catch(() => ({}))) as {
       success?: boolean;
@@ -359,20 +301,17 @@ export default function NoahShopAdminModal({
       clearedSnapshotCount?: number;
     };
     if (!res.ok || !json.success) {
-      setNotice(json.error || '미채택 쓰레기 정리 실패');
+      setNotice(json.error || '미채택 불용조각 정리 실패');
       return;
     }
     setNotice(
       `✓ 미채택 보이스북 ${json.deletedVoiceCount || 0}건 삭제 · 스냅샷 ${json.clearedSnapshotCount || 0}건 정리 완료`,
     );
-    setSelectedIds([]);
     void loadItems();
   };
 
   const handlePurgeHidden = async () => {
-    const hiddenTargets = items.filter(
-      (it) => (it.status === 'HIDDEN' || it.status === 'BANNED') && (selectedIds.length === 0 || selectedIds.includes(it.id)),
-    );
+    const hiddenTargets = items.filter((it) => it.status === 'HIDDEN' || it.status === 'BANNED');
     const targetIds = hiddenTargets.map((it) => it.id);
     if (targetIds.length === 0) {
       setNotice('임시창고(HIDDEN) 또는 차단(BANNED) 항목이 없습니다.');
@@ -397,7 +336,6 @@ export default function NoahShopAdminModal({
       return;
     }
     setNotice(`✓ 임시창고/차단 ${json.deletedCount || targetIds.length}개 영구 삭제 완료`);
-    setSelectedIds((prev) => prev.filter((id) => !targetIds.includes(id)));
     void loadItems();
   };
 
@@ -416,12 +354,7 @@ export default function NoahShopAdminModal({
         className="flex max-h-[88vh] w-full max-w-4xl flex-col gap-3 rounded-xl border border-emerald-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-emerald-300">🏪 출판관리 (취소 승인 · 즉시 차단)</h2>
-            <p className="text-[11px] text-slate-400">
-              취소 요청 건은 기존 독자 보호를 위해 [취소 승인(판매중지)] 처리되며, 저품질/위반작은 즉시 차단 + 사유 통보됩니다.
-            </p>
-          </div>
+          <h2 className="text-base font-bold text-emerald-300">🏪 출판관리</h2>
           <button type="button" onClick={() => onClose()} className="text-sm font-bold text-slate-400 hover:text-white">
             ✕
           </button>
@@ -448,37 +381,12 @@ export default function NoahShopAdminModal({
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(['APPROVED', 'HIDDEN', 'BANNED'] as const).map((st) => (
-              <label key={st} className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-slate-200">
-                <input
-                  type="radio"
-                  name="bulkStatusRadio"
-                  checked={bulkRadioStatus === st}
-                  onChange={() => setBulkRadioStatus(st)}
-                />
-                <span>{st === 'APPROVED' ? '출판중' : st === 'HIDDEN' ? '임시창고' : '차단'}</span>
-              </label>
-            ))}
-            <button
-              type="button"
-              onClick={() => void handleBulkStatusApply()}
-              className="rounded bg-cyan-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-cyan-500"
-            >
-              선택 일괄변경 ({selectedIds.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleBulkClearAudio()}
-              className="rounded border border-cyan-700 bg-cyan-950 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-900"
-            >
-              선택 음성일괄비우기 ({selectedIds.length})
-            </button>
             <button
               type="button"
               onClick={() => void handlePurgeOrphanVoice()}
               className="rounded border border-amber-600 bg-amber-950 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-900"
             >
-              미채택 쓰레기 일괄정리
+              미채택 불용조각 일괄정리
             </button>
             <button
               type="button"
@@ -493,7 +401,7 @@ export default function NoahShopAdminModal({
         <div className="space-y-2 rounded-lg border border-cyan-800/70 bg-slate-950/90 p-2.5 text-[11px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-cyan-300">
-              📊 D1 저장소 용량 & 고아 쓰레기 계기판 {statsLoading ? '(집계 중...)' : ''}
+              📊 D1 저장소 용량 & 불용조각 계기판 {statsLoading ? '(집계 중...)' : ''}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -510,7 +418,7 @@ export default function NoahShopAdminModal({
                 onClick={() => void handlePurgeAllOrphans()}
                 className="rounded border border-emerald-500/70 bg-emerald-700 px-2.5 py-1 font-bold text-white hover:bg-emerald-600 disabled:opacity-50"
               >
-                {cleaningAll ? '청소 중...' : '🧹 고아 조각 일괄 청소'}
+                {cleaningAll ? '청소 중...' : '🧹 불용조각 일괄 청소'}
               </button>
               <button
                 type="button"
@@ -538,11 +446,11 @@ export default function NoahShopAdminModal({
             const circ = 2 * Math.PI * r;
             const coverOrphans = storageStats.covers.orphanRows + (storageStats.coverCandidates.orphanRows || 0);
             const segs = [
-              { key: 'audio', label: '오디오(음성)', bytes: audioBytes, color: '#818cf8', dotCls: 'bg-indigo-400', meta: `${storageStats.audioChunks.totalRows}조각 · 고아 ${storageStats.audioChunks.orphanRows}` },
-              { key: 'webtoon', label: '웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 고아 ${storageStats.webtoonCuts.orphanRows}` },
-              { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows} · 고아 ${coverOrphans}` },
+              { key: 'audio', label: '오디오(음성)', bytes: audioBytes, color: '#818cf8', dotCls: 'bg-indigo-400', meta: `${storageStats.audioChunks.totalRows}조각 · 불용조각 ${storageStats.audioChunks.orphanRows}` },
+              { key: 'webtoon', label: '웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 불용조각 ${storageStats.webtoonCuts.orphanRows}` },
+              { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows} · 불용조각 ${coverOrphans}` },
               { key: 'snap', label: '미채택 스냅샷', bytes: snapBytes, color: '#f87171', dotCls: 'bg-rose-400', meta: `${storageStats.staleSnapshots}건 · 구보이스 ${storageStats.orphanVoiceItems}` },
-              { key: 'vault', label: '작업실 금고(Vault)', bytes: vaultBytes, color: '#34d399', dotCls: 'bg-emerald-400', meta: `웹툰컷 ${storageStats.vault?.cutRows || 0} · 시트 ${storageStats.vault?.sheetRows || 0} · 고아 ${storageStats.vault?.orphanSheets || 0}` },
+              { key: 'vault', label: '작업실 금고(Vault)', bytes: vaultBytes, color: '#34d399', dotCls: 'bg-emerald-400', meta: `웹툰컷 ${storageStats.vault?.cutRows || 0} · 시트 ${storageStats.vault?.sheetRows || 0} · 불용조각 ${storageStats.vault?.orphanSheets || 0}` },
             ];
             let offsetAccum = 0;
             return (
@@ -647,15 +555,6 @@ export default function NoahShopAdminModal({
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-center gap-2 font-bold text-white">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(item.id)}
-                      onChange={(e) =>
-                        setSelectedIds((prev) =>
-                          e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
-                        )
-                      }
-                    />
                     <span>
                       [{item.category.toUpperCase()}] {item.title} ({item.is_completed ? '완결' : `${item.chapter_no}장`} · v{item.revision || 1})
                     </span>
