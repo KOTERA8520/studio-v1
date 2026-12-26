@@ -907,7 +907,7 @@ async function compileEnglishVisualPromptWithGroq(input: {
     `BEAT (DEPICT THIS LITERALLY FIRST): ${input.beatText || input.rawPrompt}`,
     `Action: ${input.actionDesc || '-'}`,
     `Expression: ${input.expressionDesc || '-'}`,
-    input.characterRoster ? `Relevant Character Appearances (use ONLY if present in this beat): ${input.characterRoster}` : 'No character roster lock needed unless named in beat.',
+    input.characterRoster ? `MANDATORY CHARACTER REGISTRY (keep exact names, Korean ethnicity, ages, hair, wardrobe; NEVER invent extra or foreign characters): ${input.characterRoster}` : 'MANDATORY: Korean cast only, strictly consistent with the chapter story, NEVER invent unrelated or foreign characters.',
   ].join('\n');
 
   const models = ['llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
@@ -990,7 +990,7 @@ async function generateCutImageWithBfl(
   const frameCue = isLandscapeSlot
     ? 'Single full-bleed horizontal 16:9 cinematic panel, one unbroken image edge-to-edge, no split screen, no diptych, no collage, no multi-panel layout, full heads faces and hands clearly framed inside safe area'
     : 'Single full-bleed vertical frame, one unbroken image edge-to-edge, no split screen, no collage';
-  const cleanPrompt = `${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. ${frameCue}, completely free of text, letters, quotation marks, speech bubbles, captions, borders, or panels.`;
+  const cleanPrompt = `SINGLE UNBROKEN FRAME, NO SPLIT SCREEN, NO INSET BOX, NO COMIC SYMBOLS, NO EXCLAMATION MARKS, NO PANEL NUMBERS. ${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. ${frameCue}, completely free of text, letters, quotation marks, speech bubbles, captions, borders, or panels.`;
 
   const rawRefB64 = String(referenceImageBase64 || '')
     .replace(/^data:image\/[^;]+;base64,/, '')
@@ -1346,8 +1346,8 @@ export async function POST(req: NextRequest) {
       });
 
       const rosterAnchor = characterRoster
-        ? `CHARACTER REGISTRY LOCK (keep exact genders, ages, hair, outfits): ${characterRoster}. `
-        : '';
+        ? `STRICT CHARACTER REGISTRY LOCK (Korean cast only, keep exact genders, ages, hair, outfits, NO foreign replacements): ${characterRoster}. `
+        : 'STRICT CAST LOCK (Korean cast only, NO foreign or unscripted characters). ';
       const beatAnchor = beatText
         ? `SCENE BEAT: ${beatText.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim()}. `
         : '';
