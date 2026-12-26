@@ -15,6 +15,7 @@ interface DaChatWidgetProps {
   driveConnected: boolean;
   hasConfirmedChapter: boolean;
   hasConfirmedVideo: boolean;
+  mode?: 'STUDIO' | 'SHOP';
   studioContext: {
     activeStage: string;
     projectTitle: string;
@@ -22,7 +23,7 @@ interface DaChatWidgetProps {
     genre: string;
     selectedTier: ModelTier;
   };
-  onSessionUpdate: (next: {
+  onSessionUpdate?: (next: {
     driveConnected: boolean;
     userName: string;
     isChairman: boolean;
@@ -35,6 +36,7 @@ export default function DaChatWidget({
   driveConnected,
   hasConfirmedChapter,
   hasConfirmedVideo,
+  mode = 'STUDIO',
   studioContext,
   onSessionUpdate,
 }: DaChatWidgetProps) {
@@ -50,11 +52,14 @@ export default function DaChatWidget({
         {
           id: 'da-welcome',
           role: 'model',
-          text: `${daTitle}, 반갑습니다. 엔스튜디오 감독비서(DA)입니다. 작업실 사용 방법이나 웹소설·웹툰·숏폼 연출에 대해 무엇이든 물어보십시오.`,
+          text:
+            mode === 'SHOP'
+              ? `${daTitle}, 엔스튜디오 출판 상점에 오신 것을 환영합니다! 오늘의 신작·이달의 화제작·수면용 보이스북·숏폼/웹툰 코너 안내와 엔스포인트 충전·열람 방법을 편하게 물어보십시오.`
+              : `${daTitle}, 반갑습니다. 엔스튜디오 감독비서(DA)입니다. 작업실 사용 방법이나 웹소설·웹툰·숏폼 연출에 대해 무엇이든 물어보십시오.`,
         },
       ]);
     }
-  }, [daTitle, messages.length]);
+  }, [daTitle, messages.length, mode]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -62,9 +67,9 @@ export default function DaChatWidget({
     }
   }, [messages, isOpen]);
 
-  const handleSend = async (e?: React.FormEvent) => {
+  const handleSend = async (e?: React.FormEvent, presetText?: string) => {
     if (e) e.preventDefault();
-    const raw = input.trim();
+    const raw = (presetText ?? input).trim();
     if (!raw || isSending) return;
 
     const looksLikeAuth = raw.includes('나야') && raw.length >= 8;
@@ -93,6 +98,7 @@ export default function DaChatWidget({
         body: JSON.stringify({
           message: raw,
           history: historyForApi,
+          mode,
           hasConfirmedChapter,
           hasConfirmedVideo,
           studioContext,
@@ -105,6 +111,7 @@ export default function DaChatWidget({
       }
 
       if (
+        onSessionUpdate &&
         typeof json.isChairman === 'boolean' &&
         typeof json.driveConnected === 'boolean'
       ) {
@@ -151,7 +158,7 @@ export default function DaChatWidget({
       });
       const json: any = await res.json().catch(() => null);
       if (res.ok && json?.success) {
-        onSessionUpdate({
+        onSessionUpdate?.({
           driveConnected: Boolean(json.driveConnected),
           userName: String(json.userName || ''),
           isChairman: false,
@@ -181,8 +188,8 @@ export default function DaChatWidget({
               : 'bg-slate-900/95 hover:bg-slate-800 text-emerald-300 border-emerald-500/70'
           }`}
         >
-          <span>🎬</span>
-          <span>감독비서 (DA)</span>
+          <span>{mode === 'SHOP' ? '🏪' : '🎬'}</span>
+          <span>{mode === 'SHOP' ? '상점 안내비서 (DA)' : '감독비서 (DA)'}</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-950/80 text-slate-200 border border-slate-700">
             {daTitle}
           </span>
@@ -192,7 +199,7 @@ export default function DaChatWidget({
           <div className="px-3.5 py-2.5 bg-[#121824] border-b border-slate-800 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                <span>🎬 감독비서 (DA)</span>
+                <span>{mode === 'SHOP' ? '🏪 상점 안내비서 (DA)' : '🎬 감독비서 (DA)'}</span>
                 <span
                   className={`text-[10px] px-1.5 py-0.5 rounded border ${
                     isChairman
@@ -204,9 +211,11 @@ export default function DaChatWidget({
                 </span>
               </div>
               <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                {driveConnected
-                  ? '작업실 입장 상태 · 창작/연출 지원 중'
-                  : '비로그인 상태 · 사용법 및 창작 코칭 지원'}
+                {mode === 'SHOP'
+                  ? '코너 소개 · 열람 · 엔스 충전 안내 중'
+                  : driveConnected
+                    ? '작업실 입장 상태 · 창작/연출 지원 중'
+                    : '비로그인 상태 · 사용법 및 창작 코칭 지원'}
               </div>
             </div>
 
@@ -261,6 +270,21 @@ export default function DaChatWidget({
             )}
           </div>
 
+          {mode === 'SHOP' && (
+            <div className="px-2.5 py-1.5 bg-slate-900 border-t border-slate-800 flex flex-wrap gap-1.5 text-[10px]">
+              {['오늘의 신작 알려줘', '수면용 작품 추천', '엔스 충전 방법'].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={isSending}
+                  onClick={() => void handleSend(undefined, q)}
+                  className="rounded-full border border-emerald-500/50 bg-emerald-950/50 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-900/70 disabled:opacity-40"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
           <form
             onSubmit={handleSend}
             className="p-2.5 bg-[#121824] border-t border-slate-800 flex items-center gap-2"
@@ -268,7 +292,7 @@ export default function DaChatWidget({
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="사용법, 연출 질문 또는 메시지 입력..."
+              placeholder={mode === 'SHOP' ? '코너 추천, 열람 방법, 엔스 충전 질문...' : '사용법, 연출 질문 또는 메시지 입력...'}
               className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
             />
             <button
