@@ -305,7 +305,9 @@ export async function POST(req: NextRequest) {
         if (!Array.isArray(arr)) continue;
         for (let sIdx = 0; sIdx < 3; sIdx += 1) {
           const clean = String(arr[sIdx] || '').trim();
-          if (!clean.startsWith('data:image/') || clean.length > 400_000) continue;
+          const isDataImg = clean.startsWith('data:image/') && clean.length <= 400_000;
+          const isHttpImg = /^https?:\/\//i.test(clean) && clean.length <= 2048;
+          if (!isDataImg && !isHttpImg) continue;
           await db
             .prepare(
               `INSERT INTO author_webtoon_cut_imgs (author_email, project_title, chapter_no, slot_key, slot_idx, image_data, updated_at)
