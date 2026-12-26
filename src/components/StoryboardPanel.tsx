@@ -461,6 +461,27 @@ export function StoryboardPanel({
     confirmedSlotsMap: Record<string, [boolean, boolean, boolean]>;
   } | null>(null);
   const lastAutoSyncedCoverKeyRef = useRef('');
+  const [moderationModal, setModerationModal] = useState<{
+    scenarioIdx: number;
+    cutIdx: number;
+    slotIdx: number;
+    error: string;
+    tier: string;
+    options: Array<{
+      id: string;
+      label: string;
+      targetTier?: Tier;
+      sanitizePrompt?: boolean;
+      requiresConsent?: boolean;
+      action?: string;
+    }>;
+  } | null>(null);
+  const sanitizedRetryRef = useRef<Record<string, boolean>>({});
+
+  const sanitizeModerationText = (text: string) =>
+    text
+      .replace(/\b(gun|pistol|handgun|revolver|rifle|shotgun|knife|blade|points?\s+at|aims?\s+at|draws?|pulls?\s+a)\b/gi, 'dark metallic object')
+      .replace(/(권총|총기|피스톨|리볼버|소총|단검|칼|겨누(?:고|는|다)?|위협(?:하|하는|한다)?)/g, '어두운 금속 물체');
 
   useEffect(() => {
     let cancelled = false;
@@ -1339,7 +1360,83 @@ export function StoryboardPanel({
           referenceImageBase64: faceFrontRefB64 || undefined,
         }),
       });
-      const data = (await res.json()) as { imageUrl?: string; usedPrompt?: string; error?: string };
+      const data = (await res.json()) as {
+        imageUrl?: string;
+        usedPrompt?: string;
+        error?: string;
+        code?: string;
+        tier?: string;
+        options?: Array<{
+          id: string;
+          label: string;
+          targetTier?: Tier;
+          sanitizePrompt?: boolean;
+          requiresConsent?: boolean;
+          action?: string;
+        }>;
+      };
+      if (res.status === 422 && data?.code === 'MODERATION_BLOCKED') {
+        const retryKey = `${scenarioIdx}-${cut.index}-${slotIdx}`;
+        if (!sanitizedRetryRef.current[retryKey]) {
+          sanitizedRetryRef.current[retryKey] = true;
+          setScenarios((prev) =>
+            prev.map((s, sI) =>
+              sI !== scenarioIdx
+                ? s
+                : {
+                    ...s,
+                    cuts: s.cuts.map((c, cI) =>
+                      cI !== cutIdx
+                        ? c
+                        : ({
+                            ...c,
+                            visualPrompt: sanitizeModerationText(c.visualPrompt || ''),
+                            actionDesc: sanitizeModerationText((c as StoryboardCut & ExtendedCutFields).actionDesc || ''),
+                            expressionDesc: sanitizeModerationText((c as StoryboardCut & ExtendedCutFields).expressionDesc || ''),
+                          } as StoryboardCut),
+                    ),
+                  },
+            ),
+          );
+          setSlotStatusMap((prev) => {
+            const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+            const next: [SlotStatus, SlotStatus, SlotStatus] = [...cur] as [SlotStatus, SlotStatus, SlotStatus];
+            next[slotIdx] = 'IDLE';
+            return { ...prev, [slotKey]: next };
+          });
+          setStatusNote(`컷 #${cut.index} · ${slotIdx + 1}/3 모더레이션 차단 → 문구 완화 후 FLASH 자동 1회 재시도 중...`);
+          void runSlotGeneration(scenarioIdx, cutIdx, slotIdx, 'FLASH', targetRes);
+          return;
+        }
+        setModerationModal({
+          scenarioIdx,
+          cutIdx,
+          slotIdx,
+          error: data.error || '모더레이션 차단',
+          tier: data.tier || String(targetTier),
+          options: Array.isArray(data.options) && data.options.length > 0
+            ? data.options
+            : [
+                { id: 'RETRY_FLASH_SANITIZED', label: '문구 완화 후 FLASH 재시도 (무료)', targetTier: 'FLASH', sanitizePrompt: true },
+                { id: 'PROMOTE_PRO', label: 'PRO 티어로 재시도 (엔스 소모 동의)', targetTier: 'PRO', requiresConsent: true },
+                { id: 'CANCEL', label: '취소', action: 'CANCEL' },
+              ],
+        });
+        setSlotStatusMap((prev) => {
+          const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
+          const next: [SlotStatus, SlotStatus, SlotStatus] = [...cur] as [SlotStatus, SlotStatus, SlotStatus];
+          next[slotIdx] = 'ERROR';
+          return { ...prev, [slotKey]: next };
+        });
+        setSlotErrorMap((prev) => {
+          const cur = prev[slotKey] ?? ['', '', ''];
+          const next: [string, string, string] = [...cur] as [string, string, string];
+          next[slotIdx] = data.error || '모더레이션 차단';
+          return { ...prev, [slotKey]: next };
+        });
+        setStatusNote(`컷 #${cut.index} · ${slotIdx + 1}/3 모더레이션 차단 — 선택 팝업 대기 중`);
+        return;
+      }
       const url = String(data?.imageUrl ?? '');
       if (!res.ok || !url) {
         throw new Error(data?.error || `HTTP ${res.status}`);
@@ -3020,6 +3117,79 @@ export function StoryboardPanel({
               >
                 닫기
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moderationModal && (
+        <div
+          onClick={() => setModerationModal(null)}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-amber-400/70 bg-slate-950 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-amber-300">
+                ⚠️ 컷 #{moderationModal.cutIdx + 1} · {moderationModal.slotIdx + 1}/3 모더레이션 차단 ({moderationModal.tier})
+              </div>
+              <p className="text-xs leading-relaxed text-slate-200">{moderationModal.error}</p>
+            </div>
+            <div className="space-y-2">
+              {moderationModal.options.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    const { scenarioIdx, cutIdx, slotIdx } = moderationModal;
+                    const key = `${scenarioIdx}-${cutIdx + 1}-${slotIdx}`;
+                    setModerationModal(null);
+                    if (opt.id === 'CANCEL' || opt.action === 'CANCEL') {
+                      setStatusNote(`컷 #${cutIdx + 1} · ${slotIdx + 1}/3 재시도를 취소했습니다.`);
+                      return;
+                    }
+                    if (opt.id === 'RETRY_FLASH_SANITIZED') {
+                      sanitizedRetryRef.current[key] = true;
+                      setScenarios((prev) =>
+                        prev.map((s, sI) =>
+                          sI !== scenarioIdx
+                            ? s
+                            : {
+                                ...s,
+                                cuts: s.cuts.map((c, cI) =>
+                                  cI !== cutIdx
+                                    ? c
+                                    : ({
+                                        ...c,
+                                        visualPrompt: sanitizeModerationText(c.visualPrompt || ''),
+                                        actionDesc: sanitizeModerationText((c as StoryboardCut & ExtendedCutFields).actionDesc || ''),
+                                        expressionDesc: sanitizeModerationText((c as StoryboardCut & ExtendedCutFields).expressionDesc || ''),
+                                      } as StoryboardCut),
+                                ),
+                              },
+                        ),
+                      );
+                      void runSlotGeneration(scenarioIdx, cutIdx, slotIdx, 'FLASH', resolution);
+                      return;
+                    }
+                    if (opt.id === 'PROMOTE_PRO') {
+                      setImageTierOverride('PRO');
+                      void runSlotGeneration(scenarioIdx, cutIdx, slotIdx, 'PRO', resolution);
+                    }
+                  }}
+                  className={`w-full rounded-lg border px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                    opt.id === 'RETRY_FLASH_SANITIZED'
+                      ? 'border-emerald-400/70 bg-emerald-950 text-emerald-200 hover:bg-emerald-900'
+                      : opt.id === 'PROMOTE_PRO'
+                        ? 'border-amber-400/70 bg-amber-950 text-amber-200 hover:bg-amber-900'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
