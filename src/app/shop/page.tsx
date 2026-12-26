@@ -55,7 +55,7 @@ const CATEGORY_META = {
 } as const;
 
 export default function PublishingShopPage() {
-  const [filterCat, setFilterCat] = useState<'all' | 'novel' | 'novelVoice' | 'webtoon' | 'shortform'>('all');
+  const [filterCat, setFilterCat] = useState<'latest' | 'byWork' | 'novel' | 'webtoon' | 'shortform'>('latest');
   const [items, setItems] = useState<ShopItem[]>([]);
   const [purchasedIds, setPurchasedIds] = useState<string[]>([]);
   const [voicePurchasedIds, setVoicePurchasedIds] = useState<string[]>([]);
@@ -89,7 +89,7 @@ export default function PublishingShopPage() {
   const loadShop = async (cat: typeof filterCat) => {
     setLoading(true);
     try {
-      const qs = cat === 'all' ? '' : `?category=${cat}`;
+      const qs = cat === 'latest' || cat === 'byWork' ? '' : `?category=${cat}`;
       const [shopRes, ensRes] = await Promise.all([
         fetch(`/api/shop${qs}`, { cache: 'no-store', credentials: 'include' }),
         fetch('/api/ens', { cache: 'no-store', credentials: 'include' }),
@@ -125,6 +125,31 @@ export default function PublishingShopPage() {
   useEffect(() => {
     void loadShop(filterCat);
   }, [filterCat]);
+
+  const displayedItems = useMemo(() => {
+    const copied = [...items];
+    if (filterCat === 'byWork') {
+      const baseTitleOf = (t: string) => {
+        const idx = t.lastIndexOf(' (제');
+        if (idx > 0 && t.endsWith('장)')) return t.slice(0, idx).trim();
+        return t.trim();
+      };
+      copied.sort((a, b) => {
+        const titleA = baseTitleOf(a.title);
+        const titleB = baseTitleOf(b.title);
+        const titleCmp = titleA.localeCompare(titleB, 'ko');
+        if (titleCmp !== 0) return titleCmp;
+        const chDiff = (Number(a.chapter_no) || 0) - (Number(b.chapter_no) || 0);
+        if (chDiff !== 0) return chDiff;
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+      return copied;
+    }
+    copied.sort((a, b) =>
+      String(b.created_at || '').localeCompare(String(a.created_at || '')),
+    );
+    return copied;
+  }, [items, filterCat]);
 
   const handleUnlock = async (item: ShopItem) => {
     setUnlocking(true);
@@ -451,11 +476,11 @@ export default function PublishingShopPage() {
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: 'all', label: '전체' },
-              { id: 'novel', label: '웹소설 (초록)' },
-              { id: 'novelVoice', label: '보이스북 (인디고)' },
-              { id: 'webtoon', label: '웹툰 (파랑)' },
-              { id: 'shortform', label: '숏폼 드라마 (어두운 골드)' },
+              { id: 'latest', label: '최신순' },
+              { id: 'byWork', label: '작품별' },
+              { id: 'novel', label: '웹소설' },
+              { id: 'webtoon', label: '웹툰' },
+              { id: 'shortform', label: '숏폼 드라마' },
             ] as const
           ).map((tab) => (
             <button
@@ -487,7 +512,7 @@ export default function PublishingShopPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-            {items.map((item) => {
+            {displayedItems.map((item) => {
               const meta = CATEGORY_META[item.category] || CATEGORY_META.novel;
               const owned = item.author_email === loggedInEmail || purchasedIds.includes(item.id);
               return (
