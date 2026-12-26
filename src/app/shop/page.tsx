@@ -604,12 +604,25 @@ export default function PublishingShopPage() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <a
-              href="/"
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              href="/shop"
+              className="inline-flex items-center gap-3 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400"
+              title="N스튜디오 출판상점"
             >
-              ← N스튜디오
+              <img
+                src="/nstudio_logo2.jpg"
+                alt="N스튜디오"
+                className="h-9 sm:h-11 w-auto max-w-[220px] object-contain rounded-lg"
+              />
+              <span className="border-l border-slate-700 pl-3 text-lg sm:text-2xl font-extrabold tracking-tight text-amber-300">
+                출판상점
+              </span>
             </a>
-            <h1 className="text-base font-extrabold text-amber-300">🏪 N스튜디오 출판 상점</h1>
+            <a
+              href="/"
+              className="hidden sm:inline-flex rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              ← 창작실
+            </a>
           </div>
           <div className="flex items-center gap-2 text-xs">
             {isChairman && (
@@ -1251,7 +1264,7 @@ export default function PublishingShopPage() {
       )}
       <DaChatWidget
         mode="SHOP"
-        daTitle={isChairman ? '협회장님' : loggedInEmail ? '독자님' : '손님'}
+        daTitle={isChairman ? '협회장님' : '고객님'}
         isChairman={isChairman}
         driveConnected={Boolean(loggedInEmail)}
         hasConfirmedChapter={false}
