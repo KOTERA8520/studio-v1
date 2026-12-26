@@ -477,6 +477,8 @@ export function StoryboardPanel({
     }>;
   } | null>(null);
   const sanitizedRetryRef = useRef<Record<string, boolean>>({});
+  const slotRegenCountRef = useRef<Record<string, number>>({});
+  const slotHashRef = useRef<Record<string, string>>({});
 
   const sanitizeModerationText = (text: string) =>
     text
@@ -1283,6 +1285,7 @@ export function StoryboardPanel({
     slotIdx: number,
     overrideTier?: Tier,
     overrideRes?: ImageResolution,
+    isRegen = false,
   ) => {
     const targetTier = overrideTier ?? effectiveImageTier;
     const targetRes = overrideRes ?? resolution;
@@ -1291,33 +1294,45 @@ export function StoryboardPanel({
     if (!sc || !cut) return;
 
     const slotKey = `${scenarioIdx}-${cut.index}`;
+    const slotUniqueKey = `${selectedChapterNum}-${scenarioIdx}-${cut.index}-${slotIdx}`;
+    const nextRegenNonce = isRegen ? (slotRegenCountRef.current[slotUniqueKey] || 0) + 1 : 0;
+    if (isRegen) slotRegenCountRef.current[slotUniqueKey] = nextRegenNonce;
+    const prevImageHash = isRegen ? slotHashRef.current[slotUniqueKey] || '' : '';
+
     const slotLine = getCutSubtitleLines(cut)[slotIdx] || '';
-    const beatContext = `${slotLine} ${cut.dialogue} ${cut.actionDesc} ${cut.visualPrompt}`.toLowerCase();
-    const matchedChars = characters.filter((ch) => {
+    const beatOnly = slotLine.toLowerCase();
+    const isObjectOrSceneryOnly = ['구두', '신발', '빗물', '장대비', '네온', '도로', '하수구', '보도블록', '간판', '빌딩', '클럽 외관', '문', '시계', '전화기', '유리창', '복도'].some((k) => beatOnly.includes(k)) && !characters.some((ch) => {
       const full = ch.name.trim().toLowerCase();
-      const firstToken = full.split(/\s+/)[0] || '';
-      return (full && beatContext.includes(full)) || (firstToken.length >= 2 && beatContext.includes(firstToken));
+      return Boolean(full) && beatOnly.includes(full);
     });
-    const activeCharsForBeat = (matchedChars.length > 0 ? matchedChars : characters).slice(0, 2);
+    const matchedChars = isObjectOrSceneryOnly
+      ? []
+      : characters.filter((ch) => {
+          const full = ch.name.trim().toLowerCase();
+          const givenName = full.length >= 3 ? full.slice(1) : full;
+          return (full && beatOnly.includes(full)) || (givenName.length >= 2 && beatOnly.includes(givenName));
+        });
+    const activeCharsForBeat = matchedChars.slice(0, 2);
     const characterRoster = activeCharsForBeat
       .map((ch) => {
         const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
-        const idDesc = ch.identityPrompt.trim() || 'European non-East-Asian lead character, consistent facial structure';
+        const idDesc = ch.identityPrompt.trim() || 'Korean lead character, consistent facial structure';
         return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
       })
       .join('; ');
-    const faceRefCandidate = activeCharsForBeat.find(
-      (ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || ''),
-    ) || activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront));
+    const faceRefCandidate = !isRegen && activeCharsForBeat.length === 1 && slotIdx === 0
+      ? activeCharsForBeat.find((ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || '')) ||
+        activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront))
+      : undefined;
     const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
     const primaryCharSeed = faceRefCandidate?.seed || activeCharsForBeat[0]?.seed;
-    const slotBeatNonce = Date.now() % 100000;
     const slotFramingPlan = [
-      'beat 1/3: wide establishing shot, environment & silhouettes, no crouching knife close-up, distinct composition',
-      'beat 2/3: medium-close reaction & hands/prop focus, shifted camera axis, distinct lighting',
-      'beat 3/3: dramatic low-angle or over-the-shoulder tension shot, climax framing, distinct pose',
+      'beat 1/3: wide cinematic establishing shot showing full environment mood and atmosphere, distinct off-center composition',
+      'beat 2/3: medium close-up reaction or key story detail insert shot, shifted camera angle and deep lighting contrast',
+      'beat 3/3: dramatic low-angle or reverse-axis tension shot, atmospheric depth and strong storytelling framing',
     ];
-    const slotPrompt = `[REGISTRY LOCK: ${characterRoster || 'European cast, non-East-Asian features'}] | ${slotFramingPlan[slotIdx % 3]} | beat: ${slotLine} | camera: ${cut.cameraAngle} | action: ${cut.actionDesc} | scene: ${cut.visualPrompt}`;
+    const direction = getCutDirection(cut);
+    const slotPrompt = `${slotFramingPlan[slotIdx % 3]} | beat: ${slotLine} | dialogue: ${direction.dialogue} | camera: ${direction.cameraAngle} | action: ${direction.actionDesc} | expression: ${direction.expressionDesc} | scene: ${cut.visualPrompt}`;
 
     setSlotStatusMap((prev) => {
       const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
@@ -1368,14 +1383,19 @@ export function StoryboardPanel({
           prompt: slotPrompt,
           visualPrompt: slotPrompt,
           beatText: slotLine,
-          actionDesc: cut.actionDesc || '',
-          expressionDesc: cut.expressionDesc || '',
-          cameraAngle: cut.cameraAngle || '',
+          dialogue: direction.dialogue,
+          actionDesc: direction.actionDesc,
+          expressionDesc: direction.expressionDesc,
+          cameraAngle: direction.cameraAngle,
+          sfx: direction.sfx,
+          bgmMood: direction.bgmMood,
           sceneContext: `${currentChapter.title} | ${String(currentChapter.content || '').replace(/\s+/g, ' ').slice(0, 1800)}`,
           cutIndex: cut.index,
           slotIndex: slotIdx,
+          regenNonce: nextRegenNonce,
+          prevImageHash: prevImageHash || undefined,
           characterRoster,
-          seed: ((primaryCharSeed ?? makeStableCharSeed(`${projectTitle}:${currentChapter.chapterNumber}:${cut.index}`)) + (slotIdx + 1) * 104729 + (Date.now() % 9973)) % 2147483647,
+          seed: ((primaryCharSeed ?? makeStableCharSeed(`${projectTitle}:${currentChapter.chapterNumber}:${cut.index}`)) + (slotIdx + 1) * 104729 + nextRegenNonce * 15485863 + (Date.now() % 99991)) % 2147483647,
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
@@ -1384,6 +1404,7 @@ export function StoryboardPanel({
       });
       const data = (await res.json()) as {
         imageUrl?: string;
+        imageHash?: string;
         usedPrompt?: string;
         error?: string;
         code?: string;
@@ -1462,6 +1483,9 @@ export function StoryboardPanel({
       const url = String(data?.imageUrl ?? '');
       if (!res.ok || !url) {
         throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      if (typeof data?.imageHash === 'string' && data.imageHash) {
+        slotHashRef.current[slotUniqueKey] = data.imageHash;
       }
 
       setSlotImagesMap((prev) => {
@@ -1546,11 +1570,12 @@ export function StoryboardPanel({
     scenarioIdx: number,
     cutIdx: number,
     slotIdx: number,
+    isRegen = false,
   ) => {
     const task = async () => {
       activeQueueCount.current += 1;
       try {
-        await runSlotGeneration(scenarioIdx, cutIdx, slotIdx);
+        await runSlotGeneration(scenarioIdx, cutIdx, slotIdx, undefined, undefined, isRegen);
       } finally {
         activeQueueCount.current -= 1;
         const next = pendingQueue.current.shift();
@@ -1566,7 +1591,7 @@ export function StoryboardPanel({
 
   const enqueueCutRegeneration = (scenarioIdx: number, cutIdx: number) => {
     [0, 1, 2].forEach((slotIdx) =>
-      enqueueSlotGeneration(scenarioIdx, cutIdx, slotIdx),
+      enqueueSlotGeneration(scenarioIdx, cutIdx, slotIdx, true),
     );
   };
 
@@ -2672,6 +2697,7 @@ export function StoryboardPanel({
                                       activeScenarioIdx,
                                       cIdx,
                                       slotIdx,
+                                      true,
                                     );
                                   }}
                                   className="rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-100 hover:bg-slate-700 disabled:opacity-50"
