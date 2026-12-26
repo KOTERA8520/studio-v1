@@ -1453,7 +1453,11 @@ const BEAT_SCENE_LEXICON: Array<{ keys: string[]; en: string }> = [
   { keys: ['붉은 실선', '피가', '피빛', '상처', '뺨'], en: 'thin bleeding laceration cut across the cheek with intense crimson fury' },
   { keys: ['정장', '수트', '양복'], en: 'tailored dark business suit and tie' },
   { keys: ['드레스', '원피스'], en: 'fitted elegant dress' },
-  { keys: ['계단'], en: 'dimly lit luxury stairwell' },
+  { keys: ['계단'], en: 'grand dimly lit luxury marble staircase with people ascending and descending' },
+  { keys: ['찔러', '파고들', '종이 모서리', '봉투'], en: 'one man forcefully shoving a stiff paper envelope against the other mans suit chest' },
+  { keys: ['짓눌', '손끝', '흉골'], en: 'tight dramatic shot of a hand pressing hard into a suited chest in confrontation' },
+  { keys: ['마주한', '마주'], en: 'two distinct people standing face to face in tense close proximity, eye-to-eye confrontation' },
+  { keys: ['고개를 드는', '미소'], en: 'sudden tense facial reaction as a forced polite smile cracks under pressure' },
   { keys: ['복도'], en: 'long dimly lit corridor' },
   { keys: ['차 안', '자동차', '리무진', '차량'], en: 'interior of a dark luxury sedan' },
 ];
@@ -1521,7 +1525,9 @@ async function compileEnglishVisualPromptWithGroq(
   }
 
   const sys = [
-    'You are a senior storyboard director writing ONE single-frame English visual prompt for BFL FLUX.',
+    'You are a senior film/webtoon storyboard director writing ONE dynamic mid-action visual prompt for BFL FLUX.',
+    'Put the EXACT PHYSICAL ACTION, HAND GESTURE, INTERACTION, AND EMOTIONAL STORY MOMENT IN THE VERY FIRST SENTENCE (never generate a static standing pose looking at the camera lens).',
+    'When two characters interact (shoving something into a chest, pressing a chest, confronting face to face), explicitly assign contrasting ages/roles from ACTIVE CHARACTERS so they NEVER look like clones or twins.',
     'Faithfully follow the requested visual STYLE MODE (when it is webtoon, manhwa, oil painting, watercolor, or anime, describe stylized drawn/painted art and never mention camera lenses, film grain, or photography). Follow the KOREAN BEAT caption and ALL 6 direction fields.',
     'Convert the beat into ONE vivid literal English scene description (55 to 95 words).',
     'CRITICAL CHARACTER COUNT RULE: Only include characters explicitly mentioned in the beat. If the beat describes scenery, weather, city streets, buildings, neon lights, rain, puddles, drains, or objects, describe a completely uninhabited empty setting focusing 100 percent on environment, weather, lighting, and objects without describing any people.',
@@ -2228,13 +2234,15 @@ export async function POST(req: NextRequest) {
       );
 
       const englishRoster = translateCharacterRosterToEnglish(characterRoster);
+      const actionLeadPrompt = compiled.prompt;
       const rosterAnchor = englishRoster
-        ? `ACTIVE CHARACTERS (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${englishRoster}. `
+        ? `DISTINCT CHARACTERS (never clone faces, preserve exact contrasting ages and outfits): ${englishRoster}. `
         : 'STILL-LIFE MACRO OBJECT DETAIL SHOT (close-up surface texture, raindrops, puddles, reflections, and physical objects only). ';
       const propAnchor = actorPropBinding.bindingDirective
         ? `${actorPropBinding.bindingDirective} `
         : '';
-      const lockedPrompt = `${propAnchor}${rosterAnchor}${compiled.prompt}`;
+      const candidCue = englishRoster ? 'Candid mid-action narrative moment, natural off-guard body language, never posing for a portrait. ' : '';
+      const lockedPrompt = `${propAnchor}${candidCue}${actionLeadPrompt} ${rosterAnchor}`;
 
       // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
       let activeSeed = computeDecoupledSeed({
