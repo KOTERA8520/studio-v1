@@ -11,6 +11,35 @@ export const runtime = 'edge';
 
 type CharacterSheetType = 'bodyFront' | 'bodyBack' | 'faceFront' | 'faceSide';
 
+/**
+ * Cloudflare Edge 서브요청 한도(기본 50회) 방어용 예산 트래커
+ */
+class SubrequestBudget {
+  private used = 0;
+  constructor(private readonly maxSubrequests = 26) {}
+
+  canConsume(count = 1): boolean {
+    return this.used + count <= this.maxSubrequests;
+  }
+
+  consume(label: string): void {
+    if (this.used >= this.maxSubrequests) {
+      throw new Error(
+        `Edge 서브요청 안전 한도 도달 (${this.used}/${this.maxSubrequests}, step=${label})`,
+      );
+    }
+    this.used += 1;
+  }
+
+  getUsed(): number {
+    return this.used;
+  }
+
+  getRemaining(): number {
+    return Math.max(0, this.maxSubrequests - this.used);
+  }
+}
+
 function buildCharacterSheetPrompt(
   sheetType: CharacterSheetType,
   name: string,
@@ -23,15 +52,15 @@ function buildCharacterSheetPrompt(
   const outfitText = wardrobePrompt.trim() || 'practical everyday clothing';
 
   if (sheetType === 'bodyFront') {
-    return `Outfit and body proportion turnaround sheet of ${name}, STRICT NECK-DOWN FRAMING cropped cleanly below the collarbone and shoulders down to the shoes, top edge of canvas cuts across the base of the neck, torso arms hands legs and footwear centered in neutral standing front pose. Body build and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray background, flat even lighting, clean silhouette.`;
+    return `Single continuous studio turnaround photograph of ${name}, strict neck-down framing cropped cleanly below the collarbone and shoulders down to the shoes, torso arms hands legs and footwear centered in neutral standing front pose. Body build and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, flat even lighting, clean silhouette.`;
   }
   if (sheetType === 'bodyBack') {
-    return `Character turnaround reference sheet, FULL BODY REAR BACK VIEW of ${name}, neutral A-pose standing straight facing away from camera, clear back of hairstyle, shoulders, jacket and footwear details. Character and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, even flat studio lighting, zero text, zero labels.`;
+    return `Single continuous studio reference photograph, full body rear back view of ${name}, neutral A-pose standing straight facing away from camera, clear back of hairstyle, shoulders, jacket and footwear details. Character and outfit: ${idText}, wearing ${outfitText}. Plain solid light gray studio background, even flat studio lighting, completely clean background.`;
   }
   if (sheetType === 'faceFront') {
-    return `Character turnaround reference portrait, STRICT FRONT VIEW head and shoulders close-up of ${name}, neutral calm expression looking directly at camera, clear eyes, eyebrows, nose, lips, jawline, skin tone, and exact hairstyle. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting, symmetrical composition, zero text, zero labels.`;
+    return `Single continuous studio portrait photograph, strict front view head and shoulders close-up of ${name}, neutral calm expression looking directly at camera, clear eyes, eyebrows, nose, lips, jawline, skin tone, and exact hairstyle. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting, symmetrical composition.`;
   }
-  return `Character turnaround reference portrait, STRICT 90-DEGREE SIDE PROFILE head and shoulders close-up of ${name}, facing right, clear forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting, zero text, zero labels.`;
+  return `Single continuous studio portrait photograph, strict 90-degree side profile head and shoulders close-up of ${name}, facing right, clear forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette. Identity: ${idText}, collar hint: ${outfitText}. Plain solid light gray studio background, even flat studio lighting.`;
 }
 
 function stripStageDirections(text: string): string {
@@ -181,16 +210,28 @@ const BFL_ENDPOINTS: Record<Tier, string> = {
   ULTRA: 'https://api.bfl.ai/v1/flux-pro-1.1-ultra',
 };
 
+const BFL_PRO_LEGACY_ENDPOINT = 'https://api.bfl.ai/v1/flux-pro-1.1';
+
+const TIER_FALLBACK_CHAIN: Record<Tier, Tier[]> = {
+  FLASH: ['FLASH', 'PRO', 'ULTRA'],
+  PRO: ['PRO', 'ULTRA'],
+  ULTRA: ['ULTRA', 'PRO'],
+};
+
 function getBflFlashEndpoint(): string {
   try {
     const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
     const cfVal = ctx?.env?.BFL_FLASH_ENDPOINT;
-    if (typeof cfVal === 'string' && cfVal.trim().startsWith('https://')) return cfVal.trim();
+    if (typeof cfVal === 'string' && cfVal.trim().startsWith('https://')) {
+      return cfVal.trim();
+    }
   } catch {
     // ignore
   }
   const envVal = process.env.BFL_FLASH_ENDPOINT;
-  if (typeof envVal === 'string' && envVal.trim().startsWith('https://')) return envVal.trim();
+  if (typeof envVal === 'string' && envVal.trim().startsWith('https://')) {
+    return envVal.trim();
+  }
   return BFL_ENDPOINTS.FLASH;
 }
 
@@ -226,7 +267,9 @@ function getGeminiApiKeysForStoryboard(): string[] {
   let cfEnv: Record<string, unknown> = {};
   try {
     const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
-    if (ctx?.env && typeof ctx.env === 'object') cfEnv = ctx.env as Record<string, unknown>;
+    if (ctx?.env && typeof ctx.env === 'object') {
+      cfEnv = ctx.env as Record<string, unknown>;
+    }
   } catch {
     // ignore
   }
@@ -241,6 +284,7 @@ function getGeminiApiKeysForStoryboard(): string[] {
 }
 
 interface StyleProfile {
+  anchor: string;
   tokens: string;
   lighting: string;
 }
@@ -249,30 +293,35 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
     match: /oil|유화|impasto|canvas|classical/i,
     profile: {
+      anchor: 'Classical oil painting on stretched linen canvas',
       tokens:
-        'authentic classical oil painting on stretched linen canvas, thick visible impasto brushstrokes, palette knife texture, rich layered pigments, no digital cel shading, no comic ink outlines, no flat webtoon coloring',
-      lighting: 'chiaroscuro oil-painting lighting, warm candle and practical highlights, deep umber shadows',
+        'authentic classical oil painting on stretched linen canvas, thick visible impasto brushstrokes, palette knife texture, rich layered pigments',
+      lighting:
+        'chiaroscuro oil-painting lighting, warm candle and practical highlights, deep umber shadows',
     },
   },
   {
     match: /graphic.?novel|ink|noir|hardboiled|shadow/i,
     profile: {
+      anchor: 'Hand-inked graphic novel illustration',
       tokens:
         'graphic novel illustration style, crisp black ink outlines, subtle halftone shading, hand-inked texture',
       lighting: 'dramatic directional lighting with high contrast',
     },
   },
   {
-    match: /35mm|cinema|film|movie|real|photo|thriller/i,
+    match: /35mm|cinema|film|movie|real|photo|thriller|시네마틱/i,
     profile: {
+      anchor: '35mm live-action cinematic film still photograph',
       tokens:
-        '35mm cinematic film still, natural film grain, realistic textures, authentic camera optics',
-      lighting: 'motivated practical lighting, natural shadow depth',
+        '35mm live-action cinematic film still photograph, natural organic film grain, authentic camera optics, shallow depth of field, photorealistic skin pores and fabric weave, real-world set lighting',
+      lighting: 'motivated practical cinema lighting, natural shadow depth, realistic dynamic range',
     },
   },
   {
     match: /manhwa|webtoon|comic/i,
     profile: {
+      anchor: 'Korean webtoon illustration',
       tokens:
         'Korean webtoon illustration style, clean sharp linework, vibrant cel shading',
       lighting: 'clear directional key light, crisp rim highlight',
@@ -281,6 +330,7 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
     match: /anime|animation/i,
     profile: {
+      anchor: 'Modern anime feature film cel frame',
       tokens:
         'modern anime illustration style, expressive clean line art, painted cel color',
       lighting: 'balanced cinematic lighting, subtle bloom',
@@ -289,6 +339,7 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
     match: /water.?color|wash/i,
     profile: {
+      anchor: 'Traditional watercolor painting on cold-press paper',
       tokens:
         'watercolor painting medium, translucent pigment texture on cold-press paper, soft hand-painted brushwork',
       lighting: 'soft natural lighting faithful to the exact scene',
@@ -302,8 +353,9 @@ function getStyleProfile(styleId: unknown): StyleProfile {
   const hit = STYLE_PROFILES.find((entry) => entry.match.test(normalized));
   if (hit) return hit.profile;
 
-  const label = normalized || 'Korean webtoon illustration';
+  const label = normalized || '35mm live-action cinematic film still';
   return {
+    anchor: `${label} visual medium`,
     tokens: `${label} visual rendering style, cohesive palette and texture`,
     lighting: 'natural scene-appropriate lighting',
   };
@@ -341,9 +393,214 @@ const CUT_PALETTE_ROTATION = [
   'cool teal and slate shadows with faint amber rim',
   'warm tungsten amber and deep charcoal contrast',
   'muted crimson emergency glow with dark indigo voids',
-  'cold steel blue overcast rim with stark black ink',
+  'cold steel blue overcast rim with stark deep shadows',
   'pale sodium vapor haze with high-contrast silhouettes',
 ];
+
+/**
+ * FLUX 모델에서 분할 화면·클리셰 포즈·화풍 이탈을 유발하는 토큰 정규화/제거
+ */
+function sanitizeVisualPromptTokens(raw: string): string {
+  return String(raw || '')
+    .replace(/\[LANDSCAPE_16_9\]/gi, ' ')
+    .replace(
+      /\b(no\s+)?(split[\s-]?screen|diptych|triptych|collage|grid|inset\s+box(?:es)?|multi[\s-]?panel|comic\s+panel|panel\s+numbers?|speech\s+bubbles?|borders?|side[\s-]?by[\s-]?side\s+frames?)\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(arms\s+raised\s+high\s+in\s+victory|raising\s+both\s+arms\s+in\s+the\s+air|symmetrical\s+t-pose|exaggerated\s+cartoonish)\b/gi,
+      'natural grounded posture',
+    )
+    .replace(/[가-힣]+/g, ' ')
+    .replace(/\|\s*/g, ', ')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 한국어 지문에서 화자/행위자(Subject), 대상(Target), 소품(총기/무기 등) 소유권 구조화
+ * - 예: "박 실장이 총을 들어 동식을 위협한다" -> 좌측 박 실장(총기 파지), 우측 동식(비무장 빈손)
+ */
+interface ActorPropBinding {
+  actorKo?: string;
+  targetKo?: string;
+  propEn?: string;
+  propKo?: string;
+  bindingDirective: string;
+}
+
+const PROP_LEXICON: Array<{ ko: RegExp; en: string; koLabel: string }> = [
+  { ko: /(권총|총기|총|피스톨|리볼버|비비탄)/, en: 'a black semiautomatic handgun', koLabel: '총기' },
+  { ko: /(단검|식칼|칼날|나이프|칼)/, en: 'a metal blade knife', koLabel: '칼' },
+  { ko: /(소총|샷건|장총)/, en: 'a tactical rifle', koLabel: '소총' },
+  { ko: /(쇠파이프|몽둥이|배트)/, en: 'a heavy iron pipe', koLabel: '둔기' },
+  { ko: /(서류봉투|봉투|문서)/, en: 'a paper document envelope', koLabel: '서류' },
+  { ko: /(손전등|랜턴)/, en: 'a tactical flashlight', koLabel: '손전등' },
+];
+
+function extractActorPropBindings(
+  beatText: string,
+  actionDesc: string,
+  characterRoster: string,
+): ActorPropBinding {
+  const combinedKo = `${beatText} ${actionDesc}`.trim();
+  const matchedProp = PROP_LEXICON.find((p) => p.ko.test(combinedKo));
+
+  // 한국어 주격 조사(이/가/은/는) 앞 행위자 추출
+  const actorMatch = combinedKo.match(
+    /([가-힣]{1,5}(?:\s?(?:실장|팀장|부장|과장|형사|박사|사장|여사|아내|막내))?)(?:이|가|은|는)\s+[^.,!?]{0,24}(?:총|권총|칼|단검|소총|파이프|들|겨누|향하|위협|쏘|휘두르|쥐)/,
+  );
+  // 목적격 조사(을/를/에게/한테) 앞 대상 추출 (소품 명사 제외)
+  const targetMatches = Array.from(
+    combinedKo.matchAll(
+      /([가-힣]{1,5}(?:\s?(?:실장|팀장|부장|과장|형사|박사|사장|여사|아내|막내))?)(?:을|를|에게|한테|쪽으로)/g,
+    ),
+  )
+    .map((m) => m[1]?.trim() || '')
+    .filter(
+      (name) =>
+        name.length >= 2 &&
+        !/^(총|권총|총기|칼|단검|손|머리|몸|바닥|문|짐|식량|눈|입|목|가슴|어깨|비명|고개|발걸음)$/.test(
+          name,
+        ),
+    );
+
+  const actorKo = actorMatch?.[1]?.trim();
+  const targetKo = targetMatches.find((t) => t !== actorKo);
+
+  if (matchedProp && actorKo && targetKo) {
+    return {
+      actorKo,
+      targetKo,
+      propEn: matchedProp.en,
+      propKo: matchedProp.koLabel,
+      bindingDirective: [
+        `STRICT ACTOR-PROP OWNERSHIP LOCK:`,
+        `ON THE LEFT SIDE OF THE FRAME: ${actorKo} (from Character Registry) is the ONLY person holding ${matchedProp.en} firmly in hand, aiming it directly toward the right side of the frame.`,
+        `ON THE RIGHT SIDE OF THE FRAME: ${targetKo} (from Character Registry) is COMPLETELY UNARMED with BOTH HANDS VISIBLE AND EMPTY (holding nothing), facing left toward ${actorKo}.`,
+        `Never swap the weapon holder; ${targetKo} holds zero weapons.`,
+      ].join(' '),
+    };
+  }
+
+  if (matchedProp && actorKo) {
+    return {
+      actorKo,
+      propEn: matchedProp.en,
+      propKo: matchedProp.koLabel,
+      bindingDirective: [
+        `STRICT ACTOR-PROP OWNERSHIP LOCK:`,
+        `${actorKo} (from Character Registry) is the SOLE holder of ${matchedProp.en}.`,
+        `Every other character in the frame has completely empty, unarmed hands.`,
+      ].join(' '),
+    };
+  }
+
+  if (matchedProp && characterRoster) {
+    return {
+      propEn: matchedProp.en,
+      propKo: matchedProp.koLabel,
+      bindingDirective: `STRICT PROP LOCK: Exactly ONE character holds ${matchedProp.en} strictly matching the Korean scene beat; all other characters remain visibly unarmed with empty hands.`,
+    };
+  }
+
+  return { bindingDirective: '' };
+}
+
+/**
+ * 컷 인덱스, 슬롯 인덱스, 재생성 논스 기반 카메라·구도 완전 디커플링 매트릭스
+ * (특히 5열 구도 고착 및 재생성 유사도 과다 원천 차단)
+ */
+const CAMERA_FRAMING_MATRIX: string[][] = [
+  // slot 0 (1/3) 변형 풀
+  [
+    'Wide 28mm establishing shot from an off-center left diagonal angle, deep architectural perspective, natural grounded character blocking across foreground and midground',
+    'Medium-wide 35mm tracking shot from a three-quarter side angle, asymmetric rule-of-thirds composition, characters positioned at contrasting depths',
+    'Low-horizon 32mm cinematic wide shot looking slightly across the room, strong environmental storytelling, characters engaged in natural mid-action movement',
+    'High-corner 28mm observational wide shot capturing spatial tension and room geography, off-axis framing with dynamic negative space',
+  ],
+  // slot 1 (2/3) 변형 풀
+  [
+    'Tight 85mm over-the-shoulder medium close-up from behind the foreground speaker shoulder, sharp focus on the listener facial reaction, shallow depth of field',
+    'Intimate 50mm side-angle two-shot with strong foreground-to-background depth separation, dramatic motivated key light across profiles',
+    'Close-up 75mm reaction shot angled 45 degrees off-axis, capturing subtle eye movement and physical tension, clean uncluttered background',
+    'Low-angle 50mm medium shot tilted subtly toward the dominant action, foreground prop or hand framing the lower corner naturally',
+  ],
+  // slot 2 (3/3) 변형 풀
+  [
+    'Dramatic low-angle 35mm reverse-shot from the opposite axis of the previous beat, strong silhouette separation and rim light',
+    'Tight 65mm Dutch-angle medium close-up emphasizing sudden narrative shift, asymmetrical staging with clear spatial direction',
+    'Rear three-quarter 40mm perspective looking past the protagonist back toward the unfolding consequence ahead, cinematic depth',
+    'High-angle 35mm crane-down payoff shot revealing the immediate aftermath across the floor and surrounding space',
+  ],
+];
+
+const REGEN_VARIATION_DIRECTIVES: string[] = [
+  'Alternate camera axis shifted 45 degrees clockwise with refreshed actor stance and foreground blocking',
+  'Alternate lens perspective with tighter foreground framing, shifted spatial balance and fresh body posture',
+  'Reverse-axis cinematic staging with contrasting depth-of-field layering and new hand/head orientation',
+  'Off-center diagonal composition with distinct eye-line vector and altered camera elevation',
+];
+
+function getSlotCameraDirective(
+  cutIndex: number,
+  slotIndex: number,
+  beatText: string,
+  variationIndex: number,
+): string {
+  const safeSlot = Math.max(0, Math.min(2, slotIndex));
+  const pool = CAMERA_FRAMING_MATRIX[safeSlot];
+  // 컷 번호(특히 5열), 슬롯, 재생성 변형 인덱스를 소수 조합으로 분산
+  const idx =
+    Math.abs(cutIndex * 3 + safeSlot * 5 + variationIndex * 7) % pool.length;
+  const mentionsObjectOnly =
+    /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝|권총|비비탄)/.test(
+      beatText,
+    );
+
+  const singleFrameCue =
+    'Single continuous full-bleed 16:9 widescreen cinema frame filling the entire canvas edge-to-edge as one unified photograph.';
+
+  if (safeSlot === 1 && mentionsObjectOnly && variationIndex % 2 === 1) {
+    return `${singleFrameCue} CAMERA: Extreme tight 85mm macro close-up insert focusing on the key object and hands in action, shallow depth of field, cinematic framing.`;
+  }
+
+  const extraVar =
+    variationIndex > 0
+      ? ` ${REGEN_VARIATION_DIRECTIVES[(variationIndex - 1 + cutIndex) % REGEN_VARIATION_DIRECTIVES.length]}.`
+      : '';
+
+  return `${singleFrameCue} CAMERA: ${pool[idx]}.${extraVar}`;
+}
+
+function computeDecoupledSeed(input: {
+  cutIndex: number;
+  slotIndex: number;
+  tier: Tier;
+  explicitSeed?: number;
+  regenNonce: number;
+  hasPrevHash: boolean;
+}): number {
+  const tierPrime =
+    input.tier === 'PRO' ? 31337 : input.tier === 'ULTRA' ? 91999 : 7919;
+  const cutMix = (input.cutIndex * 2654435761) >>> 0;
+  const slotMix = ((input.slotIndex + 1) * 104729) >>> 0;
+  const nonceEntropy =
+    input.regenNonce > 0
+      ? ((input.regenNonce * 15485863) ^ (Date.now() & 0xffff)) >>> 0
+      : input.hasPrevHash
+        ? (Date.now() ^ (Math.floor(Math.random() * 1_000_000) * 997)) >>> 0
+        : 0;
+
+  const base =
+    input.explicitSeed && input.regenNonce === 0 && !input.hasPrevHash
+      ? input.explicitSeed
+      : (cutMix ^ slotMix ^ tierPrime) >>> 0;
+
+  const mixed = ((base + nonceEntropy + tierPrime * (input.slotIndex + 1)) % 2147483000) + 1;
+  return Math.max(1, Math.floor(mixed));
+}
 
 function buildFallbackScenarios(
   chapterTitle: string,
@@ -441,7 +698,7 @@ async function generateScenariosWithGemini(
     '- 1/3 슬롯: 공간·긴장·인물 행동을 짚는 도입 또는 대사 (32~60자).',
     '- 2/3 슬롯: 인물 충돌 대사·심리·사물 단서 포착 (35~65자).',
     '- 3/3 슬롯: 반전·위협·다음 컷으로 이끄는 여운 (32~60자). "...갑자기/그때" 상투어 금지.',
-    '- visualPrompt는 영문으로, 해당 컷에 실제 등장하는 인물 수(1명 단독, 2명 대면, 또는 사물 클로즈업)와 배경·행동·소품을 구체적으로 적으세요.',
+    '- visualPrompt는 영문으로, 해당 컷에 실제 등장하는 인물 수(1명 단독, 2명 대면, 또는 사물 클로즈업)와 행위자·소품 소유권(누가 무엇을 들고 있는지), 배경·행동을 구체적으로 적으세요.',
     '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 순수 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
@@ -462,7 +719,13 @@ async function generateScenariosWithGemini(
           'x-goog-api-key': key,
         },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.' }] },
+          systemInstruction: {
+            parts: [
+              {
+                text: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
+              },
+            ],
+          },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
             temperature: 0.7,
@@ -499,10 +762,14 @@ async function generateScenariosWithGemini(
       if (!payloadStr || payloadStr === '[DONE]') continue;
       try {
         const chunk = JSON.parse(payloadStr) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          }>;
         };
         for (const p of chunk.candidates?.[0]?.content?.parts || []) {
-          if (typeof p.text === 'string' && p.thought !== true) assembled += p.text;
+          if (typeof p.text === 'string' && p.thought !== true) {
+            assembled += p.text;
+          }
         }
       } catch {
         // ignore partial chunk
@@ -513,7 +780,12 @@ async function generateScenariosWithGemini(
       .replace(/\s*```$/i, '')
       .trim();
     const parsed = JSON.parse(rawContent) as {
-      scenarios?: Array<{ id?: string; title?: string; summary?: string; cuts?: Array<Partial<StoryboardCut>> }>;
+      scenarios?: Array<{
+        id?: string;
+        title?: string;
+        summary?: string;
+        cuts?: Array<Partial<StoryboardCut>>;
+      }>;
     };
     if (!Array.isArray(parsed.scenarios) || parsed.scenarios.length < 3) {
       return {
@@ -531,9 +803,17 @@ async function generateScenariosWithGemini(
       const cuts: StoryboardCut[] = Array.from({ length: 5 }, (_, cIdx) => {
         const raw = rawCuts[cIdx] || {};
         const fb = fbSc.cuts[cIdx];
-        const dialogue = stripStageDirections(String(raw.dialogue || fb.dialogue));
+        const dialogue = stripStageDirections(
+          String(raw.dialogue || fb.dialogue),
+        );
         const sfx = String(raw.sfx || fb.sfx).trim();
-        const subtitles = buildCutSubtitles(raw.subtitles, dialogue, sfx, cIdx + 1, chapterSegments[cIdx] || []);
+        const subtitles = buildCutSubtitles(
+          raw.subtitles,
+          dialogue,
+          sfx,
+          cIdx + 1,
+          chapterSegments[cIdx] || [],
+        );
         const palette = CUT_PALETTE_ROTATION[cIdx % CUT_PALETTE_ROTATION.length];
         const rawPrompt = String(raw.visualPrompt || '').trim();
         return {
@@ -541,7 +821,9 @@ async function generateScenariosWithGemini(
           visualPrompt: rawPrompt ? `${palette}, ${rawPrompt}` : fb.visualPrompt,
           dialogue,
           actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
-          expressionDesc: String(raw.expressionDesc || fb.expressionDesc).trim(),
+          expressionDesc: String(
+            raw.expressionDesc || fb.expressionDesc,
+          ).trim(),
           cameraAngle: String(raw.cameraAngle || fb.cameraAngle).trim(),
           sfx,
           bgmMood: String(raw.bgmMood || fb.bgmMood).trim(),
@@ -598,7 +880,7 @@ async function generateScenariosWithGroq(
     '- 1/3 슬롯: 공간·긴장·인물 행동을 짚는 도입 또는 대사 (32~60자).',
     '- 2/3 슬롯: 인물 충돌 대사·심리·사물 단서 포착 (35~65자).',
     '- 3/3 슬롯: 반전·새 위협·다음 컷 훅 (32~60자). "...갑자기/그때" 상투어 금지.',
-    '- visualPrompt는 영문으로, 해당 컷에 필요한 인물 수(단독 샷, 2인 대치, 또는 사물 인서트)와 배경·행동·소품을 적으세요.',
+    '- visualPrompt는 영문으로, 해당 컷에 필요한 인물 수(단독 샷, 2인 대치, 또는 사물 인서트)와 행위자·소품 소유권(누가 무엇을 들고 있는지), 배경·행동을 적으세요.',
     '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요. 영문 금지.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
@@ -656,7 +938,8 @@ async function generateScenariosWithGroq(
             messages: [
               {
                 role: 'system',
-                content: 'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
+                content:
+                  'You are a senior Korean webtoon director. Output strict valid JSON only without markdown fences.',
               },
               { role: 'user', content: prompt },
             ],
@@ -670,7 +953,14 @@ async function generateScenariosWithGroq(
       res = retryPlain;
       lastStatus = retryPlain.status;
     }
-    if (lastStatus !== 404 && lastStatus !== 400 && lastStatus !== 429 && lastStatus < 500) break;
+    if (
+      lastStatus !== 404 &&
+      lastStatus !== 400 &&
+      lastStatus !== 429 &&
+      lastStatus < 500
+    ) {
+      break;
+    }
   }
 
   if (!res || !res.ok) {
@@ -790,8 +1080,12 @@ async function extractCharactersFromChapterWithGroq(
   reason?: string;
 }> {
   const apiKey = getGroqApiKey();
-  if (!apiKey) return { characters: [], source: 'empty', reason: 'GROQ_API_KEY_MISSING' };
-  if (!chapterContent.trim()) return { characters: [], source: 'empty', reason: 'EMPTY_CONTENT' };
+  if (!apiKey) {
+    return { characters: [], source: 'empty', reason: 'GROQ_API_KEY_MISSING' };
+  }
+  if (!chapterContent.trim()) {
+    return { characters: [], source: 'empty', reason: 'EMPTY_CONTENT' };
+  }
 
   const prompt = [
     `작품명: ${projectTitle}`,
@@ -802,24 +1096,39 @@ async function extractCharactersFromChapterWithGroq(
     '출력 형식: {"characters":[{"name":"동식","role":"주인공(아버지)","identityPrompt":"...","chapterWardrobe":"..."}]}',
   ].join('\n');
 
-  const models = ['openai/gpt-oss-120b', 'qwen/qwen3-32b', 'llama-3.1-8b-instant', 'qwen/qwen3.8-27b'];
+  const models = [
+    'openai/gpt-oss-120b',
+    'qwen/qwen3-32b',
+    'llama-3.1-8b-instant',
+    'qwen/qwen3.8-27b',
+  ];
   for (const model of models) {
     try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(12000),
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          max_tokens: 1800,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: 'You are a Korean webtoon character bible extractor. Output valid JSON only.' },
-            { role: 'user', content: prompt },
-          ],
-        }),
-      });
+      const res = await fetch(
+        'https://api.groq.com/openai/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({
+            model,
+            temperature: 0.1,
+            max_tokens: 1800,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'You are a Korean webtoon character bible extractor. Output valid JSON only.',
+              },
+              { role: 'user', content: prompt },
+            ],
+          }),
+        },
+      );
       if (!res.ok) continue;
       const data = (await res.json().catch(() => null)) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -829,8 +1138,12 @@ async function extractCharactersFromChapterWithGroq(
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```$/i, '')
         .trim();
-      const parsed = JSON.parse(raw) as { characters?: Array<Record<string, unknown>> };
-      if (!Array.isArray(parsed.characters) || parsed.characters.length === 0) continue;
+      const parsed = JSON.parse(raw) as {
+        characters?: Array<Record<string, unknown>>;
+      };
+      if (!Array.isArray(parsed.characters) || parsed.characters.length === 0) {
+        continue;
+      }
       const characters = parsed.characters
         .slice(0, 4)
         .map((c) => ({
@@ -848,71 +1161,69 @@ async function extractCharactersFromChapterWithGroq(
   return { characters: [], source: 'empty', reason: 'EXTRACTION_FAILED' };
 }
 
-function getSlotCameraDirective(cutIndex: number, slotIndex: number, beatText: string): string {
-  const text = `${beatText}`;
-  const mentionsObjectOnly = /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝)/.test(text);
-  const singleFrameLock = 'SINGLE FULL-BLEED FRAME ONLY, strictly 1 unified canvas, NO split screen, NO side-by-side diptych, NO collage, NO grid, NO inset boxes, NO borders.';
-  if (slotIndex === 1 && mentionsObjectOnly) {
-    return `${singleFrameLock} FRAMING: extreme tight close-up insert on the single key object or hands only, shallow depth of field, no split panels.`;
-  }
-  if (slotIndex === 1) {
-    return `${singleFrameLock} FRAMING: intimate tight close-up or over-the-shoulder reaction shot of ONE focal character, shifted camera angle from panel 1, no split panels.`;
-  }
-  if (slotIndex === 2) {
-    const altShots = [
-      'FRAMING: dramatic low-angle shot looking up at the action, strong rim light, single unified frame.',
-      'FRAMING: rear over-the-shoulder perspective looking past the subject toward the focal threat, single unified frame.',
-      'FRAMING: high-angle birds-eye or Dutch-tilt payoff shot capturing the aftermath, single unified frame.',
-    ];
-    return `${singleFrameLock} ${altShots[(cutIndex + slotIndex) % altShots.length]}`;
-  }
-  return cutIndex % 2 === 0
-    ? `${singleFrameLock} FRAMING: wide environmental establishing shot with clear spatial depth and architectural context.`
-    : `${singleFrameLock} FRAMING: full-body medium-wide action shot showing blocking and distance between subjects.`;
-}
-
-async function compileEnglishVisualPromptWithGroq(input: {
-  rawPrompt: string;
-  beatText: string;
-  actionDesc: string;
-  expressionDesc: string;
-  cameraAngle: string;
-  sceneContext: string;
-  cutIndex: number;
-  slotIndex: number;
-  characterRoster?: string;
-}): Promise<string> {
+async function compileEnglishVisualPromptWithGroq(
+  input: {
+    rawPrompt: string;
+    beatText: string;
+    actionDesc: string;
+    expressionDesc: string;
+    cameraAngle: string;
+    sceneContext: string;
+    cutIndex: number;
+    slotIndex: number;
+    variationIndex: number;
+    characterRoster?: string;
+    actorPropBinding: ActorPropBinding;
+  },
+  budget: SubrequestBudget,
+): Promise<string> {
   const groqKey = getGroqApiKey();
-  const slotCameraRule = getSlotCameraDirective(input.cutIndex, input.slotIndex, `${input.beatText} ${input.actionDesc}`);
+  const slotCameraRule = getSlotCameraDirective(
+    input.cutIndex,
+    input.slotIndex,
+    `${input.beatText} ${input.actionDesc}`,
+    input.variationIndex,
+  );
   const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
-  if (!groqKey || !/[가-힣]/.test(combined)) {
-    const cleanRaw = input.rawPrompt.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim();
-    return `${slotCameraRule.replace('FRAMING: ', '')}, ${cleanRaw || 'dramatic narrative webtoon panel'}`;
+  if (!groqKey || !/[가-힣]/.test(combined) || !budget.canConsume(1)) {
+    const cleanRaw = sanitizeVisualPromptTokens(input.rawPrompt);
+    return sanitizeVisualPromptTokens(
+      `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${cleanRaw || 'dramatic Korean narrative cinema still'}`,
+    );
   }
 
   const sys = [
-    'You are a world-class film & webtoon cinematographer writing an image prompt for BFL FLUX.',
-    'Convert the Korean story beat into ONE vivid, literal English visual prompt (45 to 75 words).',
-    'Always anchor the exact era, location, and room setting from Chapter Context (e.g. 1960s Vienna mansion, chandelier ballroom, underground study) so the scene never drifts to unrelated eras.',
-    'Put the exact physical action, focal object, setting, and camera framing FIRST.',
-    'Include ONLY the 1 or 2 characters actually needed for this beat (or object close-up with hands only). Avoid abstract surreal distortions or torn textures.',
-    'Output ONLY English descriptive phrases. Zero Korean, zero quotes, zero markdown, zero negative phrasing.',
+    'You are a world-class live-action film cinematographer writing a single-frame prompt for BFL FLUX.',
+    'Convert the Korean story beat into ONE vivid, literal English visual description (55 to 90 words).',
+    'CRITICAL SUBJECT-PROP RULE: Strictly preserve WHO performs the action and WHO holds any weapon or prop (such as a handgun or knife). Explicitly bind the actor to the LEFT side of the frame and the unarmed target to the RIGHT side of the frame whenever two characters confront each other. State clearly that the non-holder has empty, unarmed hands.',
+    'CRITICAL COMPOSITION RULE: Describe ONE continuous full-bleed photograph. Never write words like split screen, collage, diptych, grid, panel, or comic borders. Avoid theatrical cliché poses like raising both arms symmetrically.',
+    'Anchor the exact location, era, lighting, and Korean character appearances from the registry.',
+    'Output ONLY plain English descriptive sentences. Zero Korean, zero quotes, zero markdown.',
   ].join(' ');
 
   const usr = [
-    `Chapter: ${input.sceneContext || 'Korean drama webtoon'}`,
-    `Cut #${input.cutIndex} Panel ${input.slotIndex + 1}/3`,
+    `Chapter Context: ${input.sceneContext || 'Korean dramatic cinema scene'}`,
+    `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3 (Variation #${input.variationIndex})`,
     slotCameraRule,
     `Requested Camera Angle: ${input.cameraAngle || '-'}`,
-    `BEAT (DEPICT THIS LITERALLY FIRST): ${input.beatText || input.rawPrompt}`,
+    input.actorPropBinding.bindingDirective
+      ? `MANDATORY ACTOR-PROP BINDING: ${input.actorPropBinding.bindingDirective}`
+      : '',
+    `KOREAN BEAT (DEPICT LITERALLY): ${input.beatText || input.rawPrompt}`,
     `Action: ${input.actionDesc || '-'}`,
     `Expression: ${input.expressionDesc || '-'}`,
-    input.characterRoster ? `MANDATORY CHARACTER REGISTRY (keep exact names, Korean ethnicity, ages, hair, wardrobe; NEVER invent extra or foreign characters): ${input.characterRoster}` : 'MANDATORY: Korean cast only, strictly consistent with the chapter story, NEVER invent unrelated or foreign characters.',
-  ].join('\n');
+    input.characterRoster
+      ? `CHARACTER REGISTRY (keep exact Korean ethnicity, ages, hair, outfits; map names accurately): ${input.characterRoster}`
+      : 'CHARACTER REGISTRY: Korean cast only, grounded realistic appearances.',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const models = ['llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
   for (const model of models) {
+    if (!budget.canConsume(1)) break;
     try {
+      budget.consume(`groq_compile_${model}`);
       const res = await fetch(
         'https://api.groq.com/openai/v1/chat/completions',
         {
@@ -921,11 +1232,11 @@ async function compileEnglishVisualPromptWithGroq(input: {
             Authorization: `Bearer ${groqKey}`,
             'Content-Type': 'application/json',
           },
-          signal: AbortSignal.timeout(9000),
+          signal: AbortSignal.timeout(8500),
           body: JSON.stringify({
             model,
-            temperature: 0.25,
-            max_tokens: 280,
+            temperature: input.variationIndex > 0 ? 0.45 : 0.2,
+            max_tokens: 300,
             messages: [
               { role: 'system', content: sys },
               { role: 'user', content: usr },
@@ -937,34 +1248,128 @@ async function compileEnglishVisualPromptWithGroq(input: {
       const data = (await res.json().catch(() => null)) as {
         choices?: Array<{ message?: { content?: string } }>;
       } | null;
-      const out = String(data?.choices?.[0]?.message?.content || '')
-        .replace(/<think>[\s\S]*?<\/think>/g, '')
-        .replace(/["'`]/g, '')
-        .replace(/[가-힣]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (out.length >= 20) return out;
+      const out = sanitizeVisualPromptTokens(
+        String(data?.choices?.[0]?.message?.content || '')
+          .replace(/<think>[\s\S]*?<\/think>/g, '')
+          .replace(/["'`]/g, ''),
+      );
+      if (out.length >= 25) {
+        return `${slotCameraRule} ${out}`;
+      }
     } catch {
       // try next model
     }
   }
 
-  return (
-    input.rawPrompt
-      .replace(/[가-힣]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || 'dramatic Korean story scene'
+  return sanitizeVisualPromptTokens(
+    `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${input.rawPrompt || 'dramatic Korean cinema still'}`,
   );
+}
+
+interface BflGenerationResult {
+  imageUrl: string;
+  requestedTier: Tier;
+  effectiveTier: Tier;
+  endpointUsed: string;
+  fallbackApplied: boolean;
+  pollCount: number;
+}
+
+function resolveEndpointForTier(tier: Tier): string {
+  if (tier === 'FLASH') return getBflFlashEndpoint();
+  return BFL_ENDPOINTS[tier];
+}
+
+function buildBflPayload(input: {
+  tier: Tier;
+  endpoint: string;
+  prompt: string;
+  isLandscapeSlot: boolean;
+  size: { width: number; height: number };
+  rawRefB64: string;
+  safeSeed?: number;
+  refStrengthMode: 'normal' | 'relaxed' | 'none';
+}): Record<string, unknown> {
+  const {
+    tier,
+    endpoint,
+    prompt,
+    isLandscapeSlot,
+    size,
+    rawRefB64,
+    safeSeed,
+    refStrengthMode,
+  } = input;
+  const aspectRatio = isLandscapeSlot ? '16:9' : '9:16';
+  const useRef = Boolean(rawRefB64) && refStrengthMode !== 'none';
+
+  // ULTRA (flux-pro-1.1-ultra): image_prompt + image_prompt_strength로 화풍/캐릭터 잠금 유지
+  if (tier === 'ULTRA' || endpoint.includes('ultra')) {
+    return {
+      prompt,
+      aspect_ratio: aspectRatio,
+      raw: false,
+      safety_tolerance: 2,
+      output_format: 'jpeg',
+      ...(safeSeed ? { seed: safeSeed } : {}),
+      ...(useRef
+        ? {
+            image_prompt: rawRefB64,
+            image_prompt_strength: refStrengthMode === 'relaxed' ? 0.24 : 0.34,
+          }
+        : {}),
+    };
+  }
+
+  // PRO (flux-kontext-pro) 또는 aspect_ratio 지원 커스텀 FLASH
+  if (endpoint.includes('kontext') || (tier === 'FLASH' && endpoint !== BFL_ENDPOINTS.FLASH)) {
+    return {
+      prompt,
+      aspect_ratio: aspectRatio,
+      safety_tolerance: 2,
+      output_format: 'jpeg',
+      ...(safeSeed ? { seed: safeSeed } : {}),
+      ...(useRef ? { input_image: rawRefB64 } : {}),
+    };
+  }
+
+  // Legacy flux-pro-1.1 (width/height + image_prompt)
+  if (endpoint === BFL_PRO_LEGACY_ENDPOINT) {
+    return {
+      prompt,
+      width: size.width,
+      height: size.height,
+      safety_tolerance: 2,
+      output_format: 'jpeg',
+      ...(safeSeed ? { seed: safeSeed } : {}),
+      ...(useRef ? { image_prompt: rawRefB64 } : {}),
+    };
+  }
+
+  // 기본 FLASH (flux-2-klein-4b)
+  return {
+    prompt,
+    width: size.width,
+    height: size.height,
+    safety_tolerance: 2,
+    output_format: 'jpeg',
+    ...(safeSeed ? { seed: safeSeed } : {}),
+    ...(useRef ? { input_image: rawRefB64 } : {}),
+  };
 }
 
 async function generateCutImageWithBfl(
   tier: Tier,
   resolution: ImageResolution,
   prompt: string,
-  imageStyleId?: string,
-  referenceImageBase64?: string,
-  seed?: number,
-): Promise<string> {
+  budget: SubrequestBudget,
+  options: {
+    imageStyleId?: string;
+    referenceImageBase64?: string;
+    seed?: number;
+    forceFreshStaging?: boolean;
+  } = {},
+): Promise<BflGenerationResult> {
   const apiKey = getBflApiKey();
   if (!apiKey) {
     throw new Error('BFL_API_KEY 환경변수가 설정되지 않았습니다.');
@@ -979,124 +1384,131 @@ async function generateCutImageWithBfl(
       ? { width: 736, height: 1312 }
       : { width: 352, height: 640 };
 
-  const profile = getStyleProfile(imageStyleId);
-  const strippedCore = prompt
-    .replace(/\[LANDSCAPE_16_9\]/g, ' ')
-    .replace(/[가-힣]+/g, ' ')
-    .replace(/\|\s*/g, ', ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
+  const profile = getStyleProfile(options.imageStyleId);
+  const strippedCore = sanitizeVisualPromptTokens(prompt);
   const frameCue = isLandscapeSlot
-    ? 'Single full-bleed horizontal 16:9 cinematic panel, one unbroken image edge-to-edge, no split screen, no diptych, no collage, no multi-panel layout, full heads faces and hands clearly framed inside safe area'
-    : 'Single full-bleed vertical frame, one unbroken image edge-to-edge, no split screen, no collage';
-  const cleanPrompt = `SINGLE UNBROKEN FRAME, NO SPLIT SCREEN, NO INSET BOX, NO COMIC SYMBOLS, NO EXCLAMATION MARKS, NO PANEL NUMBERS. ${strippedCore}. Lighting: ${profile.lighting}. Rendering medium: ${profile.tokens}. ${frameCue}, completely free of text, letters, quotation marks, speech bubbles, captions, borders, or panels.`;
+    ? 'Single continuous horizontal 16:9 widescreen film frame filling the canvas edge-to-edge, full heads faces and hands cleanly framed inside safe margins'
+    : 'Single continuous vertical full-bleed photograph filling the canvas edge-to-edge';
 
-  const rawRefB64 = String(referenceImageBase64 || '')
+  const stagingCue = options.forceFreshStaging
+    ? 'Preserve only character facial identity and wardrobe from the reference; compose a completely new camera angle, fresh posture, and distinct spatial staging.'
+    : '';
+
+  // 스타일 앵커를 최상단과 하단에 이중 잠금하여 FLASH→PRO→ULTRA 전환 시 화풍 드리프트 차단
+  const cleanPrompt = [
+    `${profile.anchor}.`,
+    stagingCue,
+    `${strippedCore}.`,
+    `Lighting: ${profile.lighting}.`,
+    `Visual medium lock: ${profile.tokens}.`,
+    `${frameCue}, clean pure image surface completely devoid of written text or captions.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const rawRefB64 = String(options.referenceImageBase64 || '')
     .replace(/^data:image\/[^;]+;base64,/, '')
     .trim();
 
   const safeSeed =
-    typeof seed === 'number' && Number.isFinite(seed) && seed > 0
-      ? Math.floor(seed)
+    typeof options.seed === 'number' && Number.isFinite(options.seed) && options.seed > 0
+      ? Math.floor(options.seed)
       : undefined;
 
-  let activeEndpoint = tier === 'FLASH' ? getBflFlashEndpoint() : BFL_ENDPOINTS[tier];
-  const isCustomFlashWithAspect =
-    tier === 'FLASH' && activeEndpoint !== BFL_ENDPOINTS.FLASH;
-
-  const payload: Record<string, unknown> =
-    tier === 'ULTRA'
-      ? {
-          prompt: cleanPrompt,
-          aspect_ratio: isLandscapeSlot ? '16:9' : '9:16',
-          safety_tolerance: 2,
-          output_format: 'jpeg',
-          ...(safeSeed ? { seed: safeSeed } : {}),
-          ...(rawRefB64
-            ? { image_prompt: rawRefB64, image_prompt_strength: 0.18 }
-            : {}),
-        }
-      : tier === 'PRO' || isCustomFlashWithAspect
-        ? {
-            prompt: cleanPrompt,
-            aspect_ratio: isLandscapeSlot ? '16:9' : '9:16',
-            safety_tolerance: 2,
-            output_format: 'jpeg',
-            ...(safeSeed ? { seed: safeSeed } : {}),
-            ...(rawRefB64 ? { input_image: rawRefB64 } : {}),
-          }
-        : {
-            prompt: cleanPrompt,
-            width: size.width,
-            height: size.height,
-            safety_tolerance: 2,
-            output_format: 'jpeg',
-            ...(safeSeed ? { seed: safeSeed } : {}),
-            ...(rawRefB64 ? { input_image: rawRefB64 } : {}),
-          };
-
-  let submitRes: Response | null = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    submitRes = await fetch(activeEndpoint, {
-      method: 'POST',
-      headers: {
-        'x-key': apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-    if (submitRes.ok) break;
-    if (
-      (submitRes.status === 400 || submitRes.status === 422) &&
-      ('image_prompt' in payload || 'input_image' in payload)
-    ) {
-      delete payload.image_prompt;
-      delete payload.image_prompt_strength;
-      delete payload.input_image;
-      continue;
-    }
-    if (submitRes.status === 404 && tier === 'PRO' && activeEndpoint !== 'https://api.bfl.ai/v1/flux-pro-1.1') {
-      activeEndpoint = 'https://api.bfl.ai/v1/flux-pro-1.1';
-      delete payload.input_image;
-      delete payload.aspect_ratio;
-      payload.width = size.width;
-      payload.height = size.height;
-      continue;
-    }
-    if (submitRes.status === 404 && tier === 'FLASH' && activeEndpoint !== BFL_ENDPOINTS.FLASH) {
-      activeEndpoint = BFL_ENDPOINTS.FLASH;
-      delete payload.input_image;
-      delete payload.aspect_ratio;
-      payload.width = size.width;
-      payload.height = size.height;
-      continue;
-    }
-    if (
-      attempt < 2 &&
-      (submitRes.status === 429 || submitRes.status >= 500)
-    ) {
-      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
-      continue;
-    }
-    const errText = await submitRes.text();
-    throw new Error(
-      `BFL 이미지 요청 실패 (${submitRes.status}): ${errText.slice(0, 200)}`,
-    );
-  }
-
-  if (!submitRes || !submitRes.ok) {
-    throw new Error('BFL 이미지 요청에 실패했습니다.');
-  }
-
-  const submitJson = (await submitRes.json()) as {
+  const fallbackTiers = TIER_FALLBACK_CHAIN[tier] || [tier];
+  let submitJson: {
     id?: string;
     polling_url?: string;
     result?: { sample?: string };
-  };
+  } | null = null;
+  let effectiveTier: Tier = tier;
+  let endpointUsed = resolveEndpointForTier(tier);
+  let lastErrMsg = '';
+
+  // 티어 폴백 체인 순회 (FLASH 실패 시 PRO → ULTRA로 스타일·레퍼런스 유지하며 자동 전환)
+  tierLoop: for (const candidateTier of fallbackTiers) {
+    if (!budget.canConsume(2)) break;
+
+    const endpointsToTry =
+      candidateTier === 'PRO'
+        ? [resolveEndpointForTier('PRO'), BFL_PRO_LEGACY_ENDPOINT]
+        : [resolveEndpointForTier(candidateTier)];
+
+    for (const endpoint of endpointsToTry) {
+      // 400/422 시 레퍼런스를 즉시 삭제하지 않고, 먼저 'normal' → 'relaxed'(호환 키/강도 완화) 시도 후에만 폴백
+      const refModes: Array<'normal' | 'relaxed' | 'none'> = rawRefB64
+        ? ['normal', 'relaxed']
+        : ['none'];
+
+      for (const refMode of refModes) {
+        if (!budget.canConsume(2)) break tierLoop;
+
+        const payload = buildBflPayload({
+          tier: candidateTier,
+          endpoint,
+          prompt: cleanPrompt,
+          isLandscapeSlot,
+          size,
+          rawRefB64,
+          safeSeed,
+          refStrengthMode: refMode,
+        });
+
+        try {
+          budget.consume(`bfl_submit_${candidateTier}`);
+          const submitRes = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'x-key': apiKey,
+              'Content-Type': 'application/json',
+            },
+            signal: AbortSignal.timeout(15000),
+            body: JSON.stringify(payload),
+          });
+
+          if (submitRes.ok) {
+            submitJson = (await submitRes.json()) as {
+              id?: string;
+              polling_url?: string;
+              result?: { sample?: string };
+            };
+            effectiveTier = candidateTier;
+            endpointUsed = endpoint;
+            break tierLoop;
+          }
+
+          const errText = (await submitRes.text().catch(() => '')).slice(0, 180);
+          lastErrMsg = `${candidateTier}(${submitRes.status}): ${errText}`;
+
+          // 400/422: relaxed 모드로 1회 완화 후에도 실패하면 다음 엔드포인트/티어로 이동 (스타일 토큰은 항상 유지)
+          if (submitRes.status === 400 || submitRes.status === 422) {
+            continue;
+          }
+          // 402/404/429/5xx: 현재 엔드포인트 중단하고 다음 폴백 엔드포인트/티어로 즉시 전환
+          break;
+        } catch (err) {
+          lastErrMsg = `${candidateTier}(FETCH_ERR): ${err instanceof Error ? err.message : 'unknown'}`;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!submitJson) {
+    throw new Error(
+      `BFL 이미지 요청 실패 (${tier} 폴백 체인 소진): ${lastErrMsg || '알 수 없는 오류'}`,
+    );
+  }
 
   if (submitJson.result?.sample) {
-    return submitJson.result.sample;
+    return {
+      imageUrl: submitJson.result.sample,
+      requestedTier: tier,
+      effectiveTier,
+      endpointUsed,
+      fallbackApplied: effectiveTier !== tier,
+      pollCount: 0,
+    };
   }
 
   const pollingUrl = submitJson.polling_url;
@@ -1104,21 +1516,32 @@ async function generateCutImageWithBfl(
     throw new Error('BFL 응답에 polling_url이 없습니다.');
   }
 
+  // Edge 서브요청 한도 방어: 점진적 백오프 + 최대 폴링 횟수 상한 명시
+  const MAX_POLL_ATTEMPTS = Math.min(14, Math.max(1, budget.getRemaining() - 1));
   const startedAt = Date.now();
-  const deadline = startedAt + 52000;
-  let transientRetries = 0;
+  const deadline = startedAt + 42000;
   let lastStatus = 'Pending';
+  let pollCount = 0;
 
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 950));
+  while (pollCount < MAX_POLL_ATTEMPTS && Date.now() < deadline) {
+    if (!budget.canConsume(1)) break;
+
+    const waitMs =
+      pollCount < 3 ? 2000 : pollCount < 8 ? 2600 : 3200;
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    pollCount += 1;
+    budget.consume(`bfl_poll_${pollCount}`);
+
     const pollRes = await fetch(pollingUrl, {
       headers: { 'x-key': apiKey },
+      signal: AbortSignal.timeout(10000),
     });
+
     if (!pollRes.ok) {
-      transientRetries += 1;
       lastStatus = `HTTP_${pollRes.status}`;
-      if (pollRes.status === 429 && transientRetries <= 4) {
-        await new Promise((r) => setTimeout(r, 1800));
+      if (pollRes.status === 429) {
+        await new Promise((r) => setTimeout(r, 1500));
       }
       continue;
     }
@@ -1131,7 +1554,14 @@ async function generateCutImageWithBfl(
 
     if (pollJson.status) lastStatus = pollJson.status;
     if (pollJson.status === 'Ready' && pollJson.result?.sample) {
-      return pollJson.result.sample;
+      return {
+        imageUrl: pollJson.result.sample,
+        requestedTier: tier,
+        effectiveTier,
+        endpointUsed,
+        fallbackApplied: effectiveTier !== tier,
+        pollCount,
+      };
     }
     if (
       pollJson.status === 'Error' ||
@@ -1139,15 +1569,56 @@ async function generateCutImageWithBfl(
       pollJson.error
     ) {
       throw new Error(
-        `BFL 생성 실패 (${pollJson.status || 'ERROR'}): ${pollJson.error || '알 수 없는 오류'}`,
+        `BFL 생성 실패 (${effectiveTier}/${pollJson.status || 'ERROR'}): ${pollJson.error || '알 수 없는 오류'}`,
       );
     }
   }
 
   const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
   throw new Error(
-    `BFL 대기 시간 초과 (${tier}, ${elapsedSec}s, last=${lastStatus})`,
+    `BFL 대기 시간/폴링 상한 초과 (${effectiveTier}, ${elapsedSec}s, polls=${pollCount}/${MAX_POLL_ATTEMPTS}, last=${lastStatus})`,
   );
+}
+
+async function sha256Hex(data: ArrayBuffer | Uint8Array | string): Promise<string> {
+  const bytes =
+    typeof data === 'string'
+      ? new TextEncoder().encode(data)
+      : data instanceof Uint8Array
+        ? data
+        : new Uint8Array(data);
+  const buf = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * URL 문자열이 아닌 실제 이미지 콘텐츠 바이트(최대 64KB 샘플) 기반 해시 계산
+ * (Edge 버짓이 1회 이상 남았을 때만 수행, 실패 시 안전 폴백)
+ */
+async function computeImageContentHash(
+  imageUrl: string,
+  budget: SubrequestBudget,
+): Promise<string> {
+  if (budget.canConsume(1)) {
+    try {
+      budget.consume('image_content_hash');
+      const res = await fetch(imageUrl, {
+        headers: { Range: 'bytes=0-65535' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok || res.status === 206) {
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength > 0) {
+          return await sha256Hex(buf);
+        }
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return await sha256Hex(imageUrl);
 }
 
 export async function POST(req: NextRequest) {
@@ -1245,7 +1716,8 @@ export async function POST(req: NextRequest) {
           : {}
       ) as Record<string, unknown>;
       const chapterTitle =
-        String(chapterObj.title ?? bodyObj.chapterTitle ?? '제1장').trim() || '제1장';
+        String(chapterObj.title ?? bodyObj.chapterTitle ?? '제1장').trim() ||
+        '제1장';
       const chapterContent = String(
         chapterObj.content ?? bodyObj.chapterContent ?? '',
       ).trim();
@@ -1260,6 +1732,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (normalizedAction === 'CHARACTER_SHEET') {
+      const budget = new SubrequestBudget(24);
       const resolution: ImageResolution =
         body.resolution === '360p' ? '360p' : '720p';
       const rawSheetType = String(bodyObj.sheetType ?? 'faceFront');
@@ -1275,7 +1748,10 @@ export async function POST(req: NextRequest) {
       const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
       const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
       const seedNum = Number(bodyObj.seed);
-      const sheetSeed = Number.isFinite(seedNum) && seedNum > 0 ? Math.floor(seedNum) : undefined;
+      const sheetSeed =
+        Number.isFinite(seedNum) && seedNum > 0
+          ? Math.floor(seedNum)
+          : undefined;
       const allowFaceRef = sheetType === 'faceSide' || sheetType === 'bodyBack';
       const refB64 =
         allowFaceRef && typeof bodyObj.referenceImageBase64 === 'string'
@@ -1287,25 +1763,34 @@ export async function POST(req: NextRequest) {
         identityPrompt,
         wardrobePrompt,
       );
-      const imageUrl = await generateCutImageWithBfl(
+      const generated = await generateCutImageWithBfl(
         tier,
         resolution,
         sheetPrompt,
-        body.imageStyleId,
-        refB64,
-        sheetSeed,
+        budget,
+        {
+          imageStyleId: body.imageStyleId,
+          referenceImageBase64: refB64,
+          seed: sheetSeed,
+          forceFreshStaging: false,
+        },
       );
       return NextResponse.json({
-        imageUrl,
+        imageUrl: generated.imageUrl,
         sheetType,
         usedPrompt: sheetPrompt,
         seed: sheetSeed,
-        tier,
+        tier: generated.effectiveTier,
+        requestedTier: generated.requestedTier,
+        fallbackApplied: generated.fallbackApplied,
+        endpointUsed: generated.endpointUsed,
         resolution,
+        subrequestsUsed: budget.getUsed(),
       });
     }
 
     if (normalizedAction === 'CUT_IMAGE') {
+      const budget = new SubrequestBudget(26);
       const resolution: ImageResolution =
         body.resolution === '360p' ? '360p' : '720p';
       const rawPrompt = String(body.prompt || body.visualPrompt || '').trim();
@@ -1316,11 +1801,26 @@ export async function POST(req: NextRequest) {
       const sceneContext = String(
         bodyObj.sceneContext ?? bodyObj.chapterTitle ?? '',
       ).trim();
-      const cutIndex = Number(bodyObj.cutIndex ?? 1) || 1;
-      const slotIndex = Number(bodyObj.slotIndex ?? 0) || 0;
+      const cutIndex = Math.max(1, Number(bodyObj.cutIndex ?? 1) || 1);
+      const slotIndex = Math.max(0, Math.min(2, Number(bodyObj.slotIndex ?? 0) || 0));
       const characterRoster = String(bodyObj.characterRoster ?? '').trim();
       const cutSeedRaw = Number(bodyObj.seed);
-      const cutSeed = Number.isFinite(cutSeedRaw) && cutSeedRaw > 0 ? Math.floor(cutSeedRaw) : undefined;
+      const cutSeed =
+        Number.isFinite(cutSeedRaw) && cutSeedRaw > 0
+          ? Math.floor(cutSeedRaw)
+          : undefined;
+      const prevImageHash = String(bodyObj.prevImageHash ?? '').trim();
+      const regenNonceRaw = Number(
+        bodyObj.regenNonce ?? bodyObj.regenCount ?? bodyObj.attempt ?? 0,
+      );
+      const regenNonce =
+        Number.isFinite(regenNonceRaw) && regenNonceRaw > 0
+          ? Math.floor(regenNonceRaw)
+          : prevImageHash
+            ? (Date.now() % 997) + 1
+            : 0;
+      const variationIndex = regenNonce > 0 ? (regenNonce % 4) + 1 : 0;
+
       const referenceImageBase64 =
         typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
@@ -1333,63 +1833,110 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const compiledPrompt = await compileEnglishVisualPromptWithGroq({
-        rawPrompt,
+      // 1) 화자/행위자-소품 주체 바인딩 구조화
+      const actorPropBinding = extractActorPropBindings(
         beatText,
         actionDesc,
-        expressionDesc,
-        cameraAngle,
-        sceneContext,
-        cutIndex,
-        slotIndex,
         characterRoster,
-      });
+      );
+
+      // 2) 영문 연출 프롬프트 컴파일 (주체·소품·카메라 다변화 반영)
+      const compiledPrompt = await compileEnglishVisualPromptWithGroq(
+        {
+          rawPrompt,
+          beatText,
+          actionDesc,
+          expressionDesc,
+          cameraAngle,
+          sceneContext,
+          cutIndex,
+          slotIndex,
+          variationIndex,
+          characterRoster,
+          actorPropBinding,
+        },
+        budget,
+      );
 
       const rosterAnchor = characterRoster
-        ? `STRICT CHARACTER REGISTRY LOCK (Korean cast only, keep exact genders, ages, hair, outfits, NO foreign replacements): ${characterRoster}. `
-        : 'STRICT CAST LOCK (Korean cast only, NO foreign or unscripted characters). ';
-      const beatAnchor = beatText
-        ? `SCENE BEAT: ${beatText.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim()}. `
+        ? `STRICT CHARACTER REGISTRY (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${characterRoster}. `
+        : 'STRICT CAST LOCK (Korean cast only, grounded realistic appearance). ';
+      const propAnchor = actorPropBinding.bindingDirective
+        ? `${actorPropBinding.bindingDirective} `
         : '';
-      const lockedPrompt = `${rosterAnchor}${beatAnchor}${compiledPrompt}`;
-      const prevImageHash = String(bodyObj.prevImageHash ?? '').trim();
-      const tierOffset = tier === 'PRO' ? 31337 : tier === 'ULTRA' ? 91999 : 0;
-      const baseSeed = (cutSeed ?? (cutIndex * 1000 + slotIndex * 137 + 17)) + tierOffset;
-      const slotRef = tier === 'FLASH' ? (slotIndex === 0 ? referenceImageBase64 : '') : referenceImageBase64;
-      const slotSeed = baseSeed + slotIndex * 104729;
-      const hashText = async (val: string) => {
-        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(val));
-        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-      };
-      let activeSeed = slotSeed;
-      let imageUrl = await generateCutImageWithBfl(
+      const lockedPrompt = `${propAnchor}${rosterAnchor}${compiledPrompt}`;
+
+      // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
+      let activeSeed = computeDecoupledSeed({
+        cutIndex,
+        slotIndex,
+        tier,
+        explicitSeed: cutSeed,
+        regenNonce,
+        hasPrevHash: Boolean(prevImageHash),
+      });
+
+      // PRO/ULTRA/FLASH 모두 레퍼런스를 유지하되, 슬롯 1·2 또는 재생성 시에는 구도 복제 방지 지시어 활성화
+      const forceFreshStaging = slotIndex > 0 || regenNonce > 0 || Boolean(prevImageHash);
+
+      let generated = await generateCutImageWithBfl(
         tier,
         resolution,
         `[LANDSCAPE_16_9] ${lockedPrompt}`,
-        body.imageStyleId,
-        slotRef,
-        activeSeed,
+        budget,
+        {
+          imageStyleId: body.imageStyleId,
+          referenceImageBase64,
+          seed: activeSeed,
+          forceFreshStaging,
+        },
       );
-      let imageHash = await hashText(imageUrl);
-      if (prevImageHash && imageHash === prevImageHash) {
-        activeSeed = slotSeed + 7919;
-        imageUrl = await generateCutImageWithBfl(
-          tier,
+
+      let imageHash = await computeImageContentHash(generated.imageUrl, budget);
+
+      // 4) 이전 이미지와 해시 충돌 시: 시드 + 프롬프트 구도를 동시 변형해 재시도 (버짓 여유 확인)
+      if (prevImageHash && imageHash === prevImageHash && budget.canConsume(6)) {
+        const retryVariation = variationIndex + 1;
+        const retryDirective =
+          REGEN_VARIATION_DIRECTIVES[
+            (retryVariation + cutIndex + slotIndex) %
+              REGEN_VARIATION_DIRECTIVES.length
+          ];
+        activeSeed = computeDecoupledSeed({
+          cutIndex,
+          slotIndex,
+          tier: generated.effectiveTier,
+          regenNonce: regenNonce + 17,
+          hasPrevHash: true,
+        });
+        generated = await generateCutImageWithBfl(
+          generated.effectiveTier,
           resolution,
-          `[LANDSCAPE_16_9] ${lockedPrompt}, distinct camera angle and pose`,
-          body.imageStyleId,
-          slotRef,
-          activeSeed,
+          `[LANDSCAPE_16_9] ${lockedPrompt}. ${retryDirective}.`,
+          budget,
+          {
+            imageStyleId: body.imageStyleId,
+            referenceImageBase64,
+            seed: activeSeed,
+            forceFreshStaging: true,
+          },
         );
-        imageHash = await hashText(imageUrl);
+        imageHash = await computeImageContentHash(generated.imageUrl, budget);
       }
+
       return NextResponse.json({
-        imageUrl,
+        imageUrl: generated.imageUrl,
         seed: activeSeed,
         imageHash,
-        usedPrompt: compiledPrompt,
-        tier,
+        regenNonce,
+        usedPrompt: lockedPrompt,
+        actorPropLock: actorPropBinding.bindingDirective || null,
+        tier: generated.effectiveTier,
+        requestedTier: generated.requestedTier,
+        fallbackApplied: generated.fallbackApplied,
+        endpointUsed: generated.endpointUsed,
         resolution,
+        subrequestsUsed: budget.getUsed(),
       });
     }
 
