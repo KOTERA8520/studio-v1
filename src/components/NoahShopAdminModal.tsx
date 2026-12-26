@@ -33,8 +33,16 @@ interface AdminStorageStats {
   snapshotBytes: number;
   audioChunks: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
   webtoonCuts: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes: number };
-  covers: { totalRows: number; totalBytes: number; orphanRows: number };
-  coverCandidates: { totalRows: number; totalBytes: number };
+  covers: { totalRows: number; totalBytes: number; orphanRows: number; orphanBytes?: number };
+  coverCandidates: { totalRows: number; totalBytes: number; orphanRows?: number; orphanBytes?: number };
+  vault?: {
+    vaultCount: number;
+    sheetRows: number;
+    orphanSheets: number;
+    wsCount: number;
+    cutRows: number;
+    totalBytes: number;
+  };
 }
 
 function toIntKb(bytes: number): string {
@@ -85,7 +93,7 @@ export default function NoahShopAdminModal({
   };
 
   const handlePurgeAllOrphans = async () => {
-    if (!window.confirm('부모 상품이 없는 고아 오디오 조각·웹툰 컷·표지·구버전 미승인 보이스북·스냅샷을 일괄 청소하시겠습니까? (현재 판매 중인 작품과 제작 중인 표지 후보는 안전하게 보존됩니다)')) {
+    if (!window.confirm('부모 상품이 없는 고아(유령) 오디오 조각·웹툰 컷·표지·미사용 표지후보·구버전 보이스북·스냅샷·작업실 고아 시트를 일괄 청소하시겠습니까? (현재 상점 작품과 연결된 표지 후보는 안전하게 보존됩니다)')) {
       return;
     }
     setCleaningAll(true);
@@ -95,7 +103,7 @@ export default function NoahShopAdminModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_ALL', passcode }),
+        body: JSON.stringify({ action: 'ADMIN_PURGE_ORPHAN_ALL', purgeUnusedCoverCandidates: true, passcode }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         success?: boolean;
@@ -105,13 +113,15 @@ export default function NoahShopAdminModal({
         deletedCovers?: number;
         deletedOrphanVoices?: number;
         clearedSnapshots?: number;
+        deletedCandRows?: number;
+        deletedVaultOrphans?: number;
       };
       if (!res.ok || !json.success) {
         setNotice(json.error || '고아 조각 청소 실패');
         return;
       }
       setNotice(
-        `✓ 청소 완료 — 오디오조각 ${json.deletedAudioChunks || 0}건 · 웹툰컷 ${json.deletedWebtoonCuts || 0}건 · 표지 ${json.deletedCovers || 0}건 · 구보이스 ${json.deletedOrphanVoices || 0}건 · 스냅샷 ${json.clearedSnapshots || 0}건 정리`,
+        `✓ 청소 완료 — 오디오조각 ${json.deletedAudioChunks || 0} · 웹툰컷 ${json.deletedWebtoonCuts || 0} · 표지 ${json.deletedCovers || 0} · 미사용후보 ${json.deletedCandRows || 0} · 구보이스 ${json.deletedOrphanVoices || 0} · 스냅샷 ${json.clearedSnapshots || 0} · 금고고아 ${json.deletedVaultOrphans || 0}건 정리`,
       );
       void loadItems();
     } finally {
@@ -519,17 +529,20 @@ export default function NoahShopAdminModal({
             const webtoonBytes = storageStats.webtoonCuts.totalBytes;
             const coverBytes = storageStats.covers.totalBytes + storageStats.coverCandidates.totalBytes;
             const snapBytes = storageStats.snapshotBytes;
-            const usedBytes = audioBytes + webtoonBytes + coverBytes + snapBytes;
+            const vaultBytes = storageStats.vault?.totalBytes || 0;
+            const usedBytes = audioBytes + webtoonBytes + coverBytes + snapBytes + vaultBytes;
             const remainBytes = Math.max(0, capBytes - usedBytes);
             const usedPct = Math.min(100, Math.trunc((usedBytes * 100) / capBytes));
             const remainPct = Math.max(0, 100 - usedPct);
             const r = 52;
             const circ = 2 * Math.PI * r;
+            const coverOrphans = storageStats.covers.orphanRows + (storageStats.coverCandidates.orphanRows || 0);
             const segs = [
               { key: 'audio', label: '오디오(음성)', bytes: audioBytes, color: '#818cf8', dotCls: 'bg-indigo-400', meta: `${storageStats.audioChunks.totalRows}조각 · 고아 ${storageStats.audioChunks.orphanRows}` },
               { key: 'webtoon', label: '웹툰 컷', bytes: webtoonBytes, color: '#38bdf8', dotCls: 'bg-sky-400', meta: `${storageStats.webtoonCuts.totalRows}컷 · 고아 ${storageStats.webtoonCuts.orphanRows}` },
-              { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows}` },
+              { key: 'cover', label: '표지·15컷 후보', bytes: coverBytes, color: '#facc15', dotCls: 'bg-amber-400', meta: `표지 ${storageStats.covers.totalRows} · 후보 ${storageStats.coverCandidates.totalRows} · 고아 ${coverOrphans}` },
               { key: 'snap', label: '미채택 스냅샷', bytes: snapBytes, color: '#f87171', dotCls: 'bg-rose-400', meta: `${storageStats.staleSnapshots}건 · 구보이스 ${storageStats.orphanVoiceItems}` },
+              { key: 'vault', label: '작업실 금고(Vault)', bytes: vaultBytes, color: '#34d399', dotCls: 'bg-emerald-400', meta: `웹툰컷 ${storageStats.vault?.cutRows || 0} · 시트 ${storageStats.vault?.sheetRows || 0} · 고아 ${storageStats.vault?.orphanSheets || 0}` },
             ];
             let offsetAccum = 0;
             return (
