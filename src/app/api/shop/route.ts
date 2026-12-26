@@ -92,6 +92,14 @@ function normalizeBaseProjectTitle(title: string): string {
   return String(title || '').replace(/\s*\(제\d+장\)\s*$/, '').trim();
 }
 
+async function ensureViewCountsTable(db: ShopD1) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS shop_item_views (item_id TEXT PRIMARY KEY, view_count INTEGER DEFAULT 0, updated_at TEXT DEFAULT (datetime('now')))`,
+    )
+    .run();
+}
+
 async function ensureVaultInspectTables(db: ShopD1) {
   await db
     .prepare(
@@ -201,6 +209,7 @@ interface ShopItemRow {
   revision: number;
   cancel_reason: string | null;
   admin_reason: string | null;
+  view_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -241,6 +250,7 @@ export async function GET(req: NextRequest) {
     const validCat = category;
     try {
       await ensureCoverTables(db);
+      await ensureViewCountsTable(db);
     } catch {
       // ignore
     }
@@ -258,7 +268,7 @@ export async function GET(req: NextRequest) {
     const queryLimit = requestedIds.length > 0 ? Math.min(requestedIds.length, 100) : 100;
     const itemsRes = await db
       .prepare(
-        `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id WHERE ${whereClauses.join(' AND ')} ORDER BY s.created_at DESC LIMIT ?`,
+        `SELECT s.id, s.category, s.title, s.author_email, s.author_name, s.is_completed, s.chapter_no, s.price_ens, s.status, COALESCE(s.revision, 1) AS revision, COALESCE(s.cancel_reason, '') AS cancel_reason, CASE WHEN s.audio_base64 IS NOT NULL AND LENGTH(s.audio_base64) > 0 THEN 1 ELSE 0 END AS has_audio, COALESCE(c.cover_image, '') AS cover_image, COALESCE(v.view_count, 0) AS view_count, s.created_at, s.updated_at FROM shop_items s LEFT JOIN shop_item_covers c ON c.item_id = s.id LEFT JOIN shop_item_views v ON v.item_id = s.id WHERE ${whereClauses.join(' AND ')} ORDER BY s.created_at DESC LIMIT ?`,
       )
       .bind(...bindParams, queryLimit)
       .all<ShopItemRow>();
@@ -328,6 +338,32 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const action = String(body.action || '').trim().toUpperCase();
+
+    if (action === 'VIEW') {
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      await ensureViewCountsTable(db);
+      const exists = await db
+        .prepare(`SELECT id FROM shop_items WHERE id = ? AND status IN ('APPROVED', 'CANCEL_REQUESTED')`)
+        .bind(itemId)
+        .first<{ id: string }>();
+      if (!exists) {
+        return NextResponse.json({ success: false, error: '작품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      await db
+        .prepare(
+          `INSERT INTO shop_item_views (item_id, view_count, updated_at) VALUES (?, 1, datetime('now')) ON CONFLICT(item_id) DO UPDATE SET view_count = view_count + 1, updated_at = datetime('now')`,
+        )
+        .bind(itemId)
+        .run();
+      const row = await db
+        .prepare(`SELECT view_count FROM shop_item_views WHERE item_id = ?`)
+        .bind(itemId)
+        .first<{ view_count: number }>();
+      return NextResponse.json({ success: true, itemId, viewCount: Number(row?.view_count || 1) });
+    }
 
     if (action === 'ADMIN_VAULT_LIST') {
       const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
