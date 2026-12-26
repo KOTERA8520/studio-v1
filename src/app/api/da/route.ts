@@ -558,7 +558,10 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    const gradeInfo = computeDisplayGrade({
+    const chatMode: 'STUDIO' | 'SHOP' =
+      String(body?.mode || '').trim().toUpperCase() === 'SHOP' ? 'SHOP' : 'STUDIO';
+
+    const rawGradeInfo = computeDisplayGrade({
       isChairman: session.isChairman,
       driveConnected: session.driveConnected,
       userName: session.userName,
@@ -566,8 +569,14 @@ export async function POST(req: NextRequest) {
       hasConfirmedVideo: Boolean(body?.hasConfirmedVideo),
     });
 
-    const chatMode: 'STUDIO' | 'SHOP' =
-      String(body?.mode || '').trim().toUpperCase() === 'SHOP' ? 'SHOP' : 'STUDIO';
+    const gradeInfo =
+      chatMode === 'SHOP' && !session.isChairman
+        ? {
+            gradeKey: 'USER' as const,
+            gradeLabel: '고객',
+            daTitle: '고객님',
+          }
+        : rawGradeInfo;
 
     const localAnswer = getLocalSmartAnswer(
       rawMessage,
