@@ -11,7 +11,9 @@ import {
 export const runtime = 'edge';
 
 const TTS_ENDPOINT = 'https://texttospeech.googleapis.com/v1/text:synthesize';
+const TTS_VOICES_ENDPOINT = 'https://texttospeech.googleapis.com/v1/voices';
 const TTS_COST_ENS = (ENS_ACTION_COSTS as Record<string, number>).VOICE_CHAPTER_3000 ?? 200;
+const VOICE_CACHE_TTL_MS = 30 * 60 * 1000;
 
 const VOICE_PRESETS: Record<string, string> = {
   female: 'ko-KR-Neural2-A',
@@ -19,6 +21,135 @@ const VOICE_PRESETS: Record<string, string> = {
   male: 'ko-KR-Neural2-C',
   standard: 'ko-KR-Standard-A',
 };
+
+type VoiceTier = 'chirp3-hd' | 'neural2' | 'wavenet' | 'standard' | 'other';
+type MoodKey = 'calm' | 'tense' | 'deep' | 'bright';
+
+interface VoiceOption {
+  name: string;
+  tier: VoiceTier;
+  gender: string;
+  label: string;
+  supportsPitch: boolean;
+}
+
+interface MoodPreset {
+  key: MoodKey;
+  label: string;
+  speakingRate: number;
+  pitch: number;
+}
+
+const MOOD_PRESETS: Record<MoodKey, MoodPreset> = {
+  calm: { key: 'calm', label: '차분(내레이션)', speakingRate: 0.92, pitch: -0.5 },
+  tense: { key: 'tense', label: '긴박/스릴러', speakingRate: 1.12, pitch: -1.5 },
+  deep: { key: 'deep', label: '중후한 저음', speakingRate: 0.88, pitch: -3.5 },
+  bright: { key: 'bright', label: '밝은/경쾌함', speakingRate: 1.06, pitch: 2.0 },
+};
+
+const STATIC_VOICE_FALLBACK: VoiceOption[] = [
+  { name: 'ko-KR-Neural2-A', tier: 'neural2', gender: 'FEMALE', label: '[Neural2] A (여)', supportsPitch: true },
+  { name: 'ko-KR-Neural2-B', tier: 'neural2', gender: 'FEMALE', label: '[Neural2] B (여)', supportsPitch: true },
+  { name: 'ko-KR-Neural2-C', tier: 'neural2', gender: 'MALE', label: '[Neural2] C (남)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-A', tier: 'wavenet', gender: 'FEMALE', label: '[WaveNet] A (여)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-B', tier: 'wavenet', gender: 'FEMALE', label: '[WaveNet] B (여)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-C', tier: 'wavenet', gender: 'MALE', label: '[WaveNet] C (남)', supportsPitch: true },
+  { name: 'ko-KR-Wavenet-D', tier: 'wavenet', gender: 'MALE', label: '[WaveNet] D (남)', supportsPitch: true },
+  { name: 'ko-KR-Standard-A', tier: 'standard', gender: 'FEMALE', label: '[Standard] A (여)', supportsPitch: true },
+  { name: 'ko-KR-Standard-B', tier: 'standard', gender: 'FEMALE', label: '[Standard] B (여)', supportsPitch: true },
+  { name: 'ko-KR-Standard-C', tier: 'standard', gender: 'MALE', label: '[Standard] C (남)', supportsPitch: true },
+  { name: 'ko-KR-Standard-D', tier: 'standard', gender: 'MALE', label: '[Standard] D (남)', supportsPitch: true },
+];
+
+const TIER_ORDER: Record<VoiceTier, number> = {
+  'chirp3-hd': 0,
+  neural2: 1,
+  wavenet: 2,
+  standard: 3,
+  other: 4,
+};
+
+const TIER_LABEL: Record<VoiceTier, string> = {
+  'chirp3-hd': 'Chirp 3: HD',
+  neural2: 'Neural2',
+  wavenet: 'WaveNet',
+  standard: 'Standard',
+  other: 'Other',
+};
+
+let cachedVoices: { expiresAt: number; voices: VoiceOption[] } | null = null;
+
+function classifyVoiceTier(name: string): VoiceTier {
+  if (/Chirp3-HD/i.test(name)) return 'chirp3-hd';
+  if (/Neural2/i.test(name)) return 'neural2';
+  if (/Wavenet/i.test(name)) return 'wavenet';
+  if (/Standard/i.test(name)) return 'standard';
+  return 'other';
+}
+
+function isPitchRestrictedVoice(name: string): boolean {
+  return /Chirp/i.test(name);
+}
+
+function isSafeKoKrVoiceName(name: string): boolean {
+  return /^ko-KR-[A-Za-z0-9-]+$/.test(name);
+}
+
+function formatVoiceLabel(name: string, tier: VoiceTier, gender: string): string {
+  const shortName = name.replace(/^ko-KR-(?:Chirp3-HD|Neural2|Wavenet|Standard)-/i, '');
+  const genderKo = gender === 'MALE' ? '남' : gender === 'FEMALE' ? '여' : '중립';
+  return `[${TIER_LABEL[tier]}] ${shortName} (${genderKo})`;
+}
+
+async function fetchKoKrVoices(apiKey: string): Promise<{ voices: VoiceOption[]; source: 'live' | 'cache' | 'fallback' }> {
+  if (!apiKey) {
+    return { voices: STATIC_VOICE_FALLBACK, source: 'fallback' };
+  }
+  const now = Date.now();
+  if (cachedVoices && cachedVoices.expiresAt > now && cachedVoices.voices.length > 0) {
+    return { voices: cachedVoices.voices, source: 'cache' };
+  }
+  try {
+    const res = await fetch(`${TTS_VOICES_ENDPOINT}?languageCode=ko-KR&key=${encodeURIComponent(apiKey)}`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return { voices: STATIC_VOICE_FALLBACK, source: 'fallback' };
+    }
+    const data = (await res.json().catch(() => null)) as {
+      voices?: Array<{ name?: string; languageCodes?: string[]; ssmlGender?: string }>;
+    } | null;
+    const rawVoices = Array.isArray(data?.voices) ? data.voices : [];
+    const map = new Map<string, VoiceOption>();
+    for (const v of rawVoices) {
+      const name = typeof v.name === 'string' ? v.name.trim() : '';
+      if (!name || !isSafeKoKrVoiceName(name)) continue;
+      const tier = classifyVoiceTier(name);
+      if (tier === 'other') continue;
+      const gender = typeof v.ssmlGender === 'string' ? v.ssmlGender.toUpperCase() : 'NEUTRAL';
+      map.set(name, {
+        name,
+        tier,
+        gender,
+        label: formatVoiceLabel(name, tier, gender),
+        supportsPitch: !isPitchRestrictedVoice(name),
+      });
+    }
+    const sorted = Array.from(map.values()).sort((a, b) => {
+      const tierDiff = TIER_ORDER[a.tier] - TIER_ORDER[b.tier];
+      if (tierDiff !== 0) return tierDiff;
+      return a.name.localeCompare(b.name);
+    });
+    if (sorted.length === 0) {
+      return { voices: STATIC_VOICE_FALLBACK, source: 'fallback' };
+    }
+    cachedVoices = { expiresAt: now + VOICE_CACHE_TTL_MS, voices: sorted };
+    return { voices: sorted, source: 'live' };
+  } catch {
+    return { voices: STATIC_VOICE_FALLBACK, source: 'fallback' };
+  }
+}
 
 function utf8ByteLength(str: string): number {
   return new TextEncoder().encode(str).length;
@@ -103,9 +234,22 @@ async function synthesizeChunk(
   text: string,
   voiceName: string,
   speakingRate: number,
-): Promise<{ ok: boolean; bytes?: Uint8Array; error?: string }> {
-  const callApi = async (targetVoice: string) =>
-    fetch(`${TTS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
+  pitch: number,
+): Promise<{
+  ok: boolean;
+  bytes?: Uint8Array;
+  error?: string;
+  usedVoiceName?: string;
+  appliedSpeakingRate?: number;
+  appliedPitch?: number;
+  filteredParams?: string[];
+  fallbackApplied?: boolean;
+}> {
+  const callApi = async (targetVoice: string, includeRate: boolean, includePitch: boolean) => {
+    const audioConfig: Record<string, unknown> = { audioEncoding: 'MP3' };
+    if (includeRate) audioConfig.speakingRate = speakingRate;
+    if (includePitch) audioConfig.pitch = pitch;
+    return fetch(`${TTS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(20000),
@@ -115,17 +259,54 @@ async function synthesizeChunk(
           languageCode: 'ko-KR',
           name: targetVoice,
         },
-        audioConfig: {
-          audioEncoding: 'MP3',
-          speakingRate,
-        },
+        audioConfig,
       }),
     });
+  };
 
-  let res = await callApi(voiceName);
-  if ((res.status === 400 || res.status === 404) && voiceName !== 'ko-KR-Standard-A') {
-    res = await callApi('ko-KR-Standard-A');
+  const filteredParams: string[] = [];
+  const addFiltered = (key: string) => {
+    if (!filteredParams.includes(key)) filteredParams.push(key);
+  };
+
+  let usedVoiceName = voiceName;
+  let fallbackApplied = false;
+  let sendRate = true;
+  let sendPitch = pitch !== 0 && !isPitchRestrictedVoice(voiceName);
+  if (pitch !== 0 && isPitchRestrictedVoice(voiceName)) {
+    addFiltered('pitch');
   }
+
+  let res = await callApi(usedVoiceName, sendRate, sendPitch);
+  if (res.status === 400 && sendPitch) {
+    sendPitch = false;
+    addFiltered('pitch');
+    res = await callApi(usedVoiceName, sendRate, sendPitch);
+  }
+  if (res.status === 400 && sendRate) {
+    sendRate = false;
+    addFiltered('speakingRate');
+    res = await callApi(usedVoiceName, sendRate, sendPitch);
+  }
+
+  if ((res.status === 400 || res.status === 404) && usedVoiceName !== 'ko-KR-Standard-A') {
+    usedVoiceName = 'ko-KR-Standard-A';
+    fallbackApplied = true;
+    sendRate = true;
+    sendPitch = pitch !== 0;
+    res = await callApi(usedVoiceName, sendRate, sendPitch);
+    if (res.status === 400 && sendPitch) {
+      sendPitch = false;
+      addFiltered('pitch');
+      res = await callApi(usedVoiceName, sendRate, sendPitch);
+    }
+    if (res.status === 400 && sendRate) {
+      sendRate = false;
+      addFiltered('speakingRate');
+      res = await callApi(usedVoiceName, sendRate, sendPitch);
+    }
+  }
+
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     return { ok: false, error: `Google TTS HTTP ${res.status}: ${errText.slice(0, 180)}` };
@@ -134,15 +315,37 @@ async function synthesizeChunk(
   if (!data?.audioContent) {
     return { ok: false, error: 'Google TTS 응답에 오디오 데이터가 없습니다.' };
   }
-  return { ok: true, bytes: decodeBase64ToBytes(data.audioContent) };
+  return {
+    ok: true,
+    bytes: decodeBase64ToBytes(data.audioContent),
+    usedVoiceName,
+    appliedSpeakingRate: sendRate ? speakingRate : 1,
+    appliedPitch: sendPitch ? pitch : 0,
+    filteredParams,
+    fallbackApplied,
+  };
 }
 
-export async function GET() {
-  return NextResponse.json({
-    ok: true,
-    service: 'nstudio-tts',
-    costEns: TTS_COST_ENS,
-  });
+export async function GET(req: NextRequest) {
+  const includeVoices = req.nextUrl.searchParams.get('voices') !== '0';
+  const rawKey = readBindingOrEnv(req, 'GOOGLE_TTS_API_KEY');
+  const ttsApiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
+  const voicePool = includeVoices
+    ? await fetchKoKrVoices(ttsApiKey)
+    : { voices: STATIC_VOICE_FALLBACK, source: 'fallback' as const };
+
+  return NextResponse.json(
+    {
+      ok: true,
+      service: 'nstudio-tts',
+      costEns: TTS_COST_ENS,
+      voiceSource: voicePool.source,
+      voices: voicePool.voices,
+      moods: Object.values(MOOD_PRESETS),
+      legacyPresets: VOICE_PRESETS,
+    },
+    { status: 200, headers: { 'Cache-Control': 'no-store' } },
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -176,9 +379,24 @@ export async function POST(req: NextRequest) {
     const rawText = String(body.text || '').trim();
     const chapterNo = Math.max(1, Math.trunc(Number(body.chapterNo ?? 1)) || 1);
     const voiceKey = String(body.voiceType || 'male').trim();
-    const voiceName = VOICE_PRESETS[voiceKey] || VOICE_PRESETS.male;
-    const rawRate = Number(body.speakingRate ?? 1);
+    const requestedVoiceRaw = String(body.voiceName || '').trim();
+    const voiceName = isSafeKoKrVoiceName(requestedVoiceRaw)
+      ? requestedVoiceRaw
+      : VOICE_PRESETS[voiceKey] || VOICE_PRESETS.male;
+    const rawMood = String(body.mood || '').trim();
+    const moodKey: MoodKey | null = Object.prototype.hasOwnProperty.call(MOOD_PRESETS, rawMood)
+      ? (rawMood as MoodKey)
+      : voiceKey === 'calm'
+        ? 'calm'
+        : null;
+    const moodPreset = moodKey ? MOOD_PRESETS[moodKey] : null;
+    const hasExplicitRate =
+      body.speakingRate !== undefined && body.speakingRate !== null && body.speakingRate !== '';
+    const rawRate = hasExplicitRate ? Number(body.speakingRate) : moodPreset?.speakingRate ?? 1;
     const speakingRate = Number.isFinite(rawRate) ? Math.max(0.75, Math.min(1.25, rawRate)) : 1;
+    const hasExplicitPitch = body.pitch !== undefined && body.pitch !== null && body.pitch !== '';
+    const rawPitch = hasExplicitPitch ? Number(body.pitch) : moodPreset?.pitch ?? 0;
+    const pitch = Number.isFinite(rawPitch) ? Math.max(-6, Math.min(6, rawPitch)) : 0;
     const idempotencyKey = String(body.idempotencyKey || '').trim().slice(0, 40);
 
     if (rawText.length < 30) {
@@ -236,8 +454,14 @@ export async function POST(req: NextRequest) {
     }
 
     const audioChunks: Uint8Array[] = [];
+    let effectiveVoiceName = voiceName;
+    let appliedSpeakingRate = speakingRate;
+    let appliedPitch = pitch;
+    let fallbackApplied = false;
+    const filteredParamSet = new Set<string>();
+
     for (const chunkText of chunks) {
-      const synth = await synthesizeChunk(ttsApiKey, chunkText, voiceName, speakingRate);
+      const synth = await synthesizeChunk(ttsApiKey, chunkText, voiceName, speakingRate, pitch);
       if (!synth.ok || !synth.bytes) {
         const refund = await adjustEnsBalance(
           db,
@@ -256,6 +480,13 @@ export async function POST(req: NextRequest) {
           { status: 502, headers: { 'Cache-Control': 'no-store' } },
         );
       }
+      if (synth.usedVoiceName) effectiveVoiceName = synth.usedVoiceName;
+      if (typeof synth.appliedSpeakingRate === 'number') appliedSpeakingRate = synth.appliedSpeakingRate;
+      if (typeof synth.appliedPitch === 'number') appliedPitch = synth.appliedPitch;
+      if (synth.fallbackApplied) fallbackApplied = true;
+      if (Array.isArray(synth.filteredParams)) {
+        for (const p of synth.filteredParams) filteredParamSet.add(p);
+      }
       audioChunks.push(synth.bytes);
     }
 
@@ -270,7 +501,13 @@ export async function POST(req: NextRequest) {
         earnedEns: deductRes.user.earned_ens,
         chunkCount: chunks.length,
         charCount: rawText.length,
-        voiceName,
+        requestedVoiceName: voiceName,
+        voiceName: effectiveVoiceName,
+        mood: moodKey,
+        speakingRate: appliedSpeakingRate,
+        pitch: appliedPitch,
+        filteredParams: Array.from(filteredParamSet),
+        fallbackApplied,
         audioDataUrl: `data:audio/mpeg;base64,${mp3Base64}`,
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
