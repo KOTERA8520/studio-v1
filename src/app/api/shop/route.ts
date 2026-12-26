@@ -649,6 +649,65 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, itemId: targetItemId, revisionStatus: 'ACKED' });
     }
 
+    if (action === 'ADMIN_PURGE_ORPHAN_VOICE') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      const delVoice = await db
+        .prepare(
+          `DELETE FROM shop_items
+           WHERE category = 'novelVoice'
+             AND status != 'APPROVED'
+             AND COALESCE(revision_status, 'NONE') != 'PENDING'`,
+        )
+        .run();
+      const clearedSnapshot = await db
+        .prepare(
+          `UPDATE shop_items
+           SET archive_snapshot = NULL,
+               updated_at = datetime('now')
+           WHERE archive_snapshot IS NOT NULL
+             AND COALESCE(revision_status, 'NONE') IN ('REJECTED', 'APPROVED', 'NONE')`,
+        )
+        .run();
+      return NextResponse.json({
+        success: true,
+        deletedVoiceCount: Number(delVoice?.meta?.changes || 0),
+        clearedSnapshotCount: Number(clearedSnapshot?.meta?.changes || 0),
+      });
+    }
+
+    if (action === 'ADMIN_PURGE_HIDDEN') {
+      const isChairmanAuthorized = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (!isChairmanAuthorized) {
+        return NextResponse.json({ success: false, error: '관리자 인증이 필요합니다.' }, { status: 401 });
+      }
+      const rawIds = Array.isArray(body.itemIds) ? body.itemIds : body.itemId ? [body.itemId] : [];
+      const itemIds = rawIds.map((v) => String(v || '').trim()).filter(Boolean);
+      if (itemIds.length === 0) {
+        return NextResponse.json({ success: false, error: '완전 삭제할 임시창고 항목이 없습니다.' }, { status: 400 });
+      }
+      let deletedCount = 0;
+      for (const id of itemIds) {
+        const res = await db
+          .prepare(`DELETE FROM shop_items WHERE id = ? AND status IN ('HIDDEN', 'BANNED')`)
+          .bind(id)
+          .run();
+        if (Number(res?.meta?.changes || 0) > 0) {
+          await deleteShopAudioChunks(db, id);
+          await deleteShopWebtoonCuts(db, id);
+          try {
+            await db.prepare(`DELETE FROM shop_item_covers WHERE item_id = ?`).bind(id).run();
+          } catch {
+            // ignore
+          }
+        }
+        deletedCount += Number(res?.meta?.changes || 0);
+      }
+      return NextResponse.json({ success: true, deletedCount, status: 'PURGED' });
+    }
+
     if (
       action === 'ADMIN_APPROVE' ||
       action === 'ADMIN_REJECT' ||
@@ -657,8 +716,6 @@ export async function POST(req: NextRequest) {
       action === 'ADMIN_BAN' ||
       action === 'ADMIN_DELETE' ||
       action === 'ADMIN_SET_STATUS' ||
-      action === 'ADMIN_PURGE_HIDDEN' ||
-      action === 'ADMIN_PURGE_ORPHAN_VOICE' ||
       action === 'ADMIN_CLEAR_AUDIO' ||
       action === 'ADMIN_APPROVE_REVISION' ||
       action === 'ADMIN_REJECT_REVISION'
