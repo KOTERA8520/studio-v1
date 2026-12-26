@@ -565,9 +565,9 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
     match: /graphic.?novel|ink|noir|hardboiled|shadow|느와르|웹툰|만화|webtoon|manhwa/i,
     profile: {
-      anchor: 'Stylized Korean noir manhwa webtoon digital ink illustration, hand-drawn comic artwork',
+      anchor: 'Stylized Korean noir digital ink painting, one seamless full-bleed widescreen illustration',
       tokens:
-        'stylized Korean noir webtoon manhwa digital painting, hand-drawn crisp black ink lineart, dramatic cel-shaded black shadow blocks, gritty dark rainy city mood, painted cyan and crimson rim highlights, full-bleed dark edge-to-edge painted illustration',
+        'stylized Korean noir digital ink illustration, crisp bold black ink lineart, dramatic cel-shaded black shadow blocks, gritty dark rainy city atmosphere, painted cyan and crimson rim highlights, single uninterrupted edge-to-edge canvas painting',
       lighting: 'dramatic high-contrast inked chiaroscuro cel-shading with deep solid black shadow shapes',
     },
   },
@@ -2138,7 +2138,7 @@ export async function POST(req: NextRequest) {
         typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
           : '';
-      const referenceImageBase64 = regenNonce > 0 ? '' : rawRefInput;
+      const referenceImageBase64 = tier === 'FLASH' && regenNonce > 0 ? '' : rawRefInput;
 
       if (!rawPrompt && !beatText) {
         return NextResponse.json(
