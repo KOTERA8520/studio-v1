@@ -431,7 +431,7 @@ interface ActorPropBinding {
 }
 
 const PROP_LEXICON: Array<{ ko: RegExp; en: string; koLabel: string }> = [
-  { ko: /(권총|총기|총|피스톨|리볼버)/, en: 'a black semiautomatic handgun', koLabel: '총기' },
+  { ko: /(권총|총기|총|피스톨|리볼버)/, en: 'a dark metallic object', koLabel: '총기' },
   { ko: /(단검|식칼|칼날|나이프|칼)/, en: 'a metal blade knife', koLabel: '칼' },
   { ko: /(소총|샷건|장총)/, en: 'a tactical rifle', koLabel: '소총' },
   { ko: /(쇠파이프|몽둥이|배트)/, en: 'a heavy iron pipe', koLabel: '둔기' },
@@ -1565,10 +1565,12 @@ async function generateCutImageWithBfl(
     if (
       pollJson.status === 'Error' ||
       pollJson.status === 'Failed' ||
+      pollJson.status === 'Moderated' ||
+      pollJson.status === 'Request Moderated' ||
       pollJson.error
     ) {
       throw new Error(
-        `BFL 생성 실패 (${effectiveTier}/${pollJson.status || 'ERROR'}): ${pollJson.error || '알 수 없는 오류'}`,
+        `BFL 생성 실패 (${effectiveTier}/${pollJson.status || 'ERROR'}): ${pollJson.error || '모더레이션 차단'}`,
       );
     }
   }
