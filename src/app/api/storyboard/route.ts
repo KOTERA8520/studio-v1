@@ -565,10 +565,10 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
   {
     match: /graphic.?novel|ink|noir|hardboiled|shadow/i,
     profile: {
-      anchor: 'Hand-inked graphic novel illustration',
+      anchor: 'Korean noir webtoon single-frame digital illustration, full-bleed dark cinematic artwork',
       tokens:
-        'graphic novel illustration style, crisp black ink outlines, subtle halftone shading, hand-inked texture',
-      lighting: 'dramatic directional lighting with high contrast',
+        'authentic Korean noir webtoon illustration, bold black ink outlines, heavy chiaroscuro shadows, rich dark moody palette with subtle neon rim accents, full-bleed edge-to-edge painted background matching the exact scene, single unified composition, not a photograph, not white background, not comic page grid',
+      lighting: 'dramatic moody noir directional lighting with deep inked shadows and strong atmospheric contrast',
     },
   },
   {
@@ -799,10 +799,10 @@ const CAMERA_FRAMING_MATRIX: string[][] = [
 ];
 
 const REGEN_VARIATION_DIRECTIVES: string[] = [
-  'Alternate camera axis shifted 45 degrees clockwise with refreshed actor stance and foreground blocking',
-  'Alternate lens perspective with tighter foreground framing, shifted spatial balance and fresh body posture',
-  'Reverse-axis cinematic staging with contrasting depth-of-field layering and new hand/head orientation',
-  'Off-center diagonal composition with distinct eye-line vector and altered camera elevation',
+  'COMPLETELY REDESIGN COMPOSITION: shoot from the OPPOSITE 180-degree reverse camera angle with dramatic low-angle worm-eye perspective, totally new pose, background depth, and silhouette blocking',
+  'COMPLETELY REDESIGN COMPOSITION: shoot from a high overhead 45-degree bird-eye crane angle showing surrounding environment geometry, far different framing distance and actor placement',
+  'COMPLETELY REDESIGN COMPOSITION: shoot an intimate tight close-up or over-the-shoulder side profile shifted 90 degrees off-axis, strong foreground depth framing and fresh lighting angle',
+  'COMPLETELY REDESIGN COMPOSITION: shoot a dynamic wide diagonal establishing angle with tilted horizon tension, dramatic foreground prop/architecture framing and completely different focal point',
 ];
 
 function getSlotCameraDirective(
@@ -1427,9 +1427,13 @@ async function compileEnglishVisualPromptWithGroq(
   input: {
     rawPrompt: string;
     beatText: string;
+    dialogue?: string;
     actionDesc: string;
     expressionDesc: string;
     cameraAngle: string;
+    sfx?: string;
+    bgmMood?: string;
+    styleAnchor?: string;
     sceneContext: string;
     cutIndex: number;
     slotIndex: number;
@@ -1446,40 +1450,41 @@ async function compileEnglishVisualPromptWithGroq(
     `${input.beatText} ${input.actionDesc}`,
     input.variationIndex,
   );
-  const combined = `${input.beatText} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
+  const combined = `${input.beatText} ${input.dialogue || ''} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
   if (!groqKey || !/[가-힣]/.test(combined) || !budget.canConsume(1)) {
     const cleanRaw = sanitizeVisualPromptTokens(input.rawPrompt);
     return sanitizeVisualPromptTokens(
-      `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${cleanRaw || 'dramatic Korean narrative cinema still'}`,
+      `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${cleanRaw || 'dramatic Korean narrative scene'}`,
     );
   }
 
   const sys = [
-    'You are a world-class live-action film cinematographer writing a single-frame prompt for BFL FLUX.',
-    'Convert the Korean story beat into ONE vivid, literal English visual description (55 to 90 words).',
-    'CRITICAL SUBJECT-PROP RULE: Strictly preserve WHO performs the action and WHO holds any weapon or prop (such as a handgun or knife). Explicitly bind the actor to the LEFT side of the frame and the unarmed target to the RIGHT side of the frame whenever two characters confront each other. State clearly that the non-holder has empty, unarmed hands.',
-    'CRITICAL COMPOSITION RULE: Describe ONE continuous full-bleed photograph. Never write words like split screen, collage, diptych, grid, panel, or comic borders. Avoid theatrical cliché poses like raising both arms symmetrically.',
-    'Anchor the exact location, era, lighting, and Korean character appearances from the registry.',
+    'You are a senior storyboard director writing ONE single-frame English visual prompt for BFL FLUX.',
+    'Faithfully follow the requested visual STYLE MODE, the KOREAN BEAT caption, and ALL 6 direction fields (dialogue, action, expression, camera angle, SFX, BGM mood).',
+    'Convert the beat into ONE vivid literal English scene description (55 to 95 words).',
+    'CRITICAL CHARACTER COUNT RULE: Only include characters explicitly mentioned in the beat. If the beat describes ONLY scenery, weather, city streets, buildings, neon lights, rain, or close-up objects (such as wet shoes on pavement), describe ZERO standing full-body faces and focus 100 percent on that environment or object.',
+    'CRITICAL NO-HALLUCINATED-WEAPON RULE: Never draw knives, guns, or weapons unless explicitly present in the Korean beat caption itself. Do not invent weapons for dramatic tension.',
+    'CRITICAL BACKGROUND RULE: Always describe a rich, full-bleed environmental background matching the exact time of day, weather, and mood (never white or empty studio paper background). Never write split screen, collage, diptych, grid, panel, or comic borders.',
+    'CRITICAL REGEN RULE: When Variation is greater than 0, invent a dramatically DIFFERENT camera viewpoint, distance, elevation, and staging from the previous angle while keeping the story beat accurate.',
     'Output ONLY plain English descriptive sentences. Zero Korean, zero quotes, zero markdown.',
   ].join(' ');
 
   const usr = [
-    `Chapter Context: ${input.sceneContext || 'Korean dramatic cinema scene'}`,
-    `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3 (Variation #${input.variationIndex})`,
+    `VISUAL STYLE MODE (MANDATORY): ${input.styleAnchor || 'Korean noir webtoon illustration'}`,
+    `Chapter Context: ${input.sceneContext || 'Korean dramatic scene'}`,
+    `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3, Regeneration Variation #${input.variationIndex}`,
     slotCameraRule,
-    `Requested Camera Angle: ${input.cameraAngle || '-'}`,
+    `6-Axis Direction -> Dialogue: ${input.dialogue || '-'} | Action: ${input.actionDesc || '-'} | Expression: ${input.expressionDesc || '-'} | Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`,
     input.actorPropBinding.bindingDirective
       ? `MANDATORY ACTOR-PROP BINDING: ${input.actorPropBinding.bindingDirective}`
       : '',
-    `KOREAN BEAT (DEPICT LITERALLY): ${input.beatText || input.rawPrompt}`,
-    `Action: ${input.actionDesc || '-'}`,
-    `Expression: ${input.expressionDesc || '-'}`,
+    `EXACT KOREAN BEAT TO DEPICT: ${input.beatText || input.rawPrompt}`,
     input.characterRoster
-      ? `CHARACTER REGISTRY (keep exact Korean ethnicity, ages, hair, outfits; map names accurately): ${input.characterRoster}`
-      : 'CHARACTER REGISTRY: Korean cast only, grounded realistic appearances.',
+      ? `ACTIVE CHARACTERS FOR THIS BEAT ONLY (Korean cast, exact ages, hair, outfits): ${input.characterRoster}`
+      : 'ACTIVE CHARACTERS FOR THIS BEAT: NONE REQUIRED (scenery, atmosphere, or object close-up focus unless beat demands a silhouette).',
   ]
     .filter(Boolean)
-    .join('\n');
+    .join(' | ');
 
   const models = ['llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
   for (const model of models) {
@@ -1497,8 +1502,8 @@ async function compileEnglishVisualPromptWithGroq(
           signal: AbortSignal.timeout(8500),
           body: JSON.stringify({
             model,
-            temperature: input.variationIndex > 0 ? 0.45 : 0.2,
-            max_tokens: 300,
+            temperature: input.variationIndex > 0 ? 0.65 : 0.25,
+            max_tokens: 340,
             messages: [
               { role: 'system', content: sys },
               { role: 'user', content: usr },
@@ -1510,10 +1515,11 @@ async function compileEnglishVisualPromptWithGroq(
       const data = (await res.json().catch(() => null)) as {
         choices?: Array<{ message?: { content?: string } }>;
       } | null;
+      const contentRaw = String(data?.choices?.[0]?.message?.content || '');
+      const thinkEnd = contentRaw.indexOf('</think>');
+      const afterThink = thinkEnd >= 0 ? contentRaw.slice(thinkEnd + 8) : contentRaw;
       const out = sanitizeVisualPromptTokens(
-        String(data?.choices?.[0]?.message?.content || '')
-          .replace(/<think>[\s\S]*?<\/think>/g, '')
-          .replace(/["'`]/g, ''),
+        afterThink.split('"').join(' ').split("'").join(' ').split('`').join(' '),
       );
       if (out.length >= 25) {
         return `${slotCameraRule} ${out}`;
@@ -1524,7 +1530,7 @@ async function compileEnglishVisualPromptWithGroq(
   }
 
   return sanitizeVisualPromptTokens(
-    `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${input.rawPrompt || 'dramatic Korean cinema still'}`,
+    `${slotCameraRule} ${input.actorPropBinding.bindingDirective} ${input.rawPrompt || 'dramatic Korean narrative scene'}`,
   );
 }
 
@@ -1629,6 +1635,7 @@ async function generateCutImageWithBfl(
     referenceImageBase64?: string;
     seed?: number;
     forceFreshStaging?: boolean;
+    isCharacterSheet?: boolean;
   } = {},
 ): Promise<BflGenerationResult> {
   const apiKey = getBflApiKey();
@@ -1692,7 +1699,9 @@ async function generateCutImageWithBfl(
 
     const endpointsToTry =
       candidateTier === 'PRO'
-        ? [resolveEndpointForTier('PRO'), BFL_PRO_LEGACY_ENDPOINT]
+        ? options.isCharacterSheet && rawRefB64
+          ? [resolveEndpointForTier('PRO'), BFL_PRO_LEGACY_ENDPOINT]
+          : [BFL_PRO_LEGACY_ENDPOINT, resolveEndpointForTier('PRO')]
         : [resolveEndpointForTier(candidateTier)];
 
     for (const endpoint of endpointsToTry) {
@@ -2053,6 +2062,7 @@ export async function POST(req: NextRequest) {
           referenceImageBase64: refB64,
           seed: sheetSeed,
           forceFreshStaging: sheetType === 'bodyBack' && Boolean(refB64),
+          isCharacterSheet: true,
         },
       );
       return NextResponse.json({
@@ -2079,9 +2089,12 @@ export async function POST(req: NextRequest) {
         body.resolution === '360p' ? '360p' : '720p';
       const rawPrompt = String(body.prompt || body.visualPrompt || '').trim();
       const beatText = String(bodyObj.beatText ?? '').trim();
+      const dialogueText = String(bodyObj.dialogue ?? '').trim();
       const actionDesc = String(bodyObj.actionDesc ?? '').trim();
       const expressionDesc = String(bodyObj.expressionDesc ?? '').trim();
       const cameraAngle = String(bodyObj.cameraAngle ?? '').trim();
+      const sfxText = String(bodyObj.sfx ?? '').trim();
+      const bgmMoodText = String(bodyObj.bgmMood ?? '').trim();
       const sceneContext = String(
         bodyObj.sceneContext ?? bodyObj.chapterTitle ?? '',
       ).trim();
@@ -2105,10 +2118,11 @@ export async function POST(req: NextRequest) {
             : 0;
       const variationIndex = regenNonce > 0 ? (regenNonce % 4) + 1 : 0;
 
-      const referenceImageBase64 =
+      const rawRefInput =
         typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
           : '';
+      const referenceImageBase64 = regenNonce > 0 ? '' : rawRefInput;
 
       if (!rawPrompt && !beatText) {
         return NextResponse.json(
@@ -2117,6 +2131,8 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const styleProfile = getStyleProfile(body.imageStyleId);
+
       // 1) 화자/행위자-소품 주체 바인딩 구조화
       const actorPropBinding = extractActorPropBindings(
         beatText,
@@ -2124,14 +2140,18 @@ export async function POST(req: NextRequest) {
         characterRoster,
       );
 
-      // 2) 영문 연출 프롬프트 컴파일 (주체·소품·카메라 다변화 반영)
+      // 2) 영문 연출 프롬프트 컴파일 (화풍·6대연출안·재생성 각도 전면 반영)
       const compiledPrompt = await compileEnglishVisualPromptWithGroq(
         {
           rawPrompt,
           beatText,
+          dialogue: dialogueText,
           actionDesc,
           expressionDesc,
           cameraAngle,
+          sfx: sfxText,
+          bgmMood: bgmMoodText,
+          styleAnchor: styleProfile.anchor,
           sceneContext,
           cutIndex,
           slotIndex,
@@ -2143,8 +2163,8 @@ export async function POST(req: NextRequest) {
       );
 
       const rosterAnchor = characterRoster
-        ? `STRICT CHARACTER REGISTRY (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${characterRoster}. `
-        : 'STRICT CAST LOCK (Korean cast only, grounded realistic appearance). ';
+        ? `ACTIVE CHARACTERS (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${characterRoster}. `
+        : 'ENVIRONMENT AND OBJECT FOCUS (Korean setting, grounded cinematic atmosphere, no unrequested portrait faces). ';
       const propAnchor = actorPropBinding.bindingDirective
         ? `${actorPropBinding.bindingDirective} `
         : '';
@@ -2160,7 +2180,6 @@ export async function POST(req: NextRequest) {
         hasPrevHash: Boolean(prevImageHash),
       });
 
-      // PRO/ULTRA/FLASH 모두 레퍼런스를 유지하되, 슬롯 1·2 또는 재생성 시에는 구도 복제 방지 지시어 활성화
       const forceFreshStaging = slotIndex > 0 || regenNonce > 0 || Boolean(prevImageHash);
 
       let generated = await generateCutImageWithBfl(
@@ -2173,6 +2192,7 @@ export async function POST(req: NextRequest) {
           referenceImageBase64,
           seed: activeSeed,
           forceFreshStaging,
+          isCharacterSheet: false,
         },
       );
 
