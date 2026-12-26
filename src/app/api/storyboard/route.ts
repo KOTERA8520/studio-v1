@@ -16,7 +16,7 @@ type CharacterSheetType = 'bodyFront' | 'bodyBack' | 'faceFront' | 'faceSide';
  */
 class SubrequestBudget {
   private used = 0;
-  constructor(private readonly maxSubrequests = 26) {}
+  constructor(private readonly maxSubrequests = 42) {}
 
   canConsume(count = 1): boolean {
     return this.used + count <= this.maxSubrequests;
@@ -431,7 +431,7 @@ interface ActorPropBinding {
 }
 
 const PROP_LEXICON: Array<{ ko: RegExp; en: string; koLabel: string }> = [
-  { ko: /(권총|총기|총|피스톨|리볼버|비비탄)/, en: 'a black semiautomatic handgun', koLabel: '총기' },
+  { ko: /(권총|총기|총|피스톨|리볼버)/, en: 'a black semiautomatic handgun', koLabel: '총기' },
   { ko: /(단검|식칼|칼날|나이프|칼)/, en: 'a metal blade knife', koLabel: '칼' },
   { ko: /(소총|샷건|장총)/, en: 'a tactical rifle', koLabel: '소총' },
   { ko: /(쇠파이프|몽둥이|배트)/, en: 'a heavy iron pipe', koLabel: '둔기' },
@@ -1308,7 +1308,6 @@ function buildBflPayload(input: {
     return {
       prompt,
       aspect_ratio: aspectRatio,
-      raw: false,
       safety_tolerance: 2,
       output_format: 'jpeg',
       ...(safeSeed ? { seed: safeSeed } : {}),
@@ -1790,7 +1789,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (normalizedAction === 'CUT_IMAGE') {
-      const budget = new SubrequestBudget(26);
+      const budget = new SubrequestBudget(42);
       const resolution: ImageResolution =
         body.resolution === '360p' ? '360p' : '720p';
       const rawPrompt = String(body.prompt || body.visualPrompt || '').trim();
@@ -1892,7 +1891,7 @@ export async function POST(req: NextRequest) {
         },
       );
 
-      let imageHash = await computeImageContentHash(generated.imageUrl, budget);
+      let imageHash = prevImageHash ? await computeImageContentHash(generated.imageUrl, budget) : await sha256Hex(generated.imageUrl);
 
       // 4) 이전 이미지와 해시 충돌 시: 시드 + 프롬프트 구도를 동시 변형해 재시도 (버짓 여유 확인)
       if (prevImageHash && imageHash === prevImageHash && budget.canConsume(6)) {
