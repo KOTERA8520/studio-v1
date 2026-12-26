@@ -1317,7 +1317,8 @@ export function StoryboardPanel({
     const directBeatMatches = characters.filter((ch) => matchesCharInText(ch, beatOnly));
     const contextCutMatches = characters.filter((ch) => matchesCharInText(ch, cutFullContext));
     const prevCutMatches = prevCutContext ? characters.filter((ch) => matchesCharInText(ch, prevCutContext)) : [];
-    const matchedChars =
+    const hasTwoPersonInteraction = ['마주', '찔러', '짓눌', '건네', '밀쳐', '잡아', '내려다', '노려', '대화', '맞서', '가로막', '손끝', '서로'].some((k) => beatOnly.includes(k));
+    let matchedChars =
       directBeatMatches.length > 0
         ? directBeatMatches
         : isMacroObjectOnlyBeat
@@ -1327,6 +1328,10 @@ export function StoryboardPanel({
             : prevCutMatches.length > 0
               ? prevCutMatches.slice(0, 1)
               : characters.slice(0, 1);
+    if (hasTwoPersonInteraction && matchedChars.length === 1 && characters.length >= 2) {
+      const counterpart = characters.find((ch) => ch.id !== matchedChars[0].id);
+      if (counterpart) matchedChars = [matchedChars[0], counterpart];
+    }
     const activeCharsForBeat = matchedChars.slice(0, 2);
     const characterRoster = activeCharsForBeat
       .map((ch) => {
