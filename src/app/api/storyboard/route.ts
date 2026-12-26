@@ -701,6 +701,43 @@ const PROP_LEXICON: Array<{ ko: RegExp; en: string; koLabel: string }> = [
   { ko: /(손전등|랜턴)/, en: 'a tactical flashlight', koLabel: '손전등' },
 ];
 
+function sanitizeModerationForBfl(enText: string): string {
+  const pairs: Array<[string, string]> = [
+    ['bleeding', 'dramatic'],
+    ['blood', 'crimson shadow'],
+    ['gore', 'dark shadow'],
+    ['artery', 'collar'],
+    ['carotid', 'neck'],
+    ['piercing', 'gripping'],
+    ['pierce', 'grip'],
+    ['stabbing', 'confronting'],
+    ['stab', 'grab'],
+    ['wound', 'bruise'],
+    ['laceration', 'shadow'],
+    ['slash', 'sweep'],
+    ['kill', 'defeat'],
+    ['murder', 'confrontation'],
+    ['corpse', 'fallen silhouette'],
+    ['groin', 'waist'],
+    ['abdomen', 'torso'],
+    ['ramming', 'pressing'],
+    ['shoving', 'facing'],
+    ['forcefully', 'tensely'],
+    ['violent', 'intense'],
+    ['violence', 'tension'],
+    ['gun', 'dark prop'],
+    ['knife', 'metallic prop'],
+    ['blade', 'metallic edge'],
+    ['foam', 'sweat'],
+    ['bloody', 'gritty'],
+  ];
+  let out = String(enText || '');
+  for (const [bad, safe] of pairs) {
+    out = out.split(bad).join(safe).split(bad.toUpperCase()).join(safe).split(bad[0].toUpperCase() + bad.slice(1)).join(safe);
+  }
+  return out;
+}
+
 function maskNonWeaponKoreanWords(text: string): string {
   const nonWeaponWords = ['머리칼', '칼라', '칼럼', '칼로리', '칼바람', '칼국수', '칼퇴', '칼슘', '칼같', '총액', '총량', '총수', '총합', '총리', '총회', '총괄'];
   let out = text;
@@ -1450,7 +1487,10 @@ const BEAT_SCENE_LEXICON: Array<{ keys: string[]; en: string }> = [
   { keys: ['문지기', '경비원', '가드', '보디가드'], en: 'formal bouncer guard standing by the entrance in a sharp black tuxedo suit and earpiece' },
   { keys: ['구두', '신발', '보도블록'], en: 'close-up of wet polished leather dress shoes stepping onto rain-soaked sidewalk pavement' },
   { keys: ['유리 파편', '파편', '깨진 유리'], en: 'flying shattered glass shards bursting through the air' },
-  { keys: ['붉은 실선', '피가', '피빛', '상처', '뺨'], en: 'thin bleeding laceration cut across the cheek with intense crimson fury' },
+  { keys: ['붉은 실선', '피가', '피빛', '상처', '뺨', '선혈'], en: 'dramatic crimson neon shadow and tense grimace across the face' },
+  { keys: ['관통', '경동맥', '목덜미', '넥타이핀', '부러졌'], en: 'tense close-quarters collar grab confrontation in dramatic shadow, gripping a silver tie pin' },
+  { keys: ['복부', '무릎', '꽂아', '신음'], en: 'dynamic cinematic martial arts grapple confrontation between two suited men in moody lighting' },
+  { keys: ['떠밀', '사정없이', '물러서'], en: 'dramatic push-back confrontation stance in dark hallway lighting' },
   { keys: ['정장', '수트', '양복'], en: 'tailored dark business suit and tie' },
   { keys: ['드레스', '원피스'], en: 'fitted elegant dress' },
   { keys: ['계단'], en: 'grand dimly lit luxury marble staircase with people ascending and descending' },
@@ -1527,7 +1567,8 @@ async function compileEnglishVisualPromptWithGroq(
   const sys = [
     'You are a senior film/webtoon storyboard director writing ONE dynamic mid-action visual prompt for BFL FLUX.',
     'Put the EXACT PHYSICAL ACTION, HAND GESTURE, INTERACTION, AND EMOTIONAL STORY MOMENT IN THE VERY FIRST SENTENCE (never generate a static standing pose looking at the camera lens).',
-    'When two characters interact (shoving something into a chest, pressing a chest, confronting face to face), explicitly assign contrasting ages/roles from ACTIVE CHARACTERS so they NEVER look like clones or twins.',
+    'When two characters interact, explicitly assign contrasting ages/roles from ACTIVE CHARACTERS so they NEVER look like clones or twins.',
+    'SAFETY RULE: Keep all action strictly PG-13 cinematic choreography (use grappling, collar grabbing, tense standoff, and crimson shadow lighting; never write blood, gore, artery, piercing, stabbing, wounds, or graphic harm).',
     'Faithfully follow the requested visual STYLE MODE (when it is webtoon, manhwa, oil painting, watercolor, or anime, describe stylized drawn/painted art and never mention camera lenses, film grain, or photography). Follow the KOREAN BEAT caption and ALL 6 direction fields.',
     'Convert the beat into ONE vivid literal English scene description (55 to 95 words).',
     'CRITICAL CHARACTER COUNT RULE: Only include characters explicitly mentioned in the beat. If the beat describes scenery, weather, city streets, buildings, neon lights, rain, puddles, drains, or objects, describe a completely uninhabited empty setting focusing 100 percent on environment, weather, lighting, and objects without describing any people.',
@@ -1591,7 +1632,7 @@ async function compileEnglishVisualPromptWithGroq(
         afterThink.split('"').join(' ').split("'").join(' ').split('`').join(' '),
       );
       if (out.length >= 25) {
-        return { prompt: `${slotCameraRule} ${out}`, compiler: 'groq' };
+        return { prompt: sanitizeModerationForBfl(`${slotCameraRule} ${out}`), compiler: 'groq' };
       }
     } catch {
       // try next model
@@ -1599,8 +1640,10 @@ async function compileEnglishVisualPromptWithGroq(
   }
 
   return {
-    prompt: sanitizeVisualPromptTokens(
-      `${slotCameraRule} ${sceneEnFallback || input.rawPrompt || 'dramatic Korean narrative scene'} ${rosterEnFallback ? `Characters: ${rosterEnFallback}.` : ''} ${input.actorPropBinding.bindingDirective}`,
+    prompt: sanitizeModerationForBfl(
+      sanitizeVisualPromptTokens(
+        `${slotCameraRule} ${sceneEnFallback || input.rawPrompt || 'dramatic Korean narrative scene'} ${rosterEnFallback ? `Characters: ${rosterEnFallback}.` : ''} ${input.actorPropBinding.bindingDirective}`,
+      ),
     ),
     compiler: 'offline_fallback',
   };
@@ -1708,6 +1751,7 @@ async function generateCutImageWithBfl(
     seed?: number;
     forceFreshStaging?: boolean;
     isCharacterSheet?: boolean;
+    moderationRetried?: boolean;
   } = {},
 ): Promise<BflGenerationResult> {
   const apiKey = getBflApiKey();
@@ -1918,6 +1962,15 @@ async function generateCutImageWithBfl(
       const isModerated =
         pollJson.status === 'Moderated' ||
         pollJson.status === 'Request Moderated';
+      if (isModerated && !options.moderationRetried && budget.canConsume(8)) {
+        const saferBase = sanitizeModerationForBfl(strippedCore);
+        const saferPrompt = isLandscapeSlot ? `[LANDSCAPE_16_9] ${saferBase}` : saferBase;
+        return await generateCutImageWithBfl(tier, resolution, saferPrompt, budget, {
+          ...options,
+          moderationRetried: true,
+          forceFreshStaging: true,
+        });
+      }
       throw new Error(
         isModerated
           ? `MODERATED_BLOCKED:${effectiveTier}:${pollJson.error || '모더레이션 차단'}`
