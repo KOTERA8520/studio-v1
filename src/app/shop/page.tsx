@@ -134,11 +134,19 @@ export default function PublishingShopPage() {
         if (idx > 0 && t.endsWith('장)')) return t.slice(0, idx).trim();
         return t.trim();
       };
+      const catOrder: Record<ShopItem['category'], number> = {
+        novel: 0,
+        novelVoice: 1,
+        webtoon: 2,
+        shortform: 3,
+      };
       copied.sort((a, b) => {
         const titleA = baseTitleOf(a.title);
         const titleB = baseTitleOf(b.title);
         const titleCmp = titleA.localeCompare(titleB, 'ko');
         if (titleCmp !== 0) return titleCmp;
+        const catDiff = (catOrder[a.category] ?? 9) - (catOrder[b.category] ?? 9);
+        if (catDiff !== 0) return catDiff;
         const chDiff = (Number(a.chapter_no) || 0) - (Number(b.chapter_no) || 0);
         if (chDiff !== 0) return chDiff;
         return String(b.created_at || '').localeCompare(String(a.created_at || ''));
