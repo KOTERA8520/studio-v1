@@ -805,9 +805,9 @@ const CAMERA_FRAMING_MATRIX: string[][] = [
 ];
 
 const SCENERY_ONLY_CAMERA_POOL: string[] = [
-  'Wide 24mm uninhabited architectural and weather scenery shot, empty street, pure environmental atmosphere, wet asphalt, neon light reflections, rain, and buildings',
-  'Low street-level 35mm uninhabited macro landscape shot capturing wet pavement reflections, storm drain water flow, and dark urban texture',
-  'Dramatic uninhabited exterior establishing wide shot focusing purely on architecture, weather mood, and cinematic night lighting',
+  'Extreme low-angle macro ground-level close-up looking straight down at wet black asphalt pavement, neon-lit rain puddles, and dark iron storm drain grate',
+  'Tight close-up detail shot angled downward at rain-soaked street surface, swirling rainwater into a storm drain, and colorful neon reflections',
+  'Still-life macro object close-up focusing exclusively on surface textures, raindrops, and dramatic lighting reflections',
 ];
 
 const REGEN_VARIATION_DIRECTIVES: string[] = [
@@ -2230,7 +2230,7 @@ export async function POST(req: NextRequest) {
       const englishRoster = translateCharacterRosterToEnglish(characterRoster);
       const rosterAnchor = englishRoster
         ? `ACTIVE CHARACTERS (Korean cast only, preserve exact genders, ages, hairstyles, outfits): ${englishRoster}. `
-        : 'UNINHABITED ENVIRONMENT AND OBJECT SCENE (Korean urban setting, empty atmospheric scenery, focus strictly on weather, architecture, lighting, and objects). ';
+        : 'STILL-LIFE MACRO OBJECT DETAIL SHOT (close-up surface texture, raindrops, puddles, reflections, and physical objects only). ';
       const propAnchor = actorPropBinding.bindingDirective
         ? `${actorPropBinding.bindingDirective} `
         : '';
