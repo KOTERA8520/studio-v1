@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import DaChatWidget from '@/components/DaChatWidget';
 
 interface ShopItem {
   id: string;
@@ -14,6 +15,7 @@ interface ShopItem {
   status: string;
   has_audio?: number | boolean;
   cover_image?: string;
+  view_count?: number;
   created_at: string;
 }
 
@@ -443,6 +445,159 @@ export default function PublishingShopPage() {
     }
   };
 
+  const recordItemView = (itemId: string) => {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === itemId ? { ...it, view_count: Number(it.view_count || 0) + 1 } : it,
+      ),
+    );
+    void fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ action: 'VIEW', itemId }),
+    }).catch(() => {});
+  };
+
+  const openItemDetail = (item: ShopItem) => {
+    setSelectedItem(item);
+    setUnlocked(null);
+    setNotice('');
+    recordItemView(item.id);
+  };
+
+  const curationSections = useMemo(() => {
+    const baseTitleOf = (t: string) => {
+      const idx = t.lastIndexOf(' (제');
+      if (idx > 0 && t.endsWith('장)')) return t.slice(0, idx).trim();
+      return t.trim();
+    };
+    const buildGroups = (source: ShopItem[], groupByCategory: boolean) => {
+      const map = new Map<string, { key: string; baseTitle: string; category: ShopItem['category']; items: ShopItem[]; latestAt: string; totalViews: number }>();
+      for (const it of source) {
+        const baseTitle = baseTitleOf(it.title);
+        const key = groupByCategory ? `${baseTitle}::${it.category}` : baseTitle;
+        const existing = map.get(key);
+        const v = Number(it.view_count || 0);
+        const dt = String(it.created_at || '');
+        if (!existing) {
+          map.set(key, { key, baseTitle, category: it.category, items: [it], latestAt: dt, totalViews: v });
+        } else {
+          existing.items.push(it);
+          existing.totalViews += v;
+          if (dt > existing.latestAt) existing.latestAt = dt;
+        }
+      }
+      const groups = Array.from(map.values());
+      for (const g of groups) {
+        g.items.sort((a, b) => (Number(a.chapter_no) || 0) - (Number(b.chapter_no) || 0));
+      }
+      return groups;
+    };
+
+    const newRaw = buildGroups(items, true).sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+    const seenTitles = new Set<string>();
+    const todayNew: typeof newRaw = [];
+    for (const g of newRaw) {
+      if (seenTitles.has(g.baseTitle)) continue;
+      seenTitles.add(g.baseTitle);
+      todayNew.push(g);
+      if (todayNew.length >= 6) break;
+    }
+
+    const monthlyHot = buildGroups(items, true)
+      .sort((a, b) => b.totalViews - a.totalViews || b.latestAt.localeCompare(a.latestAt))
+      .slice(0, 6);
+
+    const sleepVoice = buildGroups(
+      items.filter((it) => it.category === 'novel' && Boolean(it.has_audio)),
+      false,
+    )
+      .sort((a, b) => b.totalViews - a.totalViews || b.latestAt.localeCompare(a.latestAt))
+      .slice(0, 6);
+
+    const snackVisual = buildGroups(
+      items.filter((it) => it.category === 'shortform' || it.category === 'webtoon'),
+      true,
+    )
+      .sort((a, b) => b.totalViews - a.totalViews || b.latestAt.localeCompare(a.latestAt))
+      .slice(0, 6);
+
+    return { todayNew, monthlyHot, sleepVoice, snackVisual };
+  }, [items]);
+
+  const renderCurationSection = (
+    badge: string,
+    heading: string,
+    desc: string,
+    accentCls: string,
+    groups: typeof curationSections.todayNew,
+  ) => {
+    if (groups.length === 0) return null;
+    return (
+      <section className={`rounded-2xl border p-4 space-y-3 ${accentCls}`}>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <span className="inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+              {badge}
+            </span>
+            <h2 className="mt-1 text-base font-extrabold text-white">{heading}</h2>
+            <p className="text-[11px] text-slate-300">{desc}</p>
+          </div>
+        </div>
+        <div className="space-y-3">
+          {groups.map((g) => {
+            const meta = CATEGORY_META[g.category] || CATEGORY_META.novel;
+            return (
+              <div key={g.key} className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${meta.badgeCls}`}>
+                    {meta.label}
+                  </span>
+                  <span className="font-extrabold text-slate-100">《{g.baseTitle}》</span>
+                  <span className="text-[11px] text-slate-400">
+                    총 {g.items.length}화 · 조회 {g.totalViews.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex gap-3 overflow-x-auto pb-2">
+                  {g.items.map((it) => (
+                    <button
+                      key={`cur-${g.key}-${it.id}`}
+                      type="button"
+                      onClick={() => openItemDetail(it)}
+                      className={`shrink-0 w-36 overflow-hidden rounded-xl border text-left shadow transition hover:-translate-y-0.5 ${meta.panelCls}`}
+                    >
+                      <div className="relative aspect-[4/5] w-full p-2.5 flex flex-col justify-between overflow-hidden">
+                        {it.cover_image && (
+                          <>
+                            <img src={it.cover_image} alt={it.title} className="absolute inset-0 h-full w-full object-cover" />
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/45" />
+                          </>
+                        )}
+                        <div className="relative z-10 flex h-full flex-col justify-between">
+                          <span className="self-start rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            {it.is_completed ? '완결본' : `제${it.chapter_no}장`}
+                          </span>
+                          <div className="text-[11px] font-bold leading-snug text-white line-clamp-2">
+                            {it.title}
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-amber-200 font-semibold">
+                            <span>{it.price_ens.toLocaleString()}엔스</span>
+                            <span className="text-slate-200">👁 {Number(it.view_count || 0).toLocaleString()}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="sticky top-0 z-20 border-b border-slate-800 bg-[#121824]/95 px-4 py-3 backdrop-blur">
@@ -512,6 +667,71 @@ export default function PublishingShopPage() {
           </div>
         )}
 
+        {filterCat === 'latest' && (
+          <div className="space-y-4">
+            <section className="rounded-2xl border border-amber-400/50 bg-gradient-to-r from-[#1c150a] via-slate-900 to-[#0d1f1b] p-5 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <span className="inline-block rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+                    SPECIAL EXHIBITION · 정문 특별판매전
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-white">
+                    N스튜디오 출판 상점에 오신 것을 환영합니다
+                  </h2>
+                  <p className="text-xs text-slate-300">
+                    웹소설 · 보이스북 · 웹툰 · 숏폼 드라마까지, 지금 가장 뜨거운 창작물을 한자리에서 만나보세요.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <a
+                    href="https://goo.gl/forms/EtrQ7tyV5bN0BHnh1"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-xl bg-amber-500 px-4 py-2 font-extrabold text-slate-950 hover:bg-amber-400"
+                  >
+                    💎 엔스 충전
+                  </a>
+                  <a
+                    href="/"
+                    className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 px-4 py-2 font-bold text-emerald-200 hover:bg-emerald-900/70"
+                  >
+                    ✍️ 작가 스튜디오
+                  </a>
+                </div>
+              </div>
+            </section>
+
+            {renderCurationSection(
+              'NEW RELEASE',
+              '🔥 오늘의 신작 코너',
+              '가장 최근 연재가 올라온 단일 장르 시리즈만 순서대로 소개합니다.',
+              'border-emerald-700/50 bg-emerald-950/20',
+              curationSections.todayNew,
+            )}
+            {renderCurationSection(
+              'BEST VIEWED',
+              '👑 이달의 화제작 코너',
+              '조회수가 가장 높은 작품(장르별 단독 묶음)을 만나보세요.',
+              'border-amber-600/50 bg-amber-950/15',
+              curationSections.monthlyHot,
+            )}
+            {renderCurationSection(
+              'VOICEBOOK NIGHT',
+              '🌙 수면할 때 좋은 작품',
+              '귀로 편하게 듣는 TTS 보이스북 결합 웹소설 인기 시리즈입니다.',
+              'border-indigo-500/50 bg-indigo-950/20',
+              curationSections.sleepVoice,
+            )}
+            {renderCurationSection(
+              'SNACK TIME',
+              '⚡ 시간 떼우기 좋은 작품',
+              '가볍고 몰입감 넘치는 인기 숏폼 드라마 · 웹툰 모음입니다.',
+              'border-blue-600/50 bg-blue-950/20',
+              curationSections.snackVisual,
+            )}
+          </div>
+        )}
+
         {loading ? (
           <div className="py-16 text-center text-sm text-slate-400">작품 목록을 불러오는 중입니다...</div>
         ) : items.length === 0 ? (
@@ -528,17 +748,11 @@ export default function PublishingShopPage() {
                   key={item.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => {
-                    setSelectedItem(item);
-                    setUnlocked(null);
-                    setNotice('');
-                  }}
+                  onClick={() => openItemDetail(item)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedItem(item);
-                      setUnlocked(null);
-                      setNotice('');
+                      openItemDetail(item);
                     }
                   }}
                   className={`flex cursor-pointer flex-col overflow-hidden rounded-2xl border text-left shadow-lg transition hover:-translate-y-0.5 hover:shadow-2xl ${meta.panelCls}`}
@@ -580,7 +794,7 @@ export default function PublishingShopPage() {
                         {item.title}
                       </div>
                       <div className="flex items-center justify-between border-t border-white/20 pt-2 text-[11px] text-white/90">
-                        <span className="truncate">{item.author_name || '작가'}</span>
+                        <span className="truncate">{item.author_name || '작가'} · 👁 {Number(item.view_count || 0).toLocaleString()}</span>
                         <span className="font-mono font-extrabold text-amber-200">
                           {item.price_ens.toLocaleString()}엔스
                         </span>
@@ -1035,6 +1249,21 @@ export default function PublishingShopPage() {
           </div>
         </div>
       )}
+      <DaChatWidget
+        mode="SHOP"
+        daTitle={isChairman ? '협회장님' : loggedInEmail ? '독자님' : '손님'}
+        isChairman={isChairman}
+        driveConnected={Boolean(loggedInEmail)}
+        hasConfirmedChapter={false}
+        hasConfirmedVideo={false}
+        studioContext={{
+          activeStage: 'SHOP',
+          projectTitle: 'N스튜디오 출판 상점',
+          currentChapter: 0,
+          genre: '',
+          selectedTier: 'FLASH',
+        }}
+      />
     </div>
   );
 }
