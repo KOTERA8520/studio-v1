@@ -1299,19 +1299,27 @@ export function StoryboardPanel({
     if (isRegen) slotRegenCountRef.current[slotUniqueKey] = nextRegenNonce;
     const prevImageHash = isRegen ? slotHashRef.current[slotUniqueKey] || '' : '';
 
-    const slotLine = getCutSubtitleLines(cut)[slotIdx] || '';
+    const allCutLines = getCutSubtitleLines(cut);
+    const slotLine = allCutLines[slotIdx] || '';
     const beatOnly = slotLine.toLowerCase();
-    const isObjectOrSceneryOnly = ['구두', '신발', '빗물', '장대비', '네온', '도로', '하수구', '보도블록', '간판', '빌딩', '클럽 외관', '문', '시계', '전화기', '유리창', '복도'].some((k) => beatOnly.includes(k)) && !characters.some((ch) => {
+    const cutFullContext = `${allCutLines.join(' ')} ${cut.dialogue || ''} ${cut.actionDesc || ''} ${cut.visualPrompt || ''}`.toLowerCase();
+    const matchesCharInText = (ch: CharacterBibleItem, text: string) => {
       const full = ch.name.trim().toLowerCase();
-      return Boolean(full) && beatOnly.includes(full);
-    });
-    const matchedChars = isObjectOrSceneryOnly
-      ? []
-      : characters.filter((ch) => {
-          const full = ch.name.trim().toLowerCase();
-          const givenName = full.length >= 3 ? full.slice(1) : full;
-          return (full && beatOnly.includes(full)) || (givenName.length >= 2 && beatOnly.includes(givenName));
-        });
+      const givenName = full.length >= 3 ? full.slice(1) : full;
+      return (Boolean(full) && text.includes(full)) || (givenName.length >= 2 && text.includes(givenName));
+    };
+    const hasPersonCueInBeat = ['남자', '여자', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물'].some((k) => beatOnly.includes(k));
+    const hasSceneryOrObjectCue = ['구두', '신발', '빗물', '장대비', '네온', '도로', '하수구', '보도블록', '간판', '빌딩', '클럽 외관', '문', '시계', '전화기', '유리창', '복도'].some((k) => beatOnly.includes(k));
+    const directBeatMatches = characters.filter((ch) => matchesCharInText(ch, beatOnly));
+    const contextCutMatches = characters.filter((ch) => matchesCharInText(ch, cutFullContext));
+    const matchedChars =
+      directBeatMatches.length > 0
+        ? directBeatMatches
+        : hasSceneryOrObjectCue && !hasPersonCueInBeat
+          ? []
+          : hasPersonCueInBeat && contextCutMatches.length > 0
+            ? contextCutMatches.slice(0, 1)
+            : [];
     const activeCharsForBeat = matchedChars.slice(0, 2);
     const characterRoster = activeCharsForBeat
       .map((ch) => {
