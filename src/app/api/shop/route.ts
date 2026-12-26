@@ -439,8 +439,8 @@ export async function POST(req: NextRequest) {
         .prepare(
           `SELECT COUNT(*) AS total_rows,
                   COALESCE(SUM(LENGTH(data)), 0) AS total_bytes,
-                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN 1 ELSE 0 END) AS orphan_rows,
-                  COALESCE(SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN LENGTH(data) ELSE 0 END), 0) AS orphan_bytes
+                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items WHERE audio_base64 = 'CHUNKED') THEN 1 ELSE 0 END) AS orphan_rows,
+                  COALESCE(SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items WHERE audio_base64 = 'CHUNKED') THEN LENGTH(data) ELSE 0 END), 0) AS orphan_bytes
            FROM shop_audio_chunks`,
         )
         .first<{ total_rows: number; total_bytes: number; orphan_rows: number; orphan_bytes: number }>();
@@ -459,18 +459,21 @@ export async function POST(req: NextRequest) {
         .prepare(
           `SELECT COUNT(*) AS total_rows,
                   COALESCE(SUM(LENGTH(cover_image)), 0) AS total_bytes,
-                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN 1 ELSE 0 END) AS orphan_rows
+                  SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN 1 ELSE 0 END) AS orphan_rows,
+                  COALESCE(SUM(CASE WHEN item_id NOT IN (SELECT id FROM shop_items) THEN LENGTH(cover_image) ELSE 0 END), 0) AS orphan_bytes
            FROM shop_item_covers`,
         )
-        .first<{ total_rows: number; total_bytes: number; orphan_rows: number }>();
+        .first<{ total_rows: number; total_bytes: number; orphan_rows: number; orphan_bytes: number }>();
 
       const candStats = await db
         .prepare(
           `SELECT COUNT(*) AS total_rows,
-                  COALESCE(SUM(LENGTH(image_data)), 0) AS total_bytes
+                  COALESCE(SUM(LENGTH(image_data)), 0) AS total_bytes,
+                  SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM shop_items s WHERE s.author_email = shop_cover_candidates.author_email AND s.chapter_no = shop_cover_candidates.chapter_no AND (s.title = shop_cover_candidates.project_title OR s.title = shop_cover_candidates.project_title || ' (제' || shop_cover_candidates.chapter_no || '장)')) THEN 1 ELSE 0 END) AS orphan_rows,
+                  COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM shop_items s WHERE s.author_email = shop_cover_candidates.author_email AND s.chapter_no = shop_cover_candidates.chapter_no AND (s.title = shop_cover_candidates.project_title OR s.title = shop_cover_candidates.project_title || ' (제' || shop_cover_candidates.chapter_no || '장)')) THEN LENGTH(image_data) ELSE 0 END), 0) AS orphan_bytes
            FROM shop_cover_candidates`,
         )
-        .first<{ total_rows: number; total_bytes: number }>();
+        .first<{ total_rows: number; total_bytes: number; orphan_rows: number; orphan_bytes: number }>();
 
       const vaultCharStats = await db
         .prepare(
@@ -519,10 +522,13 @@ export async function POST(req: NextRequest) {
               totalRows: Number(coverStats?.total_rows || 0),
               totalBytes: Number(coverStats?.total_bytes || 0),
               orphanRows: Number(coverStats?.orphan_rows || 0),
+              orphanBytes: Number(coverStats?.orphan_bytes || 0),
             },
             coverCandidates: {
               totalRows: Number(candStats?.total_rows || 0),
               totalBytes: Number(candStats?.total_bytes || 0),
+              orphanRows: Number(candStats?.orphan_rows || 0),
+              orphanBytes: Number(candStats?.orphan_bytes || 0),
             },
             vault: {
               vaultCount: Number(vaultCharStats?.vault_count || 0),
@@ -552,7 +558,7 @@ export async function POST(req: NextRequest) {
       await ensureCoverTables(db);
 
       const dAudio = await db
-        .prepare(`DELETE FROM shop_audio_chunks WHERE item_id NOT IN (SELECT id FROM shop_items)`)
+        .prepare(`DELETE FROM shop_audio_chunks WHERE item_id NOT IN (SELECT id FROM shop_items WHERE audio_base64 = 'CHUNKED')`)
         .run();
       const dWebtoon = await db
         .prepare(`DELETE FROM shop_webtoon_cuts WHERE item_id NOT IN (SELECT id FROM shop_items)`)
@@ -784,6 +790,7 @@ export async function POST(req: NextRequest) {
             )
             .bind(cleanedSnapshot, id)
             .run();
+          await deleteShopAudioChunks(db, id);
           clearedCount += Number(res?.meta?.changes || 0);
         }
         return NextResponse.json({ success: true, itemIds, clearedCount, audioCleared: true });
