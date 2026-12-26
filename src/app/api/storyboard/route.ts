@@ -1344,18 +1344,40 @@ export async function POST(req: NextRequest) {
         characterRoster,
       });
 
+      const prevImageHash = String(bodyObj.prevImageHash ?? '').trim();
+      const baseSeed = cutSeed ?? (cutIndex * 1000 + slotIndex * 137 + 17);
       const slotRef = slotIndex === 0 ? referenceImageBase64 : '';
-      const slotSeed = cutSeed ? cutSeed + slotIndex * 104729 : undefined;
-      const imageUrl = await generateCutImageWithBfl(
+      const slotSeed = baseSeed + slotIndex * 104729;
+      const hashText = async (val: string) => {
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(val));
+        return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      };
+      let activeSeed = slotSeed;
+      let imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
         `[LANDSCAPE_16_9] ${compiledPrompt}`,
         body.imageStyleId,
         slotRef,
-        slotSeed,
+        activeSeed,
       );
+      let imageHash = await hashText(imageUrl);
+      if (prevImageHash && imageHash === prevImageHash) {
+        activeSeed = slotSeed + 7919;
+        imageUrl = await generateCutImageWithBfl(
+          tier,
+          resolution,
+          `[LANDSCAPE_16_9] ${compiledPrompt}, distinct camera angle and pose`,
+          body.imageStyleId,
+          '',
+          activeSeed,
+        );
+        imageHash = await hashText(imageUrl);
+      }
       return NextResponse.json({
         imageUrl,
+        seed: activeSeed,
+        imageHash,
         usedPrompt: compiledPrompt,
         tier,
         resolution,
