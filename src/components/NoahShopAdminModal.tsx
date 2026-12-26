@@ -50,6 +50,16 @@ function toIntKb(bytes: number): string {
   return `${Math.trunc(n / 1024).toLocaleString()}KB`;
 }
 
+interface AdminVaultRow {
+  authorEmail: string;
+  projectTitle: string;
+  updatedAt: string;
+  sheetCount: number;
+  chapterCount: number;
+  cutCount: number;
+  totalBytes: number;
+}
+
 interface NoahShopAdminModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -69,6 +79,67 @@ export default function NoahShopAdminModal({
   const [statsLoading, setStatsLoading] = useState(false);
   const [cleaningAll, setCleaningAll] = useState(false);
   const [d1Plan, setD1Plan] = useState<'FREE' | 'PAID'>('FREE');
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [vaultRows, setVaultRows] = useState<AdminVaultRow[]>([]);
+  const [vaultLoading, setVaultLoading] = useState(false);
+  const [vaultDeletingKey, setVaultDeletingKey] = useState('');
+
+  const loadVaultList = async () => {
+    setVaultLoading(true);
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'ADMIN_VAULT_LIST', passcode }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; vaults?: AdminVaultRow[]; error?: string };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '작업실 금고 목록 조회 실패');
+        return;
+      }
+      setVaultRows(Array.isArray(json.vaults) ? json.vaults : []);
+    } catch {
+      setNotice('작업실 금고 조회 중 통신 오류가 발생했습니다.');
+    } finally {
+      setVaultLoading(false);
+    }
+  };
+
+  const handleDeleteVault = async (row: AdminVaultRow) => {
+    if (
+      !window.confirm(
+        `《${row.projectTitle}》(${row.authorEmail}) 작업실 금고를 비우시겠습니까?\n(작업실 컷 ${row.cutCount}컷 · 캐릭터 시트 ${row.sheetCount}장 · ${toIntKb(row.totalBytes)} 삭제되며, 이미 출판 상점에 등록된 상품에는 영향이 없습니다)`,
+      )
+    ) {
+      return;
+    }
+    const rowKey = `${row.authorEmail}::${row.projectTitle}`;
+    setVaultDeletingKey(rowKey);
+    setNotice('');
+    try {
+      const res = await fetch('/api/shop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'ADMIN_VAULT_DELETE',
+          authorEmail: row.authorEmail,
+          projectTitle: row.projectTitle,
+          passcode,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '작업실 금고 비우기 실패');
+        return;
+      }
+      setNotice(`✓ 《${row.projectTitle}》 작업실 금고(${toIntKb(row.totalBytes)}) 비우기 완료`);
+      await Promise.all([loadVaultList(), loadStorageStats()]);
+    } finally {
+      setVaultDeletingKey('');
+    }
+  };
 
   const loadStorageStats = async () => {
     setStatsLoading(true);
@@ -428,6 +499,21 @@ export default function NoahShopAdminModal({
               >
                 🗑️ 임시·차단 전체 삭제 ({storageStats?.hiddenItems || 0})
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextOpen = !vaultOpen;
+                  setVaultOpen(nextOpen);
+                  if (nextOpen) void loadVaultList();
+                }}
+                className={`rounded border px-2.5 py-1 font-bold transition ${
+                  vaultOpen
+                    ? 'border-emerald-400 bg-emerald-600 text-white'
+                    : 'border-emerald-600/70 bg-emerald-950 text-emerald-200 hover:bg-emerald-900'
+                }`}
+              >
+                📂 작업실 금고 상세 ({storageStats ? `${Math.trunc(((storageStats.vault?.totalBytes || 0) * 100) / (d1Plan === 'FREE' ? 500 * 1024 * 1024 : 10 * 1024 * 1024 * 1024))}%` : '조회'}) {vaultOpen ? '▲' : '▼'}
+              </button>
             </div>
           </div>
           {storageStats && (() => {
@@ -534,6 +620,70 @@ export default function NoahShopAdminModal({
               </div>
             );
           })()}
+          {vaultOpen && (
+            <div className="mt-2 space-y-2 rounded-lg border border-emerald-700/60 bg-slate-900/90 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-emerald-300">
+                  📂 작업실 금고 프로젝트별 점유 현황 (용량 큰 순 · 총 {vaultRows.length}건)
+                </span>
+                <button
+                  type="button"
+                  disabled={vaultLoading}
+                  onClick={() => void loadVaultList()}
+                  className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {vaultLoading ? '조회 중...' : '목록 새로고침'}
+                </button>
+              </div>
+              {vaultLoading ? (
+                <div className="py-4 text-center text-slate-400">금고 목록을 불러오는 중입니다...</div>
+              ) : vaultRows.length === 0 ? (
+                <div className="py-4 text-center text-slate-400">저장된 작업실 금고 데이터가 없습니다.</div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto rounded border border-slate-800">
+                  <table className="w-full border-collapse text-left text-[11px]">
+                    <thead className="sticky top-0 bg-slate-950 text-slate-300">
+                      <tr>
+                        <th className="border-b border-slate-800 px-2 py-1.5">작성자</th>
+                        <th className="border-b border-slate-800 px-2 py-1.5">프로젝트명</th>
+                        <th className="border-b border-slate-800 px-2 py-1.5 text-right">장수</th>
+                        <th className="border-b border-slate-800 px-2 py-1.5 text-right">웹툰 컷</th>
+                        <th className="border-b border-slate-800 px-2 py-1.5 text-right">캐릭터 시트</th>
+                        <th className="border-b border-slate-800 px-2 py-1.5 text-right">용량</th>
+                        <th className="border-b border-slate-800 px-2 py-1.5 text-center">관리</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {vaultRows.map((row) => {
+                        const rowKey = `${row.authorEmail}::${row.projectTitle}`;
+                        const isDeleting = vaultDeletingKey === rowKey;
+                        return (
+                          <tr key={rowKey} className="border-b border-slate-800/70 hover:bg-slate-950/60">
+                            <td className="max-w-[160px] truncate px-2 py-1.5 text-slate-300" title={row.authorEmail}>{row.authorEmail}</td>
+                            <td className="max-w-[180px] truncate px-2 py-1.5 font-bold text-white" title={row.projectTitle}>{row.projectTitle}</td>
+                            <td className="px-2 py-1.5 text-right font-mono text-slate-300">{row.chapterCount}장</td>
+                            <td className="px-2 py-1.5 text-right font-mono text-sky-300">{row.cutCount}컷</td>
+                            <td className="px-2 py-1.5 text-right font-mono text-indigo-300">{row.sheetCount}장</td>
+                            <td className="px-2 py-1.5 text-right font-mono font-bold text-amber-200">{toIntKb(row.totalBytes)}</td>
+                            <td className="px-2 py-1.5 text-center">
+                              <button
+                                type="button"
+                                disabled={Boolean(vaultDeletingKey)}
+                                onClick={() => void handleDeleteVault(row)}
+                                className="rounded border border-rose-700 bg-rose-950 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-900 disabled:opacity-40"
+                              >
+                                {isDeleting ? '삭제중' : '금고 비우기'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {notice && <div className="text-xs font-semibold text-emerald-300">{notice}</div>}
