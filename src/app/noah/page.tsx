@@ -502,6 +502,11 @@ export default function NoahCommandCenterPage() {
   const [isShopAdminOpen, setIsShopAdminOpen] = useState(false);
   const [isCreditMenuOpen, setIsCreditMenuOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [moderationModal, setModerationModal] = useState<{
+    error: string;
+    tier: string;
+    options: Array<{ id: string; label: string; targetTier?: string; sanitizePrompt?: boolean; requiresConsent?: boolean; action?: string }>;
+  } | null>(null);
 
   const [isAddingAssistant, setIsAddingAssistant] = useState(false);
   const [newAssistantName, setNewAssistantName] = useState('');
@@ -2095,6 +2100,46 @@ export default function NoahCommandCenterPage() {
         onClose={() => setIsShopAdminOpen(false)}
         passcode={passcode}
       />
+      {moderationModal && (
+        <div className="fixed inset-0 z-[90] bg-black/75 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-slate-950 border border-amber-500/70 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-amber-400">⚠️ 모더레이션 차단 확인 ({moderationModal.tier})</div>
+              <p className="text-xs text-slate-200 leading-relaxed">{moderationModal.error}</p>
+            </div>
+            <div className="space-y-2">
+              {moderationModal.options.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    if (opt.id === 'RETRY_FLASH_SANITIZED') {
+                      setInputMessage((prev) =>
+                        prev
+                          .replace(/\b(gun|pistol|handgun|rifle|points at|aims at|draws)\b/gi, 'dark metallic object')
+                          .replace(/(권총|총기|피스톨|리볼버|겨누)/g, '어두운 금속 물체')
+                      );
+                      setEngineMode('pro');
+                    } else if (opt.id === 'PROMOTE_PRO') {
+                      setEngineMode('ultra');
+                    }
+                    setModerationModal(null);
+                  }}
+                  className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold text-left transition border ${
+                    opt.id === 'RETRY_FLASH_SANITIZED'
+                      ? 'bg-emerald-950 hover:bg-emerald-900 text-emerald-200 border-emerald-500/60'
+                      : opt.id === 'PROMOTE_PRO'
+                      ? 'bg-amber-950 hover:bg-amber-900 text-amber-200 border-amber-500/60'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
