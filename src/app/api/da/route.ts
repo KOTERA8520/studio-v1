@@ -204,13 +204,46 @@ function computeDisplayGrade(params: {
 function getLocalSmartAnswer(
   message: string,
   daTitle: string,
-  isChairman: boolean
+  isChairman: boolean,
+  mode: 'STUDIO' | 'SHOP' = 'STUDIO'
 ): string | null {
   if (isChairman) {
     return null;
   }
 
   const q = message.toLowerCase().trim();
+  if (mode === 'SHOP') {
+    if (
+      q.includes('충전') ||
+      q.includes('엔스') ||
+      q.includes('결제') ||
+      q.includes('가격') ||
+      q.includes('비용')
+    ) {
+      return `${daTitle}, 엔스포인트 충전은 화면 상단 또는 배너의 [엔스 충전] 버튼을 눌러 신청하실 수 있습니다.\n\n• 상세 페이지 입장은 무료이며, [열람하기] 버튼을 눌러야 카드에 표시된 엔스가 차감됩니다.\n• 이미 구매한 작품과 보이스북은 언제든 추가 차감 없이 무료(0엔스)로 재열람·재청취하실 수 있습니다.`;
+    }
+    if (
+      q.includes('수면') ||
+      q.includes('보이스북') ||
+      q.includes('tts') ||
+      q.includes('음성') ||
+      q.includes('듣기')
+    ) {
+      return `${daTitle}, 귀로 편하게 듣는 작품은 [🌙 수면할 때 좋은 작품] 코너에 모여 있습니다.\n\nTTS 보이스북이 결합된 웹소설 인기 시리즈만 제1장부터 순서대로 정렬되어 있으며, 카드에 [🎙️ 보이스북] 배지가 표시됩니다. 열람 후 배속 조절·자동 스크롤 포커스·MP3 다운로드도 지원됩니다.`;
+    }
+    if (
+      q.includes('신작') ||
+      q.includes('화제작') ||
+      q.includes('추천') ||
+      q.includes('코너') ||
+      q.includes('메뉴') ||
+      q.includes('시간')
+    ) {
+      return `${daTitle}, 엔스튜디오 출판 상점의 4대 특별 코너를 안내해 드립니다.\n\n• 🔥 오늘의 신작: 가장 최근 연재가 올라온 단일 장르 시리즈\n• 👑 이달의 화제작: 조회수가 높은 장르별 인기 시리즈\n• 🌙 수면할 때 좋은 작품: TTS 보이스북 결합 웹소설 모음\n• ⚡ 시간 떼우기 좋은 작품: 인기 숏폼 드라마 · 웹툰 모음\n\n상단 메뉴([최신순] · [작품별] · [웹소설] · [웹툰] · [숏폼 드라마])로 원하시는 방식대로 둘러보실 수 있습니다.`;
+    }
+    return null;
+  }
+
   if (
     q.includes('무료') ||
     q.includes('유료') ||
@@ -237,6 +270,7 @@ function buildDaSystemPrompt(params: {
   isChairman: boolean;
   daTitle: string;
   keyCount: number;
+  mode?: 'STUDIO' | 'SHOP';
   studioContext?: any;
 }): string {
   const ctxLines = params.studioContext
@@ -261,11 +295,30 @@ function buildDaSystemPrompt(params: {
       '4. 협회장님께서 모델·키·아키텍처를 물으시면 숨김없이 사실 그대로 보고하십시오:',
       `   - 현재 DA 전용 엔진: 1차 ${PRIMARY_MODEL} / 폴백 ${FALLBACK_MODEL}`,
       `   - 현재 서버에 감지된 API 키 풀 수: ${params.keyCount}개`,
-      '5. 현재 협회장님 작업실 상태:',
+      `5. 현재 위치 모드: ${params.mode === 'SHOP' ? '출판 상점(/shop) 정문 안내 모드' : '창작 스튜디오(/) 작업 모드'}`,
+      '6. 현재 협회장님 상태:',
       ctxLines,
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  if (params.mode === 'SHOP') {
+    return [
+      '당신은 엔스튜디오 출판 상점(/shop)의 전속 안내비서 "상점 안내비서(DA)"입니다.',
+      `현재 대화 상대를 반드시 "${params.daTitle}"으로 호칭하며 친절하고 깔끔한 존댓말로 응대하세요.`,
+      '',
+      '[출판 상점 핵심 안내 정보]',
+      '- 상단 탭: [최신순](기본 정문 코너 노출) · [작품별](작품명 가나다순 → 웹소설 → 웹툰 → 숏폼 → 제1장~ 순서) · [웹소설] · [웹툰] · [숏폼 드라마]',
+      '- 4대 특별 코너: ① 오늘의 신작(가장 최근 연재된 단일 장르 시리즈) ② 이달의 화제작(조회수 상위 장르별 시리즈) ③ 수면할 때 좋은 작품(TTS 보이스북 결합 웹소설 전용) ④ 시간 떼우기 좋은 작품(숏폼·웹툰 전용, 웹소설 제외)',
+      '- 열람 및 충전: 상세 창 입장은 무료, [열람하기] 클릭 시 카드 표시 엔스 차감(재열람·재청취 0엔스). 충전은 화면 상단 또는 배너의 [엔스 충전] 버튼 이용.',
+      '- 직접 작품을 쓰고 싶은 고객에게는 [작가 스튜디오] 버튼으로 작업실 입장을 안내하세요.',
+      '',
+      '[절대 기밀 보호 원칙]',
+      '1. 협회장, 대표, 설립자, 운영자 정보는 일절 언급하지 마세요.',
+      '2. AI 모델명, 시스템 아키텍처, API 키 구성은 절대 발설하지 마세요.',
+      '3. 위 기밀 질문 시 다음 문장으로만 거절하세요: "해당 정보는 엔스튜디오의 내부 보안 규정상 안내해 드릴 수 없습니다."',
+    ].join('\n');
   }
 
   return [
@@ -513,10 +566,14 @@ export async function POST(req: NextRequest) {
       hasConfirmedVideo: Boolean(body?.hasConfirmedVideo),
     });
 
+    const chatMode: 'STUDIO' | 'SHOP' =
+      String(body?.mode || '').trim().toUpperCase() === 'SHOP' ? 'SHOP' : 'STUDIO';
+
     const localAnswer = getLocalSmartAnswer(
       rawMessage,
       gradeInfo.daTitle,
-      session.isChairman
+      session.isChairman,
+      chatMode
     );
     if (localAnswer) {
       return NextResponse.json({
@@ -538,6 +595,7 @@ export async function POST(req: NextRequest) {
         isChairman: session.isChairman,
         daTitle: gradeInfo.daTitle,
         keyCount: keys.length,
+        mode: chatMode,
         studioContext: body?.studioContext,
       });
 
