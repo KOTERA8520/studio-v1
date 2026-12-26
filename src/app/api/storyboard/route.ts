@@ -563,12 +563,12 @@ const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
     },
   },
   {
-    match: /graphic.?novel|ink|noir|hardboiled|shadow/i,
+    match: /graphic.?novel|ink|noir|hardboiled|shadow|느와르|웹툰|만화|webtoon|manhwa/i,
     profile: {
-      anchor: 'Korean noir webtoon single-frame digital illustration, full-bleed dark cinematic artwork',
+      anchor: 'Stylized Korean noir manhwa webtoon digital ink illustration, hand-drawn comic artwork',
       tokens:
-        'authentic Korean noir webtoon illustration, bold black ink outlines, heavy chiaroscuro shadows, rich dark moody palette with subtle neon rim accents, full-bleed edge-to-edge painted background matching the exact scene, single unified composition, not a photograph, not white background, not comic page grid',
-      lighting: 'dramatic moody noir directional lighting with deep inked shadows and strong atmospheric contrast',
+        'stylized Korean noir webtoon manhwa digital painting, hand-drawn crisp black ink lineart, dramatic cel-shaded black shadow blocks, gritty dark rainy city mood, painted cyan and crimson rim highlights, full-bleed dark edge-to-edge painted illustration',
+      lighting: 'dramatic high-contrast inked chiaroscuro cel-shading with deep solid black shadow shapes',
     },
   },
   {
@@ -693,20 +693,29 @@ interface ActorPropBinding {
 }
 
 const PROP_LEXICON: Array<{ ko: RegExp; en: string; koLabel: string }> = [
-  { ko: /(권총|총기|총|피스톨|리볼버)/, en: 'a dark metallic object', koLabel: '총기' },
-  { ko: /(단검|식칼|칼날|나이프|칼)/, en: 'a metal blade knife', koLabel: '칼' },
+  { ko: /(권총|총기|피스톨|리볼버)/, en: 'a dark metallic object', koLabel: '총기' },
+  { ko: /(단검|식칼|과도|회칼|부엌칼|나이프|칼날|칼끝|칼자루|칼집|칼을|칼이|칼로)/, en: 'a metal blade knife', koLabel: '칼' },
   { ko: /(소총|샷건|장총)/, en: 'a tactical rifle', koLabel: '소총' },
   { ko: /(쇠파이프|몽둥이|배트)/, en: 'a heavy iron pipe', koLabel: '둔기' },
   { ko: /(서류봉투|봉투|문서)/, en: 'a paper document envelope', koLabel: '서류' },
   { ko: /(손전등|랜턴)/, en: 'a tactical flashlight', koLabel: '손전등' },
 ];
 
+function maskNonWeaponKoreanWords(text: string): string {
+  const nonWeaponWords = ['머리칼', '칼라', '칼럼', '칼로리', '칼바람', '칼국수', '칼퇴', '칼슘', '칼같', '총액', '총량', '총수', '총합', '총리', '총회', '총괄'];
+  let out = text;
+  for (const w of nonWeaponWords) {
+    out = out.split(w).join(' ');
+  }
+  return out;
+}
+
 function extractActorPropBindings(
   beatText: string,
   actionDesc: string,
   characterRoster: string,
 ): ActorPropBinding {
-  const combinedKo = `${beatText} ${actionDesc}`.trim();
+  const combinedKo = maskNonWeaponKoreanWords(`${beatText} ${actionDesc}`.trim());
   const matchedProp = PROP_LEXICON.find((p) => p.ko.test(combinedKo));
 
   // 한국어 주격 조사(이/가/은/는) 앞 행위자 추출
@@ -810,22 +819,24 @@ function getSlotCameraDirective(
   slotIndex: number,
   beatText: string,
   variationIndex: number,
+  isPhotoStyle = false,
 ): string {
   const safeSlot = Math.max(0, Math.min(2, slotIndex));
   const pool = CAMERA_FRAMING_MATRIX[safeSlot];
-  // 컷 번호(특히 5열), 슬롯, 재생성 변형 인덱스를 소수 조합으로 분산
   const idx =
     Math.abs(cutIndex * 3 + safeSlot * 5 + variationIndex * 7) % pool.length;
+  const maskedBeat = maskNonWeaponKoreanWords(beatText);
   const mentionsObjectOnly =
-    /(단검|칼|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝|권총|비비탄)/.test(
-      beatText,
+    /(단검|식칼|칼날|촛불|불꽃|부적|금고|문|자물쇠|잔|샴페인|시계|손|핏자국|구멍|궤짝|권총|비비탄|구두)/.test(
+      maskedBeat,
     );
 
-  const singleFrameCue =
-    'Single continuous full-bleed 16:9 widescreen cinema frame filling the entire canvas edge-to-edge as one unified photograph.';
+  const singleFrameCue = isPhotoStyle
+    ? 'Single continuous full-bleed 16:9 widescreen cinema frame filling the entire canvas edge-to-edge.'
+    : 'Single continuous full-bleed 16:9 widescreen illustrated digital artwork filling the entire canvas edge-to-edge.';
 
   if (safeSlot === 1 && mentionsObjectOnly && variationIndex % 2 === 1) {
-    return `${singleFrameCue} CAMERA: Extreme tight 85mm macro close-up insert focusing on the key object and hands in action, shallow depth of field, cinematic framing.`;
+    return `${singleFrameCue} CAMERA: Tight close-up detail insert shot focusing on the key object in action, dramatic composition.`;
   }
 
   const extraVar =
@@ -1444,11 +1455,13 @@ async function compileEnglishVisualPromptWithGroq(
   budget: SubrequestBudget,
 ): Promise<string> {
   const groqKey = getGroqApiKey();
+  const isPhotoStyle = /35mm|cinema|film|movie|real|photo/i.test(String(input.styleAnchor || ''));
   const slotCameraRule = getSlotCameraDirective(
     input.cutIndex,
     input.slotIndex,
     `${input.beatText} ${input.actionDesc}`,
     input.variationIndex,
+    isPhotoStyle,
   );
   const combined = `${input.beatText} ${input.dialogue || ''} ${input.actionDesc} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
   if (!groqKey || !/[가-힣]/.test(combined) || !budget.canConsume(1)) {
@@ -1460,7 +1473,7 @@ async function compileEnglishVisualPromptWithGroq(
 
   const sys = [
     'You are a senior storyboard director writing ONE single-frame English visual prompt for BFL FLUX.',
-    'Faithfully follow the requested visual STYLE MODE, the KOREAN BEAT caption, and ALL 6 direction fields (dialogue, action, expression, camera angle, SFX, BGM mood).',
+    'Faithfully follow the requested visual STYLE MODE (when it is webtoon, manhwa, oil painting, watercolor, or anime, describe stylized drawn/painted art and never mention camera lenses, film grain, or photography). Follow the KOREAN BEAT caption and ALL 6 direction fields.',
     'Convert the beat into ONE vivid literal English scene description (55 to 95 words).',
     'CRITICAL CHARACTER COUNT RULE: Only include characters explicitly mentioned in the beat. If the beat describes ONLY scenery, weather, city streets, buildings, neon lights, rain, or close-up objects (such as wet shoes on pavement), describe ZERO standing full-body faces and focus 100 percent on that environment or object.',
     'CRITICAL NO-HALLUCINATED-WEAPON RULE: Never draw knives, guns, or weapons unless explicitly present in the Korean beat caption itself. Do not invent weapons for dramatic tension.',
