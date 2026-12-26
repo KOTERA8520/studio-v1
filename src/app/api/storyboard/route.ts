@@ -1344,9 +1344,17 @@ export async function POST(req: NextRequest) {
         characterRoster,
       });
 
+      const rosterAnchor = characterRoster
+        ? `CHARACTER REGISTRY LOCK (keep exact genders, ages, hair, outfits): ${characterRoster}. `
+        : '';
+      const beatAnchor = beatText
+        ? `SCENE BEAT: ${beatText.replace(/[가-힣]+/g, ' ').replace(/\s+/g, ' ').trim()}. `
+        : '';
+      const lockedPrompt = `${rosterAnchor}${beatAnchor}${compiledPrompt}`;
       const prevImageHash = String(bodyObj.prevImageHash ?? '').trim();
-      const baseSeed = cutSeed ?? (cutIndex * 1000 + slotIndex * 137 + 17);
-      const slotRef = slotIndex === 0 ? referenceImageBase64 : '';
+      const tierOffset = tier === 'PRO' ? 31337 : tier === 'ULTRA' ? 91999 : 0;
+      const baseSeed = (cutSeed ?? (cutIndex * 1000 + slotIndex * 137 + 17)) + tierOffset;
+      const slotRef = tier === 'FLASH' ? (slotIndex === 0 ? referenceImageBase64 : '') : referenceImageBase64;
       const slotSeed = baseSeed + slotIndex * 104729;
       const hashText = async (val: string) => {
         const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(val));
@@ -1356,7 +1364,7 @@ export async function POST(req: NextRequest) {
       let imageUrl = await generateCutImageWithBfl(
         tier,
         resolution,
-        `[LANDSCAPE_16_9] ${compiledPrompt}`,
+        `[LANDSCAPE_16_9] ${lockedPrompt}`,
         body.imageStyleId,
         slotRef,
         activeSeed,
@@ -1367,9 +1375,9 @@ export async function POST(req: NextRequest) {
         imageUrl = await generateCutImageWithBfl(
           tier,
           resolution,
-          `[LANDSCAPE_16_9] ${compiledPrompt}, distinct camera angle and pose`,
+          `[LANDSCAPE_16_9] ${lockedPrompt}, distinct camera angle and pose`,
           body.imageStyleId,
-          '',
+          slotRef,
           activeSeed,
         );
         imageHash = await hashText(imageUrl);
