@@ -13,6 +13,8 @@ import {
 export const runtime = 'edge';
 
 const VIDEO_MODEL_ID = 'gemini-omni-1.2-flash';
+const DEFAULT_OMNI_ENDPOINT =
+  'https://generativelanguage.googleapis.com/v1beta/interactions';
 
 type VideoTierKey = 'flash' | 'pro' | 'ultra';
 
@@ -27,18 +29,20 @@ export interface VideoAdapterRequest {
   model: string;
   prompt: string;
   referenceImageUrl?: string;
+  previousInteractionId?: string;
   tier: VideoTierKey;
   resolution: '360p' | '720p';
   duration: number;
-  includeAudio: true;
   receiptKey: string;
 }
 
 export interface VideoAdapterResult {
+  httpStatus: number;
   jobId: string;
-  status: 'QUEUED' | 'PROCESSING' | 'COMPLETED';
+  status: 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'UNKNOWN';
   videoUrl: string;
-  raw?: Record<string, unknown>;
+  responseKeys: string[];
+  raw: Record<string, unknown>;
 }
 
 const VIDEO_TIER_SPECS: Record<VideoTierKey, VideoTierSpec> = {
@@ -47,25 +51,96 @@ const VIDEO_TIER_SPECS: Record<VideoTierKey, VideoTierSpec> = {
   ultra: { tier: 'ultra', resolution: '720p', defaultDuration: 15, costEns: 3000 },
 };
 
-function getOmniAdapterConfig(req: NextRequest): { endpoint: string; apiKey: string } {
-  const endpoint = String(readBindingOrEnv(req, 'GEMINI_OMNI_API_URL') || '').trim();
+function getOmniAdapterConfig(req: NextRequest): {
+  endpoint: string;
+  apiKey: string;
+  liveEnabled: boolean;
+} {
+  const customEndpoint = String(readBindingOrEnv(req, 'GEMINI_OMNI_API_URL') || '').trim();
+  const endpoint = customEndpoint || DEFAULT_OMNI_ENDPOINT;
   const apiKey = String(
     readBindingOrEnv(req, 'GOOGLE_VIDEO_API_KEY') ||
       readBindingOrEnv(req, 'GEMINI_API_KEY') ||
       '',
   ).trim();
-  return { endpoint, apiKey };
+  const liveFlag = String(readBindingOrEnv(req, 'VIDEO_LIVE_ENABLED') || '')
+    .trim()
+    .toLowerCase();
+  const liveEnabled = liveFlag === 'true' || liveFlag === '1';
+  return { endpoint, apiKey, liveEnabled };
+}
+
+function collectNestedKeys(obj: unknown, prefix = '', depth = 0): string[] {
+  if (!obj || typeof obj !== 'object' || depth > 3) return [];
+  const out: string[] = [];
+  if (Array.isArray(obj)) {
+    if (obj.length > 0) {
+      out.push(...collectNestedKeys(obj[0], `${prefix}[0]`, depth + 1));
+    }
+    return out;
+  }
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    out.push(path);
+    if (v && typeof v === 'object') {
+      out.push(...collectNestedKeys(v, path, depth + 1));
+    }
+  }
+  return Array.from(new Set(out)).slice(0, 80);
+}
+
+function extractVideoUrlDefensive(json: Record<string, unknown>): string {
+  const direct =
+    json.videoUrl || json.video_url || json.uri || json.url || json.file_uri;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+
+  const outputs = json.outputs;
+  if (Array.isArray(outputs)) {
+    for (const item of outputs) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const cand =
+        rec.videoUrl || rec.video_url || rec.uri || rec.url || rec.file_uri;
+      if (typeof cand === 'string' && cand.trim()) return cand.trim();
+      const content = rec.content;
+      if (Array.isArray(content)) {
+        for (const c of content) {
+          if (!c || typeof c !== 'object') continue;
+          const cr = c as Record<string, unknown>;
+          const nested = cr.uri || cr.url || cr.file_uri || cr.video_url;
+          if (typeof nested === 'string' && nested.trim()) return nested.trim();
+        }
+      }
+    }
+  }
+  return '';
 }
 
 /**
  * gemini-omni-1.2-flash 호출 인터페이스 어댑터
- * - 공식 REST 엔드포인트·응답 스키마 확정 시 본 함수 내부 매핑만 교체하면 즉시 라이브 전환
- * - audio 강제 비활성/무음 옵션 금지 (기본 오디오 유지)
+ * - 기본 엔드포인트: POST https://generativelanguage.googleapis.com/v1beta/interactions
+ * - audio 강제 비활성/무음 옵션 사용 금지 (기본 내장 오디오 유지)
+ * - PROBE 응답 원문 키 구조 확인 후 본 함수 내부 요청/응답 매핑 최종 고정
  */
 async function invokeGeminiOmniVideoAdapter(
   input: VideoAdapterRequest,
   config: { endpoint: string; apiKey: string },
 ): Promise<VideoAdapterResult> {
+  const requestBody: Record<string, unknown> = {
+    model: input.model,
+    input: input.referenceImageUrl
+      ? [
+          { type: 'text', text: input.prompt },
+          { type: 'image', uri: input.referenceImageUrl },
+        ]
+      : input.prompt,
+    resolution: input.resolution,
+    duration: input.duration,
+    ...(input.previousInteractionId
+      ? { previous_interaction_id: input.previousInteractionId }
+      : {}),
+  };
+
   const upstreamRes = await fetch(config.endpoint, {
     method: 'POST',
     headers: {
@@ -73,33 +148,52 @@ async function invokeGeminiOmniVideoAdapter(
       'x-goog-api-key': config.apiKey,
     },
     signal: AbortSignal.timeout(60000),
-    body: JSON.stringify({
-      model: input.model,
-      prompt: input.prompt,
-      ...(input.referenceImageUrl ? { referenceImageUrl: input.referenceImageUrl } : {}),
-      tier: input.tier,
-      resolution: input.resolution,
-      duration: input.duration,
-      includeAudio: true,
-    }),
+    body: JSON.stringify(requestBody),
   });
 
-  const upstreamJson = (await upstreamRes.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!upstreamRes.ok || !upstreamJson) {
-    throw new Error(`영상 API HTTP ${upstreamRes.status}`);
+  const rawText = await upstreamRes.text().catch(() => '');
+  let parsedJson: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(rawText);
+    parsedJson = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { value: parsed };
+  } catch {
+    parsedJson = { rawText: rawText.slice(0, 4000) };
   }
 
-  const videoUrl = String(upstreamJson.videoUrl || upstreamJson.url || '').trim();
-  const jobId = String(upstreamJson.jobId || upstreamJson.id || input.receiptKey);
-  const rawStatus = String(upstreamJson.status || '').toUpperCase();
-  const status: VideoAdapterResult['status'] =
-    rawStatus === 'COMPLETED' || videoUrl
+  const responseKeys = collectNestedKeys(parsedJson);
+  const videoUrl = extractVideoUrlDefensive(parsedJson);
+  const jobId = String(
+    parsedJson.id || parsedJson.interaction_id || parsedJson.jobId || input.receiptKey,
+  );
+  const rawStatus = String(parsedJson.status || parsedJson.state || '').toUpperCase();
+  const status: VideoAdapterResult['status'] = videoUrl
+    ? 'COMPLETED'
+    : rawStatus === 'COMPLETED' || rawStatus === 'DONE' || rawStatus === 'SUCCEEDED'
       ? 'COMPLETED'
-      : rawStatus === 'PROCESSING'
+      : rawStatus === 'PROCESSING' || rawStatus === 'IN_PROGRESS' || rawStatus === 'RUNNING'
         ? 'PROCESSING'
-        : 'QUEUED';
+        : rawStatus === 'QUEUED' || rawStatus === 'PENDING'
+          ? 'QUEUED'
+          : 'UNKNOWN';
 
-  return { jobId, status, videoUrl, raw: upstreamJson };
+  if (!upstreamRes.ok) {
+    const err = new Error(
+      `영상 API HTTP ${upstreamRes.status} (${rawText.slice(0, 260)})`,
+    ) as Error & { httpStatus?: number; responseKeys?: string[]; raw?: Record<string, unknown> };
+    err.httpStatus = upstreamRes.status;
+    err.responseKeys = responseKeys;
+    err.raw = parsedJson;
+    throw err;
+  }
+
+  return {
+    httpStatus: upstreamRes.status,
+    jobId,
+    status,
+    videoUrl,
+    responseKeys,
+    raw: parsedJson,
+  };
 }
 
 function resolveVideoDuration(
@@ -126,6 +220,64 @@ function resolveVideoDuration(
     };
   }
   return { ok: true, duration: num };
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const [userSession, isChairman] = await Promise.all([
+      getVerifiedUserFromRequest(req),
+      verifyChairmanRequest(req),
+    ]);
+    if (!userSession && !isChairman) {
+      return NextResponse.json({ success: false, error: '로그인이 필요합니다.' }, { status: 401 });
+    }
+
+    const jobId = String(req.nextUrl.searchParams.get('jobId') || '').trim();
+    if (!jobId) {
+      return NextResponse.json({ success: false, error: 'jobId 파라미터가 필요합니다.' }, { status: 400 });
+    }
+
+    const config = getOmniAdapterConfig(req);
+    if (!config.apiKey) {
+      return NextResponse.json(
+        { success: false, error: 'Google API 키가 설정되지 않았습니다.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const statusUrl = `${config.endpoint.replace(/\/+$/, '')}/${encodeURIComponent(jobId)}`;
+    const upstreamRes = await fetch(statusUrl, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': config.apiKey },
+      signal: AbortSignal.timeout(15000),
+    });
+    const rawText = await upstreamRes.text().catch(() => '');
+    let parsedJson: Record<string, unknown> = {};
+    try {
+      const p = JSON.parse(rawText);
+      parsedJson = p && typeof p === 'object' ? (p as Record<string, unknown>) : { value: p };
+    } catch {
+      parsedJson = { rawText: rawText.slice(0, 4000) };
+    }
+
+    return NextResponse.json(
+      {
+        success: upstreamRes.ok,
+        httpStatus: upstreamRes.status,
+        statusUrl,
+        jobId,
+        videoUrl: extractVideoUrlDefensive(parsedJson),
+        responseKeys: collectNestedKeys(parsedJson),
+        raw: parsedJson,
+      },
+      { status: upstreamRes.ok ? 200 : upstreamRes.status, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { success: false, error: err instanceof Error ? err.message : '상태 조회 오류' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -155,6 +307,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const mode = String(body.mode || '').trim().toUpperCase();
     const rawTier = String(body.tier || 'flash').trim().toLowerCase() as VideoTierKey;
     if (!Object.prototype.hasOwnProperty.call(VIDEO_TIER_SPECS, rawTier)) {
       return NextResponse.json(
@@ -184,6 +337,7 @@ export async function POST(req: NextRequest) {
 
     const prompt = String(body.prompt || '').trim();
     const referenceImageUrl = String(body.referenceImageUrl || '').trim();
+    const previousInteractionId = String(body.previousInteractionId || '').trim();
     if (!prompt && !referenceImageUrl) {
       return NextResponse.json(
         { success: false, error: '영상 생성 프롬프트 또는 참조 이미지가 필요합니다.' },
@@ -191,21 +345,97 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 실결제 차감 전 가드(503): 실제 엔드포인트·응답 스키마 연동 전에는 0엔스 상태로 즉시 차단
     const adapterConfig = getOmniAdapterConfig(req);
-    if (!adapterConfig.endpoint || !adapterConfig.apiKey) {
+
+    // 총감독 전용 무차감(0엔스) 실호출 스키마 프로브: 응답 JSON 원문 키 구조 확인용
+    if (mode === 'PROBE') {
+      if (!isChairman) {
+        return NextResponse.json(
+          { success: false, error: 'PROBE 모드는 총감독 권한이 필요합니다.' },
+          { status: 403, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      if (!adapterConfig.apiKey) {
+        return NextResponse.json(
+          {
+            success: false,
+            chargedEns: 0,
+            endpoint: adapterConfig.endpoint,
+            error: 'GOOGLE_VIDEO_API_KEY 또는 GEMINI_API_KEY 환경변수가 없습니다.',
+          },
+          { status: 503, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      try {
+        const probeRes = await invokeGeminiOmniVideoAdapter(
+          {
+            model: VIDEO_MODEL_ID,
+            prompt,
+            ...(referenceImageUrl ? { referenceImageUrl } : {}),
+            ...(previousInteractionId ? { previousInteractionId } : {}),
+            tier: spec.tier,
+            resolution: spec.resolution,
+            duration: durationCheck.duration,
+            receiptKey: `PROBE_${Date.now()}`,
+          },
+          adapterConfig,
+        );
+        return NextResponse.json(
+          {
+            success: true,
+            mode: 'PROBE',
+            chargedEns: 0,
+            endpoint: adapterConfig.endpoint,
+            model: VIDEO_MODEL_ID,
+            httpStatus: probeRes.httpStatus,
+            extractedJobId: probeRes.jobId,
+            extractedStatus: probeRes.status,
+            extractedVideoUrl: probeRes.videoUrl,
+            responseKeys: probeRes.responseKeys,
+            raw: probeRes.raw,
+          },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      } catch (probeErr) {
+        const e = probeErr as Error & {
+          httpStatus?: number;
+          responseKeys?: string[];
+          raw?: Record<string, unknown>;
+        };
+        return NextResponse.json(
+          {
+            success: false,
+            mode: 'PROBE',
+            chargedEns: 0,
+            endpoint: adapterConfig.endpoint,
+            model: VIDEO_MODEL_ID,
+            httpStatus: e.httpStatus ?? 502,
+            error: e.message,
+            responseKeys: e.responseKeys || [],
+            raw: e.raw || {},
+          },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+    }
+
+    // 실결제 차감 전 가드(503): VIDEO_LIVE_ENABLED=true 전환 및 키 확인 전에는 DB 쓰기·차감 0건
+    if (!adapterConfig.liveEnabled || !adapterConfig.endpoint || !adapterConfig.apiKey) {
       return NextResponse.json(
         {
           success: false,
-          code: 'VIDEO_ADAPTER_NOT_CONFIGURED',
+          code: 'VIDEO_ADAPTER_NOT_LIVE',
           chargedEns: 0,
           model: VIDEO_MODEL_ID,
+          endpoint: adapterConfig.endpoint,
+          liveEnabled: adapterConfig.liveEnabled,
+          hasApiKey: Boolean(adapterConfig.apiKey),
           tier: spec.tier,
           resolution: spec.resolution,
           duration: durationCheck.duration,
           estimatedCostEns: spec.costEns,
           error:
-            '3층 숏폼 영상 API(gemini-omni-1.2-flash) 엔드포인트 연결 대기 중입니다. 엔스는 차감되지 않았습니다.',
+            '3층 숏폼 영상 API(gemini-omni-1.2-flash) 실응답 검증 대기 중입니다. 엔스는 차감되지 않았습니다.',
         },
         { status: 503, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -256,10 +486,10 @@ export async function POST(req: NextRequest) {
           model: VIDEO_MODEL_ID,
           prompt,
           ...(referenceImageUrl ? { referenceImageUrl } : {}),
+          ...(previousInteractionId ? { previousInteractionId } : {}),
           tier: spec.tier,
           resolution: spec.resolution,
           duration: durationCheck.duration,
-          includeAudio: true,
           receiptKey,
         },
         adapterConfig,
@@ -279,6 +509,7 @@ export async function POST(req: NextRequest) {
           jobId: result.jobId,
           status: result.status,
           videoUrl: result.videoUrl,
+          responseKeys: result.responseKeys,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
