@@ -898,6 +898,7 @@ export async function POST(req: NextRequest) {
           secure: req.nextUrl.origin.startsWith('https://'),
           sameSite: 'lax',
           path: '/',
+          maxAge: 60 * 60 * 24 * 30,
         });
       }
 
@@ -1028,6 +1029,7 @@ export async function POST(req: NextRequest) {
         secure: req.nextUrl.origin.startsWith('https://'),
         sameSite: 'lax',
         path: '/',
+        maxAge: 60 * 60 * 24 * 30,
       });
     }
 
