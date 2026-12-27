@@ -1397,6 +1397,13 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [charBaselineNames, setCharBaselineNames] = useState<Record<string, string>>({});
   const [isSyncingOutlineChar, setIsSyncingOutlineChar] = useState(false);
   const [showManualRenameBox, setShowManualRenameBox] = useState(false);
+  const [unreadGiftCount, setUnreadGiftCount] = useState(0);
+  const [giftPopupNotice, setGiftPopupNotice] = useState<{
+    id: number;
+    ens_delta: number;
+    message: string;
+    created_at: string;
+  } | null>(null);
   const [manualOldName, setManualOldName] = useState('');
   const [manualNewName, setManualNewName] = useState('');
   const [outlineCharSyncModal, setOutlineCharSyncModal] = useState<{
@@ -2494,6 +2501,84 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
     if (!isHydrated) return;
     void refreshEnsWallet();
   }, [isHydrated, driveConnected]);
+
+  useEffect(() => {
+    if (!isHydrated || typeof window === 'undefined') return;
+    let sid = '';
+    try {
+      sid = window.localStorage.getItem('N_STUDIO_PRESENCE_SID_V1') || '';
+      if (!sid) {
+        sid = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        window.localStorage.setItem('N_STUDIO_PRESENCE_SID_V1', sid);
+      }
+    } catch {
+      sid = `s_${Date.now().toString(36)}`;
+    }
+    const sendPing = () => {
+      void fetch('/api/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          sessionId: sid,
+          activeStage,
+          projectTitle: resolveProjectDisplayTitle({
+            title: '무제',
+            selectedSeriesTitle,
+            customTitleInput,
+          }),
+        }),
+      }).catch(() => {});
+    };
+    sendPing();
+    const timer = window.setInterval(sendPing, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isHydrated, activeStage, selectedSeriesTitle, customTitleInput, driveConnected]);
+
+  useEffect(() => {
+    if (!isHydrated || !driveConnected || !ensEmail) {
+      setUnreadGiftCount(0);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/ens?mode=notices', {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          unreadCount?: number;
+          notices?: Array<{
+            id: number;
+            ens_delta: number;
+            message: string;
+            is_read: number;
+            created_at: string;
+          }>;
+        } | null;
+        if (!json?.success || cancelled) return;
+        const count = Number(json.unreadCount ?? 0);
+        setUnreadGiftCount(count);
+        const firstUnread = (json.notices || []).find((n) => n.is_read === 0);
+        if (firstUnread && !cancelled) {
+          setGiftPopupNotice({
+            id: firstUnread.id,
+            ens_delta: firstUnread.ens_delta,
+            message: firstUnread.message,
+            created_at: firstUnread.created_at,
+          });
+        }
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, driveConnected, ensEmail]);
 
   const handleSelectTier = (tier: ModelTier) => {
     if ((tier === 'PRO' || tier === 'ULTRA') && !canUseHighTiers) {
@@ -4397,6 +4482,11 @@ const handleGenerateNovel = async (
               <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
                 충전
               </span>
+              {unreadGiftCount > 0 && (
+                <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white animate-pulse">
+                  🎁{unreadGiftCount}
+                </span>
+              )}
             </button>
             {userGradeInfo.badgeText && (
               <div className="px-2.5 py-1.5 rounded bg-amber-950/60 border border-amber-600/60 text-amber-200 font-bold text-xs">
@@ -7516,6 +7606,48 @@ const handleGenerateNovel = async (
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {giftPopupNotice && (
+        <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-amber-400/80 bg-slate-900 p-6 text-slate-100 shadow-2xl">
+            <div className="text-center space-y-1">
+              <div className="text-3xl">🎁</div>
+              <h3 className="text-base font-extrabold text-amber-300">
+                {giftPopupNotice.ens_delta > 0
+                  ? `협회장님께서 ${giftPopupNotice.ens_delta.toLocaleString()}엔스를 선물하셨습니다!`
+                  : '협회장님께서 쪽지를 보내셨습니다!'}
+              </h3>
+              <div className="text-[10px] text-slate-400">
+                {String(giftPopupNotice.created_at || '').slice(0, 16)}
+              </div>
+            </div>
+            <div className="whitespace-pre-wrap rounded-xl border border-amber-500/40 bg-slate-950 p-4 text-xs leading-relaxed text-amber-100">
+              {giftPopupNotice.message}
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const targetId = giftPopupNotice.id;
+                setGiftPopupNotice(null);
+                setUnreadGiftCount((prev) => Math.max(0, prev - 1));
+                try {
+                  await fetch('/api/ens', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ action: 'READ_NOTICE', noticeId: targetId }),
+                  });
+                } catch {
+                  // ignore
+                }
+              }}
+              className="w-full rounded-lg bg-amber-500 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 transition"
+            >
+              감사히 받기 (확인)
+            </button>
           </div>
         </div>
       )}
