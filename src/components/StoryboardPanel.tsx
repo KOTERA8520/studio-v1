@@ -323,19 +323,96 @@ export function StoryboardPanel({
   onEnsChange,
   onNeedEnsCharge,
 }: StoryboardPanelProps) {
-  const checkLoginAndEnsBeforeImage = async (actionKey: string, memo: string): Promise<boolean> => {
+  const IMG_COST_BY_KEY: Record<string, number> = {
+    img_flash_360p: 60,
+    img_flash_720p: 100,
+    img_pro_360p: 100,
+    img_pro_720p: 140,
+    img_ultra_360p: 160,
+    img_ultra_720p: 240,
+    text_flash_meta: 10,
+    text_pro_meta: 50,
+    text_ultra_meta: 150,
+  };
+
+  const [ensConfirmModal, setEnsConfirmModal] = useState<{
+    label: string;
+    costEns: number;
+    currentBalance: number | null;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  const skipEnsConfirmRef = useRef<boolean>(false);
+  const [skipEnsConfirmChecked, setSkipEnsConfirmChecked] = useState<boolean>(false);
+
+  const refundEnsReceipt = async (receiptKey: string | undefined, reason: string) => {
+    if (!receiptKey) return;
+    try {
+      const res = await fetch('/api/ens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'REFUND', receiptKey, reason }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        refundedEns?: number;
+        balanceEns?: number;
+        earnedEns?: number;
+        canUseUltra?: boolean;
+      } | null;
+      if (res.ok && json?.success) {
+        onEnsChange?.(json.balanceEns ?? 0, json.earnedEns ?? 0, Boolean(json.canUseUltra));
+        setStatusNote(`↩ 실패로 인해 ${json.refundedEns ?? 0}엔스가 자동 환불되었습니다.`);
+      }
+    } catch {
+      // ignore refund network error
+    }
+  };
+
+  const askEnsSpendConfirm = (label: string, costEns: number, currentBalance: number | null): Promise<boolean> => {
+    if (skipEnsConfirmRef.current) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      setSkipEnsConfirmChecked(false);
+      setEnsConfirmModal({ label, costEns, currentBalance, resolve });
+    });
+  };
+
+  const checkLoginAndEnsBeforeImage = async (
+    actionKey: string,
+    memo: string,
+  ): Promise<{ ok: boolean; receiptKey?: string; costEns?: number }> => {
     try {
       const userRes = await fetch('/api/da', { method: 'GET', credentials: 'include' });
       const userJson = (await userRes.json().catch(() => null)) as { success?: boolean; driveConnected?: boolean; isChairman?: boolean } | null;
       if (!userRes.ok || (!userJson?.driveConnected && !userJson?.isChairman)) {
         setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
         setAuthPopupOpen(true);
-        return false;
+        return { ok: false };
       }
     } catch {
       setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
       setAuthPopupOpen(true);
-      return false;
+      return { ok: false };
+    }
+
+    const expectedCost = IMG_COST_BY_KEY[actionKey] ?? 0;
+    let currentBalance: number | null = null;
+    try {
+      const balRes = await fetch('/api/ens', { cache: 'no-store', credentials: 'include' });
+      const balJson = (await balRes.json().catch(() => null)) as { loggedIn?: boolean; balanceEns?: number } | null;
+      if (balRes.ok && balJson?.loggedIn && typeof balJson.balanceEns === 'number') {
+        currentBalance = balJson.balanceEns;
+      }
+    } catch {
+      // ignore balance preview failure
+    }
+
+    if (expectedCost > 0) {
+      const agreed = await askEnsSpendConfirm(memo, expectedCost, currentBalance);
+      if (!agreed) {
+        setStatusNote('사용자가 취소하여 엔스가 차감되지 않았습니다.');
+        return { ok: false };
+      }
     }
 
     try {
@@ -348,25 +425,28 @@ export function StoryboardPanel({
       if (ensRes.status === 401) {
         setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
         setAuthPopupOpen(true);
-        return false;
+        return { ok: false };
       }
       const ensJson = (await ensRes.json().catch(() => null)) as {
         success?: boolean;
+        receiptKey?: string;
+        deductedEns?: number;
         error?: string;
         balanceEns?: number;
         earnedEns?: number;
         canUseUltra?: boolean;
       } | null;
       if (!ensRes.ok || !ensJson?.success) {
-        const errMsg = ensJson?.error || '엔스포인트가 부족합니다.';
+        const errMsg = ensJson?.error || '엔스포인트가 부족하거나 차감 확인에 실패했습니다.';
         setStatusNote(errMsg);
         onNeedEnsCharge?.(errMsg);
-        return false;
+        return { ok: false };
       }
       onEnsChange?.(ensJson.balanceEns ?? 0, ensJson.earnedEns ?? 0, Boolean(ensJson.canUseUltra));
-      return true;
+      return { ok: true, receiptKey: ensJson.receiptKey, costEns: ensJson.deductedEns ?? expectedCost };
     } catch {
-      return true;
+      setStatusNote('엔스 차감 서버와 통신하지 못해 안전을 위해 생성을 중단했습니다.');
+      return { ok: false };
     }
   };
   const hasSourceChapters = Boolean(chapters && chapters.length > 0);
@@ -731,12 +811,14 @@ export function StoryboardPanel({
           ? overrideRefB64 || charSnapshotsMap[char.id]?.bodyFront || charSnapshotsMap[char.id]?.faceFront || ''
           : '';
     setStatusNote(`[${char.name}] ${sheetLabel} 생성 중... (시드 ${charSeed})`);
+    let sheetReceiptKey: string | undefined;
     try {
-      const allowed = await checkLoginAndEnsBeforeImage(
+      const charge = await checkLoginAndEnsBeforeImage(
         `img_${effectiveImageTier.toLowerCase()}_${resolution}`,
         `캐릭터시트(${effectiveImageTier}/${resolution})`,
       );
-      if (!allowed) return '';
+      if (!charge.ok) return '';
+      sheetReceiptKey = charge.receiptKey;
       const rawKo = `${char.identityPrompt} ${char.role} ${chapterOutfit || char.defaultWardrobe}`;
       const isFemale = /(여성|여자|여배우|미녀|여인|그녀|아내|어머니|딸|드레스|원피스|치마|스커트|블라우스|하이힐|소녀|모녀|female|woman|lady|dress)/i.test(rawKo);
       const isMale = !isFemale && /(남성|남자|남배우|미남|남편|아버지|아들|정장|수트|male|man)/i.test(rawKo);
@@ -795,6 +877,7 @@ export function StoryboardPanel({
       setStatusNote(`[${char.name}] ${sheetLabel} 생성 완료. 검수 후 [확정]을 누르세요.`);
       return savedSnap;
     } catch (err) {
+      await refundEnsReceipt(sheetReceiptKey, `캐릭터시트 생성 실패(${char.name})`);
       const msg = err instanceof Error ? err.message : '시트 생성 실패';
       setCharErrorMap((prev) => ({ ...prev, [busyKey]: msg }));
       setStatusNote(`시트 오류: ${msg}`);
@@ -1219,16 +1302,22 @@ export function StoryboardPanel({
     scenarioTierOverride === 'INHERIT' ? globalTier : scenarioTierOverride;
   const effectiveImageTier: Tier =
     imageTierOverride === 'INHERIT' ? globalTier : imageTierOverride;
+  const currentUnitImgCost =
+    IMG_COST_BY_KEY[`img_${effectiveImageTier.toLowerCase()}_${resolution}`] ?? 100;
+  const currentScenarioCost =
+    IMG_COST_BY_KEY[`text_${effectiveScenarioTier.toLowerCase()}_meta`] ?? 10;
 
   const handleGenerateScenarios = async () => {
     setLoadingScenarios(true);
     setStatusNote(`제${currentChapter.chapterNumber}장 시나리오 3안 생성 중...`);
+    let scenarioReceiptKey: string | undefined;
     try {
-      const allowed = await checkLoginAndEnsBeforeImage(
+      const charge = await checkLoginAndEnsBeforeImage(
         `text_${effectiveScenarioTier.toLowerCase()}_meta`,
         `시나리오3안(${effectiveScenarioTier})`,
       );
-      if (!allowed) return;
+      if (!charge.ok) return;
+      scenarioReceiptKey = charge.receiptKey;
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1294,6 +1383,7 @@ export function StoryboardPanel({
             : `폴백 시나리오 사용됨 (${data.reason || 'fallback'})`,
       );
     } catch (err) {
+      await refundEnsReceipt(scenarioReceiptKey, '시나리오 3안 생성 실패');
       setStatusNote(err instanceof Error ? err.message : '오류 발생');
     } finally {
       setLoadingScenarios(false);
@@ -1403,12 +1493,13 @@ export function StoryboardPanel({
       return { ...prev, [slotKey]: next };
     });
 
+    let cutReceiptKey: string | undefined;
     try {
-      const allowed = await checkLoginAndEnsBeforeImage(
+      const charge = await checkLoginAndEnsBeforeImage(
         `img_${targetTier.toLowerCase()}_${targetRes}`,
         `웹툰컷(${targetTier}/${targetRes})`,
       );
-      if (!allowed) {
+      if (!charge.ok) {
         setSlotStatusMap((prev) => {
           const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
           const next: [SlotStatus, SlotStatus, SlotStatus] = [...cur] as [SlotStatus, SlotStatus, SlotStatus];
@@ -1417,6 +1508,7 @@ export function StoryboardPanel({
         });
         return;
       }
+      cutReceiptKey = charge.receiptKey;
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1461,6 +1553,8 @@ export function StoryboardPanel({
         }>;
       };
       if (res.status === 422 && data?.code === 'MODERATION_BLOCKED') {
+        await refundEnsReceipt(cutReceiptKey, `웹툰컷 모더레이션 차단(컷 #${cut.index})`);
+        cutReceiptKey = undefined;
         const retryKey = `${scenarioIdx}-${cut.index}-${slotIdx}`;
         if (!sanitizedRetryRef.current[retryKey]) {
           sanitizedRetryRef.current[retryKey] = true;
@@ -1587,6 +1681,7 @@ export function StoryboardPanel({
           : `컷 #${cut.index} · ${slotIdx + 1}/3 슬롯 생성 완료.`,
       );
     } catch (err) {
+      await refundEnsReceipt(cutReceiptKey, `웹툰컷 생성 실패(컷 #${cut.index})`);
       const msg = err instanceof Error ? err.message : '생성 실패';
       setSlotErrorMap((prev) => {
         const cur = prev[slotKey] ?? ['', '', ''];
@@ -2430,7 +2525,7 @@ export function StoryboardPanel({
           onClick={handleGenerateScenarios}
           className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
         >
-          {loadingScenarios ? '생성 중...' : '시나리오 3안 생성'}
+          {loadingScenarios ? '생성 중...' : `시나리오 3안 생성 (${currentScenarioCost}엔스)`}
         </button>
         {previousScenarioBackup && (
           <button
@@ -2826,7 +2921,7 @@ export function StoryboardPanel({
                                   >
                                     {slotStatus === 'GENERATING'
                                       ? '생성 중...'
-                                      : `${slotIdx + 1}/3 컷생성`}
+                                      : `${slotIdx + 1}/3 컷생성 (${currentUnitImgCost}엔스)`}
                                   </button>
                                 </div>
                               )}
@@ -2939,7 +3034,7 @@ export function StoryboardPanel({
                         }}
                         className="whitespace-nowrap rounded border border-slate-600 bg-slate-800 px-1.5 py-1.5 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
                       >
-                        전체 재생성
+                        전체 재생성 ({currentUnitImgCost * 3}엔스)
                       </button>
                       <button
                         type="button"
@@ -3280,6 +3375,78 @@ export function StoryboardPanel({
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {ensConfirmModal && (
+        <div
+          onClick={() => {
+            const m = ensConfirmModal;
+            setEnsConfirmModal(null);
+            m.resolve(false);
+          }}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-amber-400/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-amber-300">
+              💎 엔스포인트 차감 확인
+            </h3>
+            <div className="space-y-1.5 rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">작업 내용</span>
+                <span className="font-bold text-white">{ensConfirmModal.label}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">차감 엔스</span>
+                <span className="font-bold text-rose-300">-{ensConfirmModal.costEns.toLocaleString()}엔스</span>
+              </div>
+              {ensConfirmModal.currentBalance !== null && (
+                <div className="flex justify-between border-t border-slate-800 pt-1.5">
+                  <span className="text-slate-400">현재 잔액 → 예상 잔액</span>
+                  <span className="font-mono font-bold text-emerald-300">
+                    {ensConfirmModal.currentBalance.toLocaleString()} → {(ensConfirmModal.currentBalance - ensConfirmModal.costEns).toLocaleString()}엔스
+                  </span>
+                </div>
+              )}
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+              <input
+                type="checkbox"
+                checked={skipEnsConfirmChecked}
+                onChange={(e) => setSkipEnsConfirmChecked(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald-500"
+              />
+              <span>이번 세션에서는 확인창 생략 (버튼에 가격 계속 표시)</span>
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const m = ensConfirmModal;
+                  setEnsConfirmModal(null);
+                  m.resolve(false);
+                }}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (skipEnsConfirmChecked) skipEnsConfirmRef.current = true;
+                  const m = ensConfirmModal;
+                  setEnsConfirmModal(null);
+                  m.resolve(true);
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+              >
+                진행하기 ({ensConfirmModal.costEns.toLocaleString()}엔스 차감)
+              </button>
             </div>
           </div>
         </div>
