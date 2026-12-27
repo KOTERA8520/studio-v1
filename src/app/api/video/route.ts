@@ -34,6 +34,7 @@ export interface VideoAdapterRequest {
   resolution: '360p' | '720p';
   duration: number;
   receiptKey: string;
+  rawBodyOverride?: Record<string, unknown>;
 }
 
 export interface VideoAdapterResult {
@@ -126,20 +127,20 @@ async function invokeGeminiOmniVideoAdapter(
   input: VideoAdapterRequest,
   config: { endpoint: string; apiKey: string },
 ): Promise<VideoAdapterResult> {
-  const requestBody: Record<string, unknown> = {
-    model: input.model,
-    input: input.referenceImageUrl
-      ? [
-          { type: 'text', text: input.prompt },
-          { type: 'image', uri: input.referenceImageUrl },
-        ]
-      : input.prompt,
-    resolution: input.resolution,
-    duration: input.duration,
-    ...(input.previousInteractionId
-      ? { previous_interaction_id: input.previousInteractionId }
-      : {}),
-  };
+  const requestBody: Record<string, unknown> = input.rawBodyOverride
+    ? input.rawBodyOverride
+    : {
+        model: input.model,
+        input: input.referenceImageUrl
+          ? [
+              { type: 'text', text: input.prompt },
+              { type: 'image', uri: input.referenceImageUrl },
+            ]
+          : input.prompt,
+        ...(input.previousInteractionId
+          ? { previous_interaction_id: input.previousInteractionId }
+          : {}),
+      };
 
   const upstreamRes = await fetch(config.endpoint, {
     method: 'POST',
@@ -377,6 +378,9 @@ export async function POST(req: NextRequest) {
             resolution: spec.resolution,
             duration: durationCheck.duration,
             receiptKey: `PROBE_${Date.now()}`,
+            ...(body.rawBody && typeof body.rawBody === 'object' && !Array.isArray(body.rawBody)
+              ? { rawBodyOverride: body.rawBody as Record<string, unknown> }
+              : {}),
           },
           adapterConfig,
         );
