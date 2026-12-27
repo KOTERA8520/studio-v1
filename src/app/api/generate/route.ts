@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  getVerifiedUserFromRequest,
+  verifyChairmanRequest,
+} from '@/lib/ensPoints';
 
 export const runtime = 'edge';
 
@@ -725,8 +729,27 @@ export async function POST(req: NextRequest) {
     modelUsed = cleanModelName(TIER_MODEL_MAP[tier], TIER_MODEL_MAP.FLASH);
     const maxTokens = TIER_TOKEN_LIMITS[tier];
     const payload = body?.payload || {};
-    const { keys: apiKeys, detectedEnvNames } = collectServerApiKeys();
 
+    // NOVEL 직접 우회 호출 시 서버 측 세션 검증 (구글 드라이브 연동 계정 OR 총감독 계정 통과)
+    if (step === 'NOVEL') {
+      const [userSession, isChairman] = await Promise.all([
+        getVerifiedUserFromRequest(req),
+        verifyChairmanRequest(req),
+      ]);
+      if (!userSession && !isChairman) {
+        return NextResponse.json(
+          {
+            success: false,
+            needAuth: true,
+            authUrl: '/api/drive/auth',
+            error: '이 작업은 작업실 입장하신 후 이용하실 수 있습니다',
+          },
+          { status: 401 }
+        );
+      }
+    }
+
+    const { keys: apiKeys, detectedEnvNames } = collectServerApiKeys();
     const { keys: groqKeys, detectedEnvNames: groqEnvNames } = collectGroqApiKeys();
     const tierChain = getTierChain(tier);
     modelUsed = tierChain[0].model;
@@ -764,25 +787,60 @@ export async function POST(req: NextRequest) {
 
     if (step === 'OUTLINE') {
       const totalChapters = Number(payload.totalChapters || 30);
+      const outlineMaxTokens = Math.max(maxTokens, 6144);
+      const prevOutlineSummary = Array.isArray(payload.previousOutline)
+        ? payload.previousOutline
+            .slice(0, 15)
+            .map((o: any) => `${o.chapter}장 ${o.title}: ${o.summary}`)
+            .join('\n')
+        : '';
+
       const chainResult = await runTierChain({
         tier,
         geminiKeys: apiKeys,
         groqKeys,
-        maxOutputTokens: maxTokens,
+        maxOutputTokens: outlineMaxTokens,
         jsonMode: true,
-        systemPrompt:
-          '당신은 웹소설·웹툰·숏폼 스토리 아키텍트입니다. 반드시 JSON 객체 {"outlines":[{"chapter":1,"title":"...","summary":"..."}]} 형태로만 답하세요.',
+        systemPrompt: [
+          '당신은 웹소설·웹툰·숏폼 스토리 아키텍트입니다.',
+          '반드시 아래 참조 우선순위를 엄격히 지켜 총 ' + totalChapters + '장의 목차(인덱스)를 설계하세요.',
+          '1순위(최우선): [세계관 & 캐릭터 시트] — 확정된 세계관의 시대·배경·가치관·규칙과 실제 등장인물 이름·역할·욕망을 전 회차에 일관되게 반영하세요. 임의로 새 주인공을 지어내거나 이름을 변경하지 마세요.',
+          '2순위: [장르] — 선택된 장르(복수 장르일 경우 결합 톤앤매너)의 핵심 재미·갈등 구조·전개 호흡을 강하게 반영하세요.',
+          '3순위: [목차 수정·재생성 요청 의도] — 1·2순위와 충돌하지 않는 범위에서 작가의 의도를 전개·반전·분위기에 반영하세요.',
+          '반드시 JSON 객체 {"outlines":[{"chapter":1,"title":"...","summary":"..."}]} 형태로만 답하세요. 1장부터 ' + totalChapters + '장까지 빠짐없이 작성하세요.',
+        ].join('\n'),
         userPrompt: [
-          '총 ' + totalChapters + '장의 목차(인덱스)를 작성하세요.',
-          '장르: ' + (payload.genre || '미지정'),
-          '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
-          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
-          payload.changeIntent ? '전개/반전/분위기 의도: ' + payload.changeIntent : '',
-          payload.existingNovelContext
-            ? '기존 작성 맥락:\n' + payload.existingNovelContext
+          '[1순위 · 최우선 참조: 세계관 & 캐릭터 시트]',
+          payload.worldviewContext
+            ? '세계관: ' + payload.worldviewContext
+            : '세계관: (미입력 - 주인공 설정 기반 보완)',
+          payload.characterContext
+            ? '등장인물:\n' + payload.characterContext
+            : '등장인물: ' + (payload.protagonistSetting || '미지정'),
+          payload.protagonistSetting
+            ? '주인공 마스터 설정: ' + payload.protagonistSetting
             : '',
+          '',
+          '[2순위 · 참조: 장르]',
+          '선택 장르: ' + (payload.genre || '미지정'),
+          '',
+          '[3순위 · 참조: 목차 수정·재생성 요청 의도]',
+          payload.changeIntent
+            ? '작가 요청 의도: ' + payload.changeIntent
+            : '작가 요청 의도: 별도 지정 없음 (기승전결 밀도 극대화)',
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+          payload.existingNovelContext
+            ? '\n[기존 작성 맥락]\n' + payload.existingNovelContext
+            : '',
+          prevOutlineSummary
+            ? '\n[기존 목차 참고]\n' + prevOutlineSummary
+            : '',
+          '',
+          '위 1순위 → 2순위 → 3순위 규칙을 지켜 1장~' +
+            totalChapters +
+            '장 전체 인덱스를 JSON으로 생성하세요.',
         ]
-          .filter(Boolean)
+          .filter((line) => line !== undefined)
           .join('\n'),
       });
       modelUsed = chainResult.modelUsed;
@@ -833,6 +891,56 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (step === 'ADD_CHARACTER') {
+      const existingList = Array.isArray(payload.existingCharacters)
+        ? payload.existingCharacters
+        : [];
+      const existingSummary = existingList
+        .map(
+          (ch: any, idx: number) =>
+            `${idx + 1}. ${ch?.name || '무명'} (${ch?.role || '역할 미상'}, ${ch?.ageGender || '미상'}, ${ch?.job || '직업 미상'})`
+        )
+        .join('\n');
+
+      const chainResult = await runTierChain({
+        tier,
+        geminiKeys: apiKeys,
+        groqKeys,
+        maxOutputTokens: 1024,
+        jsonMode: true,
+        systemPrompt: [
+          '당신은 웹소설·웹툰 캐릭터 디렉터입니다.',
+          '기존 장르, 세계관, 기존 등장인물들과 긴장감·케미·갈등을 극대화할 수 있는 **새로운 인물 1명**을 설계하세요.',
+          '기존 인물과 이름·역할·직업이 겹치지 않도록 만들고, 모든 항목을 빈칸 없이 구체적이고 생동감 있는 한국어로 채우세요.',
+          '반드시 JSON 객체 {"character":{"name":"...","role":"...","ageGender":"...","job":"...","appearanceAndExpression":"...","personality":"...","tasteAndDesire":"..."}} 형태로만 답하세요.',
+        ].join('\n'),
+        userPrompt: [
+          '장르: ' + (payload.genre || '미지정'),
+          payload.seriesTitle ? '작품명: ' + payload.seriesTitle : '',
+          payload.worldviewContext ? '세계관 설정: ' + payload.worldviewContext : '',
+          payload.protagonistSetting ? '주인공 설정: ' + payload.protagonistSetting : '',
+          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
+          existingSummary ? '기존 등장인물 목록(중복 금지):\n' + existingSummary : '기존 등장인물 없음',
+          '위 설정과 자연스럽게 맞물리며 서사에 강한 추진력을 더하는 신규 등장인물 1명을 JSON으로 생성하세요.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+      modelUsed = chainResult.modelUsed;
+
+      const parsed = parseJsonSafe(chainResult.text);
+      const rawChar = parsed?.character || parsed || {};
+      return NextResponse.json({
+        success: true,
+        tier,
+        modelUsed: chainResult.modelUsed,
+        providerUsed: chainResult.providerUsed,
+        fallbackUsed: chainResult.fallbackUsed,
+        attempts: chainResult.attempts,
+        data: { character: rawChar },
+      });
+    }
+
     if (step === 'SERIES_TITLES') {
       const chainResult = await runTierChain({
         tier,
@@ -840,16 +948,31 @@ export async function POST(req: NextRequest) {
         groqKeys,
         maxOutputTokens: 1024,
         jsonMode: true,
-        systemPrompt:
-          '당신은 웹소설·웹툰·숏폼 타이틀 카피라이터입니다. 반드시 {"titles":["제목1","제목2","제목3","제목4"]} JSON 형태로만 답하세요.',
+        systemPrompt: [
+          '당신은 카카오페이지·네이버시리즈·문피아 최상위권 웹소설·웹툰 킬러 타이틀 카피라이터입니다.',
+          '제공된 3대 요소([장르], [목차(인덱스)], [세계관 & 캐릭터 시트])를 모두 동시에 결합해, 독자가 스크롤을 멈추고 무조건 클릭하게 만드는 **후킹 극대화 제목 후보 4개**를 작성하세요.',
+          '작성 원칙:',
+          '1) 평범하고 추상적인 문학적 제목(예: "붉은 달의 비밀", "운명의 길")은 절대 금지합니다.',
+          '2) 대중에게 반응이 폭발하는 인기 키워드·갈등·반전·대비·직업/신분·강렬한 욕망·카타르시스 요소를 적극 활용하세요.',
+          '3) 4개의 후보는 서로 다른 후킹 문법(예: ① 직관적 사이다/반전형 ② 자극적 대사/상황훅형 ③ 신분·관계 도발형 ④ 미스터리/금기 자극형)으로 다양하게 뽑으세요.',
+          '4) 반드시 JSON 객체 {"titles":["제목1","제목2","제목3","제목4"]} 형태로만 답하세요.',
+        ].join('\n'),
         userPrompt: [
-          '장르: ' + (payload.genre || '미지정'),
-          '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
-          payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
-          payload.outlineSummary ? '목차 요약:\n' + payload.outlineSummary : '',
-          '클릭을 부르는 매력적인 제목 후보 4개를 추천하세요.',
+          '[필수 요소 1 · 확정된 장르]',
+          payload.genre || '미지정',
+          '',
+          '[필수 요소 2 · 확정된 세계관 & 캐릭터 시트]',
+          payload.worldviewContext ? '세계관: ' + payload.worldviewContext : '세계관: 미지정',
+          payload.characterContext ? '등장인물:\n' + payload.characterContext : '등장인물: ' + (payload.protagonistSetting || '미지정'),
+          '',
+          '[필수 요소 3 · 확정된 30장 목차(인덱스) 요약]',
+          payload.outlineSummary || '목차 요약 없음',
+          payload.ifEvent ? '\n[원포인트 변수]\n' + payload.ifEvent : '',
+          payload.hookDirective ? '\n[추가 후킹 지침]\n' + payload.hookDirective : '',
+          '',
+          '위 3대 요소를 모두 녹여 클릭률(CTR)과 몰입 기대감을 극대화한 제목 4개를 JSON으로 추천하세요.',
         ]
-          .filter(Boolean)
+          .filter((line) => line !== undefined)
           .join('\n'),
       });
       modelUsed = chainResult.modelUsed;
@@ -875,10 +998,10 @@ export async function POST(req: NextRequest) {
         maxOutputTokens: NOVEL_TOKEN_LIMITS[tier],
         jsonMode: false,
         systemPrompt:
-          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요. 분량은 공백 포함 3,000~3,200자 목표(최대 3,300자 이하)로 기승전결이 완결되게 작성하세요.',
+          '당신은 몰입감 높은 한국어 웹소설 작가입니다. 지정된 장르의 톤앤매너와 갈등 구조를 강하게 살리고, 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요. 분량은 공백 포함 3,000~3,200자 목표(최대 3,300자 이하)로 기승전결이 완결되게 작성하세요.',
         userPrompt: [
           '작품명: ' + (payload.seriesTitle || '무제'),
-          '장르: ' + (payload.genre || '미지정'),
+          '장르 (문체·분위기·갈등 구조 필수 반영): ' + (payload.genre || '미지정'),
           '현재 회차: 제' + chNum + '장 / 총 ' + (payload.totalChapters || 30) + '장',
           payload.worldviewContext ? '세계관 설정: ' + payload.worldviewContext : '',
           payload.characterContext ? '등장인물 설정:\n' + payload.characterContext : '',
