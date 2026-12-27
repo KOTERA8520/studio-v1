@@ -2,12 +2,38 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getD1Database,
   getVerifiedUserFromRequest,
+  readBindingOrEnv,
   verifyChairmanRequest,
 } from '@/lib/ensPoints';
 
 export const runtime = 'edge';
 
 type PresenceD1 = NonNullable<ReturnType<typeof getD1Database>>;
+
+async function createChairmanCookieToken(req: NextRequest): Promise<string> {
+  const secret =
+    String(
+      readBindingOrEnv(req, 'CHAIRMAN_COOKIE_SECRET') ||
+        readBindingOrEnv(req, 'CHAIRMAN_PASSCODE') ||
+        readBindingOrEnv(req, 'GOOGLE_CLIENT_SECRET') ||
+        readBindingOrEnv(req, 'GDRIVE_CLIENT_SECRET') ||
+        '',
+    ).trim() || 'KOTERA_CHAIRMAN_SECURE_SALT_2026';
+  const issuedAt = String(Date.now());
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret) as BufferSource,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`CHAIRMAN:${issuedAt}`) as BufferSource);
+  const hex = Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `${issuedAt}.${hex}`;
+}
 
 async function ensurePresenceTable(db: PresenceD1) {
   await db
@@ -85,12 +111,10 @@ export async function GET(req: NextRequest) {
     if (!db) {
       return NextResponse.json({ success: false, error: 'D1 DB 바인딩 없음' }, { status: 500 });
     }
-    const isChairman = await verifyChairmanRequest(
-      req,
-      req.headers.get('x-chairman-passcode') || '',
-    );
+    const headerCode = req.headers.get('x-chairman-passcode') || '';
+    const isChairman = await verifyChairmanRequest(req, headerCode);
     if (!isChairman) {
-      return NextResponse.json({ success: false, error: '총감독 권한이 필요합니다.' }, { status: 403 });
+      return NextResponse.json({ success: false, error: '협회장님 인증이 필요합니다.' }, { status: 401 });
     }
     await ensurePresenceTable(db);
 
@@ -121,7 +145,7 @@ export async function GET(req: NextRequest) {
     const memberCount = list.filter((r) => r.is_member === 1).length;
     const guestCount = list.length - memberCount;
 
-    return NextResponse.json(
+    const res = NextResponse.json(
       {
         success: true,
         onlineTotal: list.length,
@@ -132,6 +156,19 @@ export async function GET(req: NextRequest) {
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
+
+    if (headerCode) {
+      const token = await createChairmanCookieToken(req);
+      res.cookies.set('nstudio_chairman_auth', token, {
+        httpOnly: true,
+        secure: req.nextUrl.origin.startsWith('https://'),
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+
+    return res;
   } catch (err) {
     return NextResponse.json(
       { success: false, error: err instanceof Error ? err.message : '접속자 조회 오류' },
