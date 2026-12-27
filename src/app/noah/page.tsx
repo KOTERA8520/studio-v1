@@ -1085,7 +1085,11 @@ export default function NoahCommandCenterPage() {
     setPresenceLoading(true);
     setPresenceError('');
     try {
-      const res = await fetch('/api/presence', { cache: 'no-store', credentials: 'include' });
+      const res = await fetch('/api/presence', {
+        cache: 'no-store',
+        credentials: 'include',
+        headers: { 'x-chairman-passcode': passcode },
+      });
       const json = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         onlineTotal?: number;
