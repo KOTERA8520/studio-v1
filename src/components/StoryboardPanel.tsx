@@ -323,7 +323,21 @@ export function StoryboardPanel({
   onEnsChange,
   onNeedEnsCharge,
 }: StoryboardPanelProps) {
-  const consumeEnsBeforeAction = async (actionKey: string, memo: string): Promise<boolean> => {
+  const checkLoginAndEnsBeforeImage = async (actionKey: string, memo: string): Promise<boolean> => {
+    try {
+      const userRes = await fetch('/api/da', { method: 'GET', credentials: 'include' });
+      const userJson = (await userRes.json().catch(() => null)) as { success?: boolean; driveConnected?: boolean; isChairman?: boolean } | null;
+      if (!userRes.ok || (!userJson?.driveConnected && !userJson?.isChairman)) {
+        setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
+        setAuthPopupOpen(true);
+        return false;
+      }
+    } catch {
+      setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
+      setAuthPopupOpen(true);
+      return false;
+    }
+
     try {
       const ensRes = await fetch('/api/ens', {
         method: 'POST',
@@ -331,7 +345,11 @@ export function StoryboardPanel({
         credentials: 'include',
         body: JSON.stringify({ action: 'CONSUME', actionKey, memo }),
       });
-      if (ensRes.status === 401) return true;
+      if (ensRes.status === 401) {
+        setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
+        setAuthPopupOpen(true);
+        return false;
+      }
       const ensJson = (await ensRes.json().catch(() => null)) as {
         success?: boolean;
         error?: string;
@@ -449,6 +467,8 @@ export function StoryboardPanel({
   const [isWebtoonPublishModalOpen, setIsWebtoonPublishModalOpen] = useState(false);
   const [webtoonPublishNotice, setWebtoonPublishNotice] = useState('');
   const [webtoonPublishing, setWebtoonPublishing] = useState(false);
+  const [authPopupOpen, setAuthPopupOpen] = useState(false);
+  const [authPopupMsg, setAuthPopupMsg] = useState('');
   const [coverSyncing, setCoverSyncing] = useState(false);
   const [webtoonDupItem, setWebtoonDupItem] = useState<{ id: string; title: string; revision: number } | null>(null);
   const [shopImporting, setShopImporting] = useState(false);
@@ -712,7 +732,7 @@ export function StoryboardPanel({
           : '';
     setStatusNote(`[${char.name}] ${sheetLabel} 생성 중... (시드 ${charSeed})`);
     try {
-      const allowed = await consumeEnsBeforeAction(
+      const allowed = await checkLoginAndEnsBeforeImage(
         `img_${effectiveImageTier.toLowerCase()}_${resolution}`,
         `캐릭터시트(${effectiveImageTier}/${resolution})`,
       );
@@ -1384,7 +1404,7 @@ export function StoryboardPanel({
     });
 
     try {
-      const allowed = await consumeEnsBeforeAction(
+      const allowed = await checkLoginAndEnsBeforeImage(
         `img_${targetTier.toLowerCase()}_${targetRes}`,
         `웹툰컷(${targetTier}/${targetRes})`,
       );
@@ -3260,6 +3280,38 @@ export function StoryboardPanel({
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {authPopupOpen && (
+        <div
+          onClick={() => setAuthPopupOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-xl border border-amber-500/60 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-amber-300">🔒 작업실 입장 필요</h3>
+            <p className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-3 text-xs font-semibold leading-relaxed text-amber-100">
+              {authPopupMsg || '아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.'}
+            </p>
+            <div className="flex flex-col gap-2 pt-2">
+              <a
+                href="/api/drive/auth"
+                className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow"
+              >
+                작업실 입장하기 (구글 드라이브 연결) →
+              </a>
+              <button
+                type="button"
+                onClick={() => setAuthPopupOpen(false)}
+                className="rounded-lg bg-slate-800 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                닫기
+              </button>
             </div>
           </div>
         </div>
