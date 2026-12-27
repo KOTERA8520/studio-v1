@@ -407,7 +407,7 @@ export function StoryboardPanel({
     useState<ScenarioTierOverride>('INHERIT');
   const [resolution, setResolution] = useState<ImageResolution>('720p');
   const [selectedStyleId, setSelectedStyleId] =
-    useState<string>('cinematic_35mm');
+    useState<string>('webtoon_kr');
 
   const [scenarios, setScenarios] = useState<StoryboardScenario[]>([]);
   const [activeScenarioIdx, setActiveScenarioIdx] = useState<number>(0);
@@ -958,7 +958,7 @@ export function StoryboardPanel({
             if (parsed.scenarioTierOverride) setScenarioTierOverride(parsed.scenarioTierOverride);
             if (parsed.imageTierOverride) setImageTierOverride(parsed.imageTierOverride);
             if (parsed.resolution) setResolution(parsed.resolution);
-            if (parsed.selectedStyleId) setSelectedStyleId(parsed.selectedStyleId);
+            if (parsed.selectedStyleId) setSelectedStyleId(parsed.selectedStyleId === 'cinematic_35mm' ? 'cinema_35mm' : parsed.selectedStyleId);
 
             const restoredConfirmed = parsed.confirmedCutsMap ?? {};
             const mergedSnapshots: Record<string, [string, string, string]> = {
@@ -1038,7 +1038,7 @@ export function StoryboardPanel({
                 if (srvWs.scenarioTierOverride) setScenarioTierOverride(srvWs.scenarioTierOverride);
                 if (srvWs.imageTierOverride) setImageTierOverride(srvWs.imageTierOverride);
                 if (srvWs.resolution) setResolution(srvWs.resolution);
-                if (srvWs.selectedStyleId) setSelectedStyleId(srvWs.selectedStyleId);
+                if (srvWs.selectedStyleId) setSelectedStyleId(srvWs.selectedStyleId === 'cinematic_35mm' ? 'cinema_35mm' : srvWs.selectedStyleId);
                 setScenarios(srvWs.scenarios);
                 setActiveScenarioIdx(typeof srvWs.activeScenarioIdx === 'number' ? srvWs.activeScenarioIdx : 0);
                 setActiveCutIdx(typeof srvWs.activeCutIdx === 'number' ? srvWs.activeCutIdx : 0);
