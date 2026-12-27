@@ -507,6 +507,8 @@ interface FriendlyModalState {
   retryAction: ((overrideTier?: ModelTier) => Promise<void> | void) | null;
   authUrl?: string | null;
   authButtonLabel?: string | null;
+  actionButtonLabel?: string | null;
+  onActionButtonClick?: (() => void) | null;
 }
 
 const STAGE_MODE_GUIDES: Record<ActiveStage, Record<ModelTier, string>> = {
@@ -565,6 +567,89 @@ function createBlankProject(id?: string): ProjectWorkspaceData {
     selectedSceneIdx: 0,
     videoClipsByScene: {},
   };
+}
+
+function hasKoreanBatchim(word: string): boolean {
+  const cleaned = (word || '').trim();
+  if (!cleaned) return false;
+  const code = cleaned.charCodeAt(cleaned.length - 1);
+  if (code < 0xac00 || code > 0xd7a3) return false;
+  return (code - 0xac00) % 28 !== 0;
+}
+
+function hasKoreanRieulBatchim(word: string): boolean {
+  const cleaned = (word || '').trim();
+  if (!cleaned) return false;
+  const code = cleaned.charCodeAt(cleaned.length - 1);
+  if (code < 0xac00 || code > 0xd7a3) return false;
+  return (code - 0xac00) % 28 === 8;
+}
+
+function replaceNameWithKoreanParticles(
+  text: string,
+  oldName: string,
+  newName: string
+): { text: string; count: number } {
+  const cleanOld = (oldName || '').trim();
+  const cleanNew = (newName || '').trim();
+  if (!text || cleanOld.length < 2 || !cleanNew || cleanOld === cleanNew) {
+    return { text, count: 0 };
+  }
+  const batchim = hasKoreanBatchim(cleanNew);
+  const rieul = hasKoreanRieulBatchim(cleanNew);
+  const particlePairs: Array<[string, string, string]> = [
+    ['이에요', '예요', batchim ? '이에요' : '예요'],
+    ['으로서', '로서', batchim && !rieul ? '으로서' : '로서'],
+    ['이랑', '랑', batchim ? '이랑' : '랑'],
+    ['으로', '로', batchim && !rieul ? '으로' : '로'],
+    ['이', '가', batchim ? '이' : '가'],
+    ['은', '는', batchim ? '은' : '는'],
+    ['을', '를', batchim ? '을' : '를'],
+    ['과', '와', batchim ? '과' : '와'],
+    ['아', '야', batchim ? '아' : '야'],
+  ];
+
+  let result = '';
+  let cursor = 0;
+  let count = 0;
+  while (cursor < text.length) {
+    const idx = text.indexOf(cleanOld, cursor);
+    if (idx === -1) {
+      result += text.slice(cursor);
+      break;
+    }
+    result += text.slice(cursor, idx) + cleanNew;
+    let nextPos = idx + cleanOld.length;
+    const tail = text.slice(nextPos);
+    for (const [withB, withoutB, replacement] of particlePairs) {
+      const matched = tail.startsWith(withB)
+        ? withB
+        : tail.startsWith(withoutB)
+        ? withoutB
+        : '';
+      if (matched) {
+        const afterChar = tail[matched.length] || '';
+        if (!afterChar || !/[가-힣]/.test(afterChar)) {
+          result += replacement;
+          nextPos += matched.length;
+          break;
+        }
+      }
+    }
+    cursor = nextPos;
+    count += 1;
+  }
+  return { text: result, count };
+}
+
+function snapshotCharNames(pkgs: WorldCharacterPackage[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  pkgs.forEach((p) => {
+    (p.characters || []).forEach((c, idx) => {
+      map[`${p.id}::${idx}`] = (c.name || '').trim();
+    });
+  });
+  return map;
 }
 
 function createManualCharacterSlot(indexNumber: number): CharacterProfile {
@@ -1296,6 +1381,19 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [isAddingCharacter, setIsAddingCharacter] = useState(false);
   const [dirtyCharKeys, setDirtyCharKeys] = useState<Record<string, boolean>>({});
   const [showRestartConfirmModal, setShowRestartConfirmModal] = useState(false);
+  const genreSectionRef = useRef<HTMLDivElement | null>(null);
+  const [highlightGenreSection, setHighlightGenreSection] = useState(false);
+  const [charBaselineNames, setCharBaselineNames] = useState<Record<string, string>>({});
+  const [isSyncingOutlineChar, setIsSyncingOutlineChar] = useState(false);
+  const [outlineCharSyncModal, setOutlineCharSyncModal] = useState<{
+    isOpen: boolean;
+    mode: 'RENAME' | 'ADD';
+    pkgId: string;
+    charIdx: number;
+    oldName: string;
+    newName: string;
+    affectedChapters: number[];
+  } | null>(null);
 
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
   const [copyrightLogs, setCopyrightLogs] = useState<CopyrightConsentLog[]>([]);
@@ -1822,6 +1920,8 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     setShowTopBulkWorldBox(false);
     setTopBulkWorldText('');
     setDirtyCharKeys({});
+    setCharBaselineNames(snapshotCharNames(norm.worldCharPackages));
+    setOutlineCharSyncModal(null);
     loadVarSelectionForChapter(norm.id, norm.currentChapter);
     setCopiedNovel(false);
     lastAutoSaveFingerprintRef.current = JSON.stringify(norm);
@@ -2273,7 +2373,42 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
   };
 
   const closeFriendlyPopup = () => {
-    setModalState((prev) => ({ ...prev, isOpen: false, authUrl: null, detailMessage: '' }));
+    setModalState((prev) => ({
+      ...prev,
+      isOpen: false,
+      authUrl: null,
+      detailMessage: '',
+      actionButtonLabel: null,
+      onActionButtonClick: null,
+    }));
+  };
+
+  const scrollToGenreSection = () => {
+    setIsGenreExpanded(true);
+    setHighlightGenreSection(true);
+    setTimeout(() => {
+      genreSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+    setTimeout(() => {
+      setHighlightGenreSection(false);
+    }, 2200);
+  };
+
+  const requireGenreSelectedOrPopup = (tierForMsg: ModelTier = selectedTier): boolean => {
+    if (selectedGenres.length > 0 || genre.trim()) return true;
+    setModalState({
+      isOpen: true,
+      title: '🎭 장르 선택 필요',
+      message: '장르부터 선택후 이용해 주시기 바랍니다.',
+      detailMessage: '',
+      suggestedTiers: [],
+      retryAction: null,
+      authUrl: null,
+      authButtonLabel: null,
+      actionButtonLabel: '장르선택하기',
+      onActionButtonClick: scrollToGenreSection,
+    });
+    return false;
   };
 
   const handleOpenStudioFromHeader = (targetStage: ActiveStage) => {
@@ -2685,6 +2820,7 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
         setSelectedPackageId(nextSelectedId);
         setExpandedPackageId(nextExpandedId);
         setDirtyCharKeys({});
+        setCharBaselineNames(snapshotCharNames(pkgs));
       }
       setIsWorldCharConfirmed(true);
     } catch (e: any) {
@@ -2700,6 +2836,7 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
     outlinesSnapshot: ChapterOutlineItem[] = outlineList,
     overrideTier?: ModelTier
   ) => {
+    if (!requireGenreSelectedOrPopup(overrideTier || selectedTier)) return;
     if (hasConfirmedChapter1OrMore) {
       setChangeScopeModal({
         isOpen: true,
@@ -2996,6 +3133,7 @@ const handleGenerateOutline = async (
   };
 
   const handleAddCharacterSlot = async (pkgId?: string, overrideTier?: ModelTier) => {
+    if (!requireGenreSelectedOrPopup(overrideTier || selectedTier)) return;
     const targetPkgId = pkgId || ensureTargetPackageForCharacterAdd();
     const existingPkg = worldCharPackages.find((p) => p.id === targetPkgId) || null;
     if (existingPkg && existingPkg.characters.length >= MAX_CHARACTERS) {
@@ -3058,11 +3196,30 @@ const handleGenerateOutline = async (
         });
       });
 
+      const insertedIdx = existingPkg ? existingCharacters.length : 1;
+      setCharBaselineNames((prev) => ({
+        ...prev,
+        [`${targetPkgId}::${insertedIdx}`]: generatedChar.name.trim(),
+      }));
       setExpandedPackageId(targetPkgId);
       setSelectedPackageId(targetPkgId);
       setDriveNotice(
         `[${generatedChar.name}] 인물이 세계관과 설정에 맞춰 자동 생성·확정되었습니다. 확정된 이야기(장)에는 소급 적용되지 않습니다.`
       );
+      const editableChapters = outlineList
+        .filter((o) => !chapterArchive[o.chapter]?.confirmed)
+        .map((o) => o.chapter);
+      if (editableChapters.length > 0) {
+        setOutlineCharSyncModal({
+          isOpen: true,
+          mode: 'ADD',
+          pkgId: targetPkgId,
+          charIdx: insertedIdx,
+          oldName: '',
+          newName: generatedChar.name.trim(),
+          affectedChapters: editableChapters,
+        });
+      }
     } catch (e: any) {
       openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
         handleAddCharacterSlot(targetPkgId, nextTier)
@@ -3131,15 +3288,127 @@ const handleGenerateOutline = async (
     setIsWorldCharConfirmed(false);
   };
 
+  const handleExecuteOutlineRename = (oldName: string, newName: string) => {
+    setOutlineCharSyncModal(null);
+    let updatedChapterCount = 0;
+    let totalReplaceCount = 0;
+    const nextOutlines = outlineList.map((item) => {
+      if (chapterArchive[item.chapter]?.confirmed) return item;
+      const tRes = replaceNameWithKoreanParticles(item.title, oldName, newName);
+      const sRes = replaceNameWithKoreanParticles(item.summary, oldName, newName);
+      const hit = tRes.count + sRes.count;
+      if (hit > 0) {
+        updatedChapterCount += 1;
+        totalReplaceCount += hit;
+        return { ...item, title: tRes.text, summary: sRes.text };
+      }
+      return item;
+    });
+    if (updatedChapterCount > 0) {
+      setOutlineList(nextOutlines);
+      setOutlineVersion((prev) => prev + 1);
+      setDriveNotice(
+        `✓ 미확정 목차 ${updatedChapterCount}개 장에서 [${oldName}] → [${newName}] (${totalReplaceCount}곳, 조사 자동 보정) 일괄 변경되었습니다.`
+      );
+    }
+  };
+
+  const handleSyncOutlineWithCharacters = async (
+    targetCharacterName?: string,
+    overrideTier?: ModelTier
+  ) => {
+    const tierToUse = overrideTier || selectedTier;
+    if (!requireGenreSelectedOrPopup(tierToUse)) return;
+    if (outlineList.length === 0) {
+      openFriendlyPopup(
+        '먼저 30장 인덱스(목차)를 생성해 주세요.',
+        tierToUse,
+        undefined,
+        '📑 목차 확인 안내'
+      );
+      return;
+    }
+    const lockedOutlines = outlineList.filter((o) =>
+      Boolean(chapterArchive[o.chapter]?.confirmed)
+    );
+    const editableOutlines = outlineList.filter(
+      (o) => !chapterArchive[o.chapter]?.confirmed
+    );
+    if (editableOutlines.length === 0) {
+      openFriendlyPopup(
+        '모든 장이 이미 확정되어 변경할 수 있는 미확정 장 목차가 없습니다.',
+        tierToUse,
+        undefined,
+        '📑 목차 잠금 안내'
+      );
+      return;
+    }
+
+    setOutlineCharSyncModal(null);
+    setIsSyncingOutlineChar(true);
+    try {
+      const { worldviewContext, characterContext } = getActiveWorldAndCharContext();
+      const data = await requestApi(
+        'SYNC_OUTLINE_CHAR',
+        {
+          genre,
+          worldviewContext,
+          characterContext,
+          targetCharacterName: targetCharacterName || '',
+          lockedOutlines,
+          editableOutlines,
+        },
+        tierToUse
+      );
+      const returned: ChapterOutlineItem[] = Array.isArray(data?.outlines)
+        ? data.outlines.map((item: any) => ({
+            chapter: Number(item?.chapter),
+            title: String(item?.title || '').trim(),
+            summary: String(item?.summary || '').trim(),
+          }))
+        : [];
+      if (returned.length === 0) {
+        throw new Error('반영된 미확정 목차 응답이 비어 있습니다.');
+      }
+      const updateMap = new Map<number, ChapterOutlineItem>();
+      for (const r of returned) {
+        if (r.chapter >= 1 && r.chapter <= TOTAL_CHAPTERS && r.title) {
+          updateMap.set(r.chapter, r);
+        }
+      }
+      // 이중 잠금: 확정된 장은 절대 덮어쓰지 않음
+      const merged = outlineList.map((orig) => {
+        if (chapterArchive[orig.chapter]?.confirmed) return orig;
+        const updated = updateMap.get(orig.chapter);
+        return updated ? { ...orig, title: updated.title, summary: updated.summary } : orig;
+      });
+      setOutlineList(merged);
+      setOutlineVersion((prev) => prev + 1);
+      setShowOutlineList(true);
+      setDriveNotice(
+        `✓ 확정 장(${lockedOutlines.length}개)은 보호하고 미확정 장 목차(${editableOutlines.length}개)에 ${targetCharacterName ? `[${targetCharacterName}] ` : ''}캐릭터 설정을 반영했습니다.`
+      );
+    } catch (e: any) {
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        handleSyncOutlineWithCharacters(targetCharacterName, nextTier)
+      );
+    } finally {
+      setIsSyncingOutlineChar(false);
+    }
+  };
+
   const handleConfirmSingleCharacter = (
     pkgId: string,
     charIdx: number,
     charName: string
   ) => {
     const key = `${pkgId}::${charIdx}`;
+    const prevName = (charBaselineNames[key] || '').trim();
+    const nextName = (charName || '').trim();
     const nextDirty = { ...dirtyCharKeys };
     delete nextDirty[key];
     setDirtyCharKeys(nextDirty);
+    setCharBaselineNames((prev) => ({ ...prev, [key]: nextName }));
 
     const hasRemainingDirtyInPkg = Object.keys(nextDirty).some((k) =>
       k.startsWith(`${pkgId}::`)
@@ -3148,8 +3417,34 @@ const handleGenerateOutline = async (
       setIsWorldCharConfirmed(true);
     }
     setDriveNotice(
-      `✓ [${charName.trim() || `인물 #${charIdx + 1}`}] 수정 내용이 확정·저장되었습니다.`
+      `✓ [${nextName || `인물 #${charIdx + 1}`}] 수정 내용이 확정·저장되었습니다.`
     );
+
+    if (
+      prevName.length >= 2 &&
+      nextName.length >= 2 &&
+      prevName !== nextName &&
+      outlineList.length > 0
+    ) {
+      const affectedChapters = outlineList
+        .filter(
+          (item) =>
+            !chapterArchive[item.chapter]?.confirmed &&
+            (item.title.includes(prevName) || item.summary.includes(prevName))
+        )
+        .map((item) => item.chapter);
+      if (affectedChapters.length > 0) {
+        setOutlineCharSyncModal({
+          isOpen: true,
+          mode: 'RENAME',
+          pkgId,
+          charIdx,
+          oldName: prevName,
+          newName: nextName,
+          affectedChapters,
+        });
+      }
+    }
   };
 
   const recordCopyrightAgreement = (sourceLabel: string, textSample: string) => {
@@ -3307,6 +3602,7 @@ const handleGenerateOutline = async (
       'SERIES_TITLES',
       'NOVEL',
       'ADD_CHARACTER',
+      'SYNC_OUTLINE_CHAR',
     ]);
     const endpoint = novelSteps.has(step) ? '/api/novel' : '/api/generate';
     const res = await fetch(endpoint, {
@@ -3509,6 +3805,7 @@ const handleRecommendSeriesTitles = async (
   };
 
   const handleConfirmWorldCharPackage = () => {
+    if (!requireGenreSelectedOrPopup(selectedTier)) return;
     if (!selectedPackageId) {
       openFriendlyPopup(
         '세계관 & 캐릭터 시트 통합 후보 중 하나를 선택한 뒤 확정해 주세요.',
@@ -3520,6 +3817,7 @@ const handleRecommendSeriesTitles = async (
     }
 
     setDirtyCharKeys({});
+    setCharBaselineNames(snapshotCharNames(worldCharPackages));
     setIsWorldCharConfirmed(true);
   };
 
@@ -4359,8 +4657,13 @@ const handleGenerateNovel = async (
             </div>
 
             <div
+              ref={genreSectionRef}
               onClick={(e) => e.stopPropagation()}
-              className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs"
+              className={`bg-slate-950 border rounded-lg p-3 space-y-2.5 text-xs transition-all duration-300 ${
+                highlightGenreSection
+                  ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_24px_rgba(251,191,36,0.35)]'
+                  : 'border-slate-800'
+              }`}
             >
               <button
                 type="button"
@@ -4507,6 +4810,19 @@ const handleGenerateNovel = async (
                     >
                       {isPackageLoading ? '추천 중...' : '세트 추천'}
                     </button>
+                    {outlineList.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isSyncingOutlineChar}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleSyncOutlineWithCharacters();
+                        }}
+                        className="px-2.5 py-1 rounded bg-amber-700 hover:bg-amber-600 disabled:opacity-50 text-white text-[11px] font-semibold transition"
+                      >
+                        {isSyncingOutlineChar ? '목차 반영 중...' : '목차에 인물 반영'}
+                      </button>
+                    )}
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -6173,6 +6489,68 @@ const handleGenerateNovel = async (
         </div>
       )}
 
+      {outlineCharSyncModal?.isOpen && (
+        <div
+          onClick={() => setOutlineCharSyncModal(null)}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-amber-500/70 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-amber-300">
+              {outlineCharSyncModal.mode === 'RENAME'
+                ? '🔁 목차 인물명 일괄 변경 (0엔스)'
+                : '✨ 미확정 장 목차에 새 인물 반영'}
+            </h3>
+            {outlineCharSyncModal.mode === 'RENAME' ? (
+              <p className="text-xs text-slate-200 leading-relaxed">
+                미확정 목차 <span className="font-bold text-amber-200">{outlineCharSyncModal.affectedChapters.length}개 장</span>
+                (제{outlineCharSyncModal.affectedChapters.slice(0, 6).join(', ')}장
+                {outlineCharSyncModal.affectedChapters.length > 6 ? ' 등' : ''})에 이전 이름{' '}
+                <span className="font-bold text-rose-300">[{outlineCharSyncModal.oldName}]</span>이(가) 포함되어 있습니다.{' '}
+                새 이름 <span className="font-bold text-emerald-300">[{outlineCharSyncModal.newName}]</span>(으)로
+                한글 조사까지 자동 보정해 일괄 변경할까요?
+              </p>
+            ) : (
+              <p className="text-xs text-slate-200 leading-relaxed">
+                새로 추가된 <span className="font-bold text-emerald-300">[{outlineCharSyncModal.newName}]</span> 인물을
+                미확정 목차 <span className="font-bold text-amber-200">{outlineCharSyncModal.affectedChapters.length}개 장</span>에
+                AI로 자연스럽게 반영할까요? (확정된 장의 목차·본문은 절대 변경되지 않습니다.)
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setOutlineCharSyncModal(null)}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+              >
+                {outlineCharSyncModal.mode === 'RENAME' ? '이름만 변경' : '나중에'}
+              </button>
+              <button
+                type="button"
+                disabled={isSyncingOutlineChar}
+                onClick={() => {
+                  if (outlineCharSyncModal.mode === 'RENAME') {
+                    handleExecuteOutlineRename(
+                      outlineCharSyncModal.oldName,
+                      outlineCharSyncModal.newName
+                    );
+                  } else {
+                    void handleSyncOutlineWithCharacters(outlineCharSyncModal.newName);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {outlineCharSyncModal.mode === 'RENAME'
+                  ? '미확정 장 일괄 변경 (0엔스)'
+                  : '미확정 장 목차에 반영'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showRestartConfirmModal && (
         <div
           onClick={() => setShowRestartConfirmModal(false)}
@@ -6294,6 +6672,22 @@ const handleGenerateNovel = async (
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {modalState.actionButtonLabel && modalState.onActionButtonClick && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const act = modalState.onActionButtonClick;
+                    closeFriendlyPopup();
+                    if (act) act();
+                  }}
+                  className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow"
+                >
+                  {modalState.actionButtonLabel}
+                </button>
               </div>
             )}
 
