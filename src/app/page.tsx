@@ -1292,6 +1292,10 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [bulkCharText, setBulkCharText] = useState<Record<string, string>>({});
   const [showTopBulkWorldBox, setShowTopBulkWorldBox] = useState(false);
   const [topBulkWorldText, setTopBulkWorldText] = useState('');
+  const [isGenreExpanded, setIsGenreExpanded] = useState(false);
+  const [isAddingCharacter, setIsAddingCharacter] = useState(false);
+  const [dirtyCharKeys, setDirtyCharKeys] = useState<Record<string, boolean>>({});
+  const [showRestartConfirmModal, setShowRestartConfirmModal] = useState(false);
 
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
   const [copyrightLogs, setCopyrightLogs] = useState<CopyrightConsentLog[]>([]);
@@ -1817,6 +1821,7 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     setBulkCharText({});
     setShowTopBulkWorldBox(false);
     setTopBulkWorldText('');
+    setDirtyCharKeys({});
     loadVarSelectionForChapter(norm.id, norm.currentChapter);
     setCopiedNovel(false);
     lastAutoSaveFingerprintRef.current = JSON.stringify(norm);
@@ -2679,8 +2684,9 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
         setWorldCharPackages(pkgs);
         setSelectedPackageId(nextSelectedId);
         setExpandedPackageId(nextExpandedId);
+        setDirtyCharKeys({});
       }
-      setIsWorldCharConfirmed(false);
+      setIsWorldCharConfirmed(true);
     } catch (e: any) {
       openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
         performGenerateWorldCharPackages(outlinesSnapshot, nextTier)
@@ -2758,6 +2764,7 @@ const getActiveWorldAndCharContext = () => {
           existingNovelContext,
           previousOutline: isRegenerate ? outlineList : [],
           changeIntent: outlineIntent.trim(),
+          priorityOrder: ['WORLD_CHAR', 'GENRE', 'CHANGE_INTENT'],
         },
         tierToUse
       );
@@ -2988,41 +2995,80 @@ const handleGenerateOutline = async (
     return newPkgId;
   };
 
-  const handleAddCharacterSlot = (pkgId?: string, insertAfterIdx?: number) => {
+  const handleAddCharacterSlot = async (pkgId?: string, overrideTier?: ModelTier) => {
     const targetPkgId = pkgId || ensureTargetPackageForCharacterAdd();
-    let added = false;
-
-    setWorldCharPackages((prev) =>
-      prev.map((pkg) => {
-        if (pkg.id !== targetPkgId) return pkg;
-        if (pkg.characters.length >= MAX_CHARACTERS) return pkg;
-        added = true;
-        const nextSlot = createManualCharacterSlot(pkg.characters.length + 1);
-        const nextChars = [...pkg.characters];
-        if (typeof insertAfterIdx === 'number' && insertAfterIdx >= 0) {
-          nextChars.splice(insertAfterIdx + 1, 0, nextSlot);
-        } else {
-          nextChars.push(nextSlot);
-        }
-        return { ...pkg, characters: nextChars };
-      })
-    );
-
-    setExpandedPackageId(targetPkgId);
-    setSelectedPackageId(targetPkgId);
-
-    if (added) {
-      setIsWorldCharConfirmed(false);
-      setDriveNotice(
-        '새 등장인물이 추가되었습니다. 확정된 이야기(장)에는 소급 적용되지 않습니다.'
-      );
-    } else {
+    const existingPkg = worldCharPackages.find((p) => p.id === targetPkgId) || null;
+    if (existingPkg && existingPkg.characters.length >= MAX_CHARACTERS) {
       openFriendlyPopup(
         `등장인물은 최대 ${MAX_CHARACTERS}명까지 등록할 수 있습니다.`,
-        selectedTier,
+        overrideTier || selectedTier,
         undefined,
         '👤 등장인물 인원 안내'
       );
+      return;
+    }
+
+    const tierToUse = overrideTier || selectedTier;
+    const fallbackMain = buildFallbackCharacterFromSetting(protagonist, genre);
+    const worldviewContext = existingPkg
+      ? `${existingPkg.title} | 시대: ${existingPkg.era} | 배경: ${existingPkg.environment} | 가치관: ${existingPkg.valuesAndEthos} | 추구·규칙: ${existingPkg.goalAndRule}`
+      : '';
+    const existingCharacters = existingPkg ? existingPkg.characters : [];
+
+    setIsAddingCharacter(true);
+    try {
+      const data = await requestApi(
+        'ADD_CHARACTER',
+        {
+          genre,
+          seriesTitle: currentProjectTitle === '무제' ? '' : currentProjectTitle,
+          protagonistSetting: protagonist,
+          ifEvent: ifVariable.trim(),
+          worldviewContext,
+          existingCharacters,
+        },
+        tierToUse
+      );
+
+      const fallbackSlot = createManualCharacterSlot(existingCharacters.length + 1);
+      const generatedChar = sanitizeCharacterProfiles(
+        data?.character ? [data.character] : [],
+        fallbackSlot
+      )[0];
+
+      setWorldCharPackages((prev) => {
+        const hasTarget = prev.some((p) => p.id === targetPkgId);
+        if (!hasTarget) {
+          return [
+            {
+              id: targetPkgId,
+              title: `${currentProjectTitle} · 통합 세트`,
+              era: '',
+              environment: '',
+              valuesAndEthos: '',
+              goalAndRule: '',
+              characters: [fallbackMain, generatedChar].slice(0, MAX_CHARACTERS),
+            },
+          ];
+        }
+        return prev.map((pkg) => {
+          if (pkg.id !== targetPkgId) return pkg;
+          if (pkg.characters.length >= MAX_CHARACTERS) return pkg;
+          return { ...pkg, characters: [...pkg.characters, generatedChar] };
+        });
+      });
+
+      setExpandedPackageId(targetPkgId);
+      setSelectedPackageId(targetPkgId);
+      setDriveNotice(
+        `[${generatedChar.name}] 인물이 세계관과 설정에 맞춰 자동 생성·확정되었습니다. 확정된 이야기(장)에는 소급 적용되지 않습니다.`
+      );
+    } catch (e: any) {
+      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+        handleAddCharacterSlot(targetPkgId, nextTier)
+      );
+    } finally {
+      setIsAddingCharacter(false);
     }
   };
 
@@ -3048,6 +3094,20 @@ const handleGenerateOutline = async (
         return { ...pkg, characters: nextChars };
       })
     );
+    setDirtyCharKeys((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(`${pkgId}::`)) {
+          next[k] = v;
+          continue;
+        }
+        const idxNum = Number(k.split('::')[1]);
+        if (idxNum === charIdx) continue;
+        const shifted = idxNum > charIdx ? idxNum - 1 : idxNum;
+        next[`${pkgId}::${shifted}`] = v;
+      }
+      return next;
+    });
     setIsWorldCharConfirmed(false);
     setDriveNotice(`[${charName}] 인물이 시트에서 삭제되었습니다.`);
   };
@@ -3067,7 +3127,29 @@ const handleGenerateOutline = async (
         return { ...pkg, characters: nextChars };
       })
     );
+    setDirtyCharKeys((prev) => ({ ...prev, [`${pkgId}::${charIdx}`]: true }));
     setIsWorldCharConfirmed(false);
+  };
+
+  const handleConfirmSingleCharacter = (
+    pkgId: string,
+    charIdx: number,
+    charName: string
+  ) => {
+    const key = `${pkgId}::${charIdx}`;
+    const nextDirty = { ...dirtyCharKeys };
+    delete nextDirty[key];
+    setDirtyCharKeys(nextDirty);
+
+    const hasRemainingDirtyInPkg = Object.keys(nextDirty).some((k) =>
+      k.startsWith(`${pkgId}::`)
+    );
+    if (!hasRemainingDirtyInPkg && selectedPackageId === pkgId) {
+      setIsWorldCharConfirmed(true);
+    }
+    setDriveNotice(
+      `✓ [${charName.trim() || `인물 #${charIdx + 1}`}] 수정 내용이 확정·저장되었습니다.`
+    );
   };
 
   const recordCopyrightAgreement = (sourceLabel: string, textSample: string) => {
@@ -3224,6 +3306,7 @@ const handleGenerateOutline = async (
       'WORLD_CHAR_PACKAGES',
       'SERIES_TITLES',
       'NOVEL',
+      'ADD_CHARACTER',
     ]);
     const endpoint = novelSteps.has(step) ? '/api/novel' : '/api/generate';
     const res = await fetch(endpoint, {
@@ -3236,12 +3319,20 @@ const handleGenerateOutline = async (
         payload,
       }),
     });
-    const json = (await res.json().catch(() => null)) as GenerateApiJsonResponse | null;
+    const json = (await res.json().catch(() => null)) as (GenerateApiJsonResponse & {
+      needAuth?: boolean;
+      authUrl?: string;
+    }) | null;
     if (!res.ok || !json?.success) {
       const errMsg = json?.error || `HTTP ${res.status} API 호출 오류`;
       const detail = json?.detail || json?.modelUsed || '';
       const combined = detail ? `${errMsg} (${detail})` : errMsg;
-      throw new Error(combined);
+      const errObj = new Error(combined) as Error & { needAuth?: boolean; authUrl?: string };
+      if (res.status === 401 || json?.needAuth) {
+        errObj.needAuth = true;
+        errObj.authUrl = json?.authUrl || '/api/drive/auth';
+      }
+      throw errObj;
     }
     return json.data;
   };
@@ -3353,6 +3444,29 @@ const handleRecommendSeriesTitles = async (
     overrideTier?: ModelTier
   ) => {
     const tierToUse = overrideTier || selectedTier;
+    const missingItems: string[] = [];
+
+    if (selectedGenres.length === 0 && !genre.trim()) {
+      missingItems.push('장르 선택');
+    }
+    if (!isOutlineConfirmed || outlinesSnapshot.length === 0) {
+      missingItems.push('목차(인덱스)');
+    }
+    if (!isWorldCharConfirmed || !selectedPackageId) {
+      missingItems.push('세계관 & 캐릭터 시트');
+    }
+
+    if (missingItems.length > 0) {
+      const missingText = missingItems.join(', ');
+      openFriendlyPopup(
+        `${missingText}이(가) 아직 확정되지 않았으니 ${missingText}을(를) 먼저 확정 후 다시 요청해 주세요.`,
+        tierToUse,
+        undefined,
+        '🏷️ 제목 추천 사전 확정 안내'
+      );
+      return;
+    }
+
     setIsTitleSuggestLoading(true);
     try {
       const { worldviewContext, characterContext } = getActiveWorldAndCharContext();
@@ -3367,6 +3481,8 @@ const handleRecommendSeriesTitles = async (
           outlineSummary: outlinesSnapshot
             .map((o) => `${o.chapter}장 ${o.title}: ${o.summary}`)
             .join('\n'),
+          hookDirective:
+            '평범한 문학적 제목을 배제하고, 대중 인기 키워드·갈등·반전·욕망·카타르시스를 살려 클릭을 유도하는 후킹 극대화 제목 4개를 뽑아주세요.',
         },
         tierToUse
       );
@@ -3403,6 +3519,7 @@ const handleRecommendSeriesTitles = async (
       return;
     }
 
+    setDirtyCharKeys({});
     setIsWorldCharConfirmed(true);
   };
 
@@ -3434,12 +3551,40 @@ const handleRecommendSeriesTitles = async (
     setIsCustomTitleMode(false);
   };
 
+const handleConfirmRestartNovelFromChapter1 = async () => {
+    setShowRestartConfirmModal(false);
+    setChapterArchive({});
+    setNovelContent('');
+    setCurrentChapter(1);
+    setChapterVersion(1);
+    clearVarSelectionForChapter(activeProjectId, 1);
+    setChapterTtsMap({});
+    setTtsAudioUrl('');
+    setTtsNotice('');
+    setIsTtsResultModalOpen(false);
+    setDuplicatePublishItem(null);
+    await handleGenerateNovel('NEW_FIRST');
+  };
+
 const handleGenerateNovel = async (
     mode: 'NEW_FIRST' | 'BRANCH' | 'NEXT_CHAPTER' = 'BRANCH',
     overrideTier?: ModelTier
   ) => {
     setActiveStage('NOVEL');
     const tierToUse = overrideTier || selectedTier;
+
+    if (!driveConnected && !isChairman) {
+      openFriendlyPopup(
+        '이 작업은 작업실 입장하신 후 이용하실 수 있습니다',
+        tierToUse,
+        undefined,
+        '🔒 스튜디오 작업실 입장 안내',
+        '/api/drive/auth',
+        '',
+        '스튜디오 작업실 입장하기'
+      );
+      return;
+    }
 
     let targetChapter = currentChapter;
     let nextVer = chapterVersion + 1;
@@ -3543,9 +3688,21 @@ const handleGenerateNovel = async (
       setNovelContent(fullText);
       saveChapterToArchive(targetChapter, fullText, nextVer, false, appliedLogs);
     } catch (e: any) {
-      openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
-        handleGenerateNovel(mode, nextTier)
-      );
+      if (e?.needAuth) {
+        openFriendlyPopup(
+          '이 작업은 작업실 입장하신 후 이용하실 수 있습니다',
+          tierToUse,
+          undefined,
+          '🔒 스튜디오 작업실 입장 안내',
+          e?.authUrl || '/api/drive/auth',
+          '',
+          '스튜디오 작업실 입장하기'
+        );
+      } else {
+        openFriendlyPopup(e?.message || '', tierToUse, (nextTier) =>
+          handleGenerateNovel(mode, nextTier)
+        );
+      }
 } finally {
       setIsNovelLoading(false);
       setGeneratingNovelChapter(null);
@@ -4205,23 +4362,47 @@ const handleGenerateNovel = async (
               onClick={(e) => e.stopPropagation()}
               className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2.5 text-xs"
             >
-              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-slate-800 pb-2">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-emerald-300">
-                    🎭 장르 선택 (최대 4개까지 중복선택 가능)
+              <button
+                type="button"
+                onClick={() => setIsGenreExpanded((prev) => !prev)}
+                className={`w-full flex items-center justify-between gap-2 flex-wrap text-left ${
+                  isGenreExpanded ? 'border-b border-slate-800 pb-2' : ''
+                }`}
+              >
+                <div className="space-y-0.5 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-emerald-300">
+                      🎭 장르 선택 (최대 4개까지 중복선택 가능)
+                    </span>
+                    <span className="text-[11px] text-amber-300 font-medium">
+                      (현재 {selectedGenres.length}/{MAX_GENRE_SELECTION}개 선택됨)
+                    </span>
                   </div>
-                  <div className="text-[11px] text-amber-300 font-medium">
-                    최대 4개까지 중복선택 가능 (현재 {selectedGenres.length}/{MAX_GENRE_SELECTION}개 선택됨)
-                  </div>
+                  {!isGenreExpanded && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {selectedGenres.length > 0 ? (
+                        selectedGenres.map((g) => (
+                          <span
+                            key={g}
+                            className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/70 text-[11px] font-semibold text-emerald-200"
+                          >
+                            {g}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[11px] text-slate-500">
+                          선택된 장르 없음 — 클릭하여 장르를 펼쳐 선택하세요
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  선택 장르:{' '}
-                  <span className="text-emerald-200 font-semibold">
-                    {genre || '선택된 장르 없음'}
-                  </span>
-                </div>
-              </div>
+                <span className="shrink-0 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">
+                  {isGenreExpanded ? '▲ 접기' : '▼ 펼치기'}
+                </span>
+              </button>
 
+              {isGenreExpanded && (
               <div className="max-h-60 overflow-y-auto pr-1 space-y-3">
                 {GENRE_GROUPS.map((group) => (
                   <div key={group.category} className="space-y-1.5">
@@ -4261,6 +4442,7 @@ const handleGenerateNovel = async (
                   </div>
                 ))}
               </div>
+              )}
             </div>
 
             <div className="space-y-1 text-xs">
@@ -4297,13 +4479,14 @@ const handleGenerateNovel = async (
 
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
+                      disabled={isAddingCharacter}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleAddCharacterSlot(selectedPackageId || worldCharPackages[0]?.id);
+                        void handleAddCharacterSlot(selectedPackageId || worldCharPackages[0]?.id);
                       }}
-                      className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold transition"
+                      className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-bold transition"
                     >
-                      인물추가하기
+                      {isAddingCharacter ? '인물 생성 중...' : '인물추가하기'}
                     </button>
                     <button
                       onClick={(e) => {
@@ -4539,15 +4722,6 @@ const handleGenerateNovel = async (
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleAddCharacterSlot(pkg.id);
-                                      }}
-                                      className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-bold"
-                                    >
-                                      인물추가하기
-                                    </button>
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
                                         setShowBulkCharBox((prev) => ({
                                           ...prev,
                                           [pkg.id]: !prev[pkg.id],
@@ -4600,15 +4774,32 @@ const handleGenerateNovel = async (
                                           인물 #{cIdx + 1}
                                         </span>
                                         <div className="flex items-center gap-1">
-                                          <button
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleAddCharacterSlot(pkg.id, cIdx);
-                                            }}
-                                            className="px-1.5 py-0.5 rounded bg-emerald-900/80 hover:bg-emerald-800 text-emerald-200 text-[10px] font-semibold"
-                                          >
-                                            인물추가하기
-                                          </button>
+                                          {(() => {
+                                            const charDirty = Boolean(
+                                              dirtyCharKeys[`${pkg.id}::${cIdx}`]
+                                            );
+                                            return (
+                                              <button
+                                                type="button"
+                                                disabled={!charDirty}
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handleConfirmSingleCharacter(
+                                                    pkg.id,
+                                                    cIdx,
+                                                    ch.name
+                                                  );
+                                                }}
+                                                className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
+                                                  charDirty
+                                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-300 shadow cursor-pointer'
+                                                    : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
+                                                }`}
+                                              >
+                                                {charDirty ? '확정하기' : '확정됨'}
+                                              </button>
+                                            );
+                                          })()}
                                           {charsToShow.length > 1 && (
                                             <button
                                               onClick={(e) => {
@@ -5089,12 +5280,33 @@ const handleGenerateNovel = async (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleGenerateNovel('NEW_FIRST');
+                  const isCh1Confirmed = Boolean(chapterArchive[1]?.confirmed);
+                  if (!driveConnected && !isChairman) {
+                    openFriendlyPopup(
+                      '이 작업은 작업실 입장하신 후 이용하실 수 있습니다',
+                      selectedTier,
+                      undefined,
+                      '🔒 스튜디오 작업실 입장 안내',
+                      '/api/drive/auth',
+                      '',
+                      '스튜디오 작업실 입장하기'
+                    );
+                    return;
+                  }
+                  if (isCh1Confirmed) {
+                    setShowRestartConfirmModal(true);
+                  } else {
+                    void handleGenerateNovel('NEW_FIRST');
+                  }
                 }}
                 disabled={isNovelLoading}
                 className="bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white font-semibold py-2 px-3 rounded text-xs transition"
               >
-                {isNovelLoading ? '집필 중...' : '1장부터 새로 쓰기'}
+                {isNovelLoading
+                  ? '집필 중...'
+                  : chapterArchive[1]?.confirmed
+                  ? '1장부터 새로쓰기'
+                  : '1장 지금 생성하기'}
               </button>
               <button
                 onClick={(e) => {
@@ -5955,6 +6167,44 @@ const handleGenerateNovel = async (
                 className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
               >
                 취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRestartConfirmModal && (
+        <div
+          onClick={() => setShowRestartConfirmModal(false)}
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-rose-500/70 rounded-xl max-w-md w-full p-5 space-y-4 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-rose-300">
+              ⚠️ 1장부터 새로쓰기 경고
+            </h3>
+            <p className="text-xs text-slate-200 leading-relaxed font-semibold">
+              1장부터 새로 쓰면 이전에 작성된 모든 내용이 삭제되고 초기화됩니다. 이것에 동의하시나요?
+            </p>
+            <p className="text-[11px] text-slate-400">
+              * 웹소설 본문 및 회차 아카이브만 초기화되며, 2단계 웹툰·3단계 숏폼영상 데이터는 유지됩니다.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowRestartConfirmModal(false)}
+                className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmRestartNovelFromChapter1()}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+              >
+                동의
               </button>
             </div>
           </div>
