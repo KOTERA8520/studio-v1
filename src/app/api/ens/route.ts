@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   ENS_ACTION_COSTS,
+  ENS_CHARGE_FORM_URL,
+  ENS_ULTRA_MIN_BALANCE,
+  type EnsPointLogRow,
   adjustEnsBalance,
   ensureEnsUser,
   getD1Database,
@@ -223,6 +226,22 @@ async function synthesizeChunk(
   };
 }
 
+async function ensureUserNoticesTable(db: NonNullable<ReturnType<typeof getD1Database>>) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS user_notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL,
+        ens_delta INTEGER NOT NULL DEFAULT 0,
+        message TEXT NOT NULL,
+        is_read INTEGER NOT NULL DEFAULT 0,
+        actor_email TEXT NOT NULL DEFAULT 'CHAIRMAN',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+    )
+    .run();
+}
+
 export async function GET(req: NextRequest) {
   try {
     const db = getD1Database(req);
@@ -248,6 +267,75 @@ export async function GET(req: NextRequest) {
     }
 
     const user = await ensureEnsUser(db, userSession.email, userSession.nickname);
+    const mode = String(req.nextUrl.searchParams.get('mode') || '').trim().toLowerCase();
+
+    if (mode === 'logs') {
+      const rows = await db
+        .prepare(
+          `SELECT id, email, delta_ens, balance_after, reason, actor_email, created_at
+           FROM ens_point_logs
+           WHERE email = ?
+           ORDER BY id DESC
+           LIMIT 100`,
+        )
+        .bind(user.email)
+        .all<EnsPointLogRow>();
+      const logs = rows.results || [];
+      const totalSpent = logs
+        .filter((l) => l.delta_ens < 0)
+        .reduce((acc, l) => acc + Math.abs(l.delta_ens), 0);
+      const totalAdded = logs
+        .filter((l) => l.delta_ens > 0 && !String(l.reason || '').includes('환불'))
+        .reduce((acc, l) => acc + l.delta_ens, 0);
+      const totalRefunded = logs
+        .filter((l) => l.delta_ens > 0 && String(l.reason || '').includes('환불'))
+        .reduce((acc, l) => acc + l.delta_ens, 0);
+      return NextResponse.json(
+        {
+          success: true,
+          email: user.email,
+          balanceEns: user.balance_ens,
+          totalSpent,
+          totalAdded,
+          totalRefunded,
+          logs,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (mode === 'notices') {
+      await ensureUserNoticesTable(db);
+      const rows = await db
+        .prepare(
+          `SELECT id, email, ens_delta, message, is_read, actor_email, created_at
+           FROM user_notices
+           WHERE email = ?
+           ORDER BY id DESC
+           LIMIT 50`,
+        )
+        .bind(user.email)
+        .all<{
+          id: number;
+          email: string;
+          ens_delta: number;
+          message: string;
+          is_read: number;
+          actor_email: string;
+          created_at: string;
+        }>();
+      const notices = rows.results || [];
+      const unreadCount = notices.filter((n) => n.is_read === 0).length;
+      return NextResponse.json(
+        {
+          success: true,
+          unreadCount,
+          notices,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     return NextResponse.json(
       {
         success: true,
@@ -256,6 +344,9 @@ export async function GET(req: NextRequest) {
         nickname: user.nickname || userSession.nickname,
         balanceEns: user.balance_ens,
         earnedEns: user.earned_ens,
+        canUseUltra: user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
+        ultraMinBalance: ENS_ULTRA_MIN_BALANCE,
+        chargeFormUrl: ENS_CHARGE_FORM_URL,
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -439,8 +530,155 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'CONSUME') {
-      // 기존 잔액 차감 로직... (생략 없이 유지)
-      return NextResponse.json({ success: true });
+      const actionKey = String(body.actionKey || '').trim();
+      const costMap = ENS_ACTION_COSTS as Record<string, number>;
+      if (!Object.prototype.hasOwnProperty.call(costMap, actionKey)) {
+        return NextResponse.json(
+          { success: false, error: `허용되지 않는 과금 항목입니다. (${actionKey || 'EMPTY'})` },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      const costEns = Math.trunc(Number(costMap[actionKey]));
+      const memo = String(body.memo || actionKey).trim().slice(0, 60);
+      const receiptKey = (
+        String(body.receiptKey || '').replace(/[^a-zA-Z0-9_-]/g, '') ||
+        `CNS_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      ).slice(0, 40);
+
+      await ensureEnsUser(db, userSession.email, userSession.nickname);
+
+      const dup = await db
+        .prepare(`SELECT id FROM ens_point_logs WHERE email = ? AND reason LIKE ? LIMIT 1`)
+        .bind(userSession.email, `%[KEY:${receiptKey}]%`)
+        .first<{ id: number }>();
+      if (dup) {
+        return NextResponse.json(
+          { success: false, error: '중복 차감 요청이 감지되었습니다.' },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const deductRes = await adjustEnsBalance(
+        db,
+        userSession.email,
+        -costEns,
+        `${memo} [KEY:${receiptKey}]`,
+        userSession.email,
+        userSession.nickname,
+      );
+      if (!deductRes.ok || !deductRes.user) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'INSUFFICIENT_ENS',
+            error: deductRes.error || `엔스포인트가 부족합니다. (필요: ${costEns}엔스)`,
+          },
+          { status: 402, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          receiptKey,
+          actionKey,
+          deductedEns: costEns,
+          balanceEns: deductRes.user.balance_ens,
+          earnedEns: deductRes.user.earned_ens,
+          canUseUltra: deductRes.user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'REFUND') {
+      const receiptKey = String(body.receiptKey || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+      if (!receiptKey) {
+        return NextResponse.json(
+          { success: false, error: '환불할 영수증 키(receiptKey)가 필요합니다.' },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      const reasonMemo = String(body.reason || '생성 실패 자동 환불').trim().slice(0, 50);
+
+      // 실제 차감 기록이 본인 이메일로 존재하는지 서버에서 직접 검증 (금액 조작 방지)
+      const orig = await db
+        .prepare(
+          `SELECT id, delta_ens FROM ens_point_logs
+           WHERE email = ? AND delta_ens < 0 AND reason LIKE ?
+           ORDER BY id DESC LIMIT 1`,
+        )
+        .bind(userSession.email, `%[KEY:${receiptKey}]%`)
+        .first<{ id: number; delta_ens: number }>();
+      if (!orig) {
+        return NextResponse.json(
+          { success: false, error: '일치하는 차감 영수증을 찾지 못했습니다.' },
+          { status: 404, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      // 중복 환불 원천 차단
+      const alreadyRefunded = await db
+        .prepare(
+          `SELECT id FROM ens_point_logs WHERE email = ? AND delta_ens > 0 AND reason LIKE ? LIMIT 1`,
+        )
+        .bind(userSession.email, `%[REFUND:${receiptKey}]%`)
+        .first<{ id: number }>();
+      if (alreadyRefunded) {
+        return NextResponse.json(
+          { success: false, error: '이미 환불 처리된 영수증입니다.' },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const refundAmount = Math.abs(Math.trunc(orig.delta_ens));
+      const refundRes = await adjustEnsBalance(
+        db,
+        userSession.email,
+        refundAmount,
+        `자동 환불: ${reasonMemo} [REFUND:${receiptKey}]`,
+        'SYSTEM',
+        userSession.nickname,
+      );
+      if (!refundRes.ok || !refundRes.user) {
+        return NextResponse.json(
+          { success: false, error: refundRes.error || '환불 처리 실패' },
+          { status: 500, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          refundedEns: refundAmount,
+          receiptKey,
+          balanceEns: refundRes.user.balance_ens,
+          earnedEns: refundRes.user.earned_ens,
+          canUseUltra: refundRes.user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'READ_NOTICE') {
+      await ensureUserNoticesTable(db);
+      const noticeId = String(body.noticeId || '').trim();
+      if (noticeId.toUpperCase() === 'ALL') {
+        await db
+          .prepare(`UPDATE user_notices SET is_read = 1 WHERE email = ?`)
+          .bind(userSession.email)
+          .run();
+      } else {
+        const idNum = Math.trunc(Number(noticeId));
+        if (!Number.isFinite(idNum) || idNum <= 0) {
+          return NextResponse.json({ success: false, error: '유효한 쪽지 ID가 필요합니다.' }, { status: 400 });
+        }
+        await db
+          .prepare(`UPDATE user_notices SET is_read = 1 WHERE id = ? AND email = ?`)
+          .bind(idNum, userSession.email)
+          .run();
+      }
+      return NextResponse.json({ success: true }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
     }
 
     return NextResponse.json({ success: false, error: '지원하지 않는 action입니다.' }, { status: 400 });
