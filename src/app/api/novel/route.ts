@@ -13,6 +13,7 @@ const NOVEL_ALLOWED_STEPS = new Set([
   'SERIES_TITLES',
   'NOVEL',
   'ADD_CHARACTER',
+  'SYNC_OUTLINE_CHAR',
 ]);
 
 interface NovelRequestBody {
