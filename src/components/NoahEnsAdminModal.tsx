@@ -38,6 +38,7 @@ export default function NoahEnsAdminModal({
   const [logs, setLogs] = useState<EnsLogItem[]>([]);
   const [deltaInput, setDeltaInput] = useState('');
   const [reasonInput, setReasonInput] = useState('');
+  const [giftMessageInput, setGiftMessageInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState('');
@@ -119,6 +120,7 @@ export default function NoahEnsAdminModal({
           email: targetEmail,
           deltaEns: parsedDelta,
           reason: reasonInput.trim(),
+          giftMessage: giftMessageInput.trim(),
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -134,10 +136,12 @@ export default function NoahEnsAdminModal({
       setSelectedUser(json.user);
       setSelectedEmail(json.user.email);
       setLogs(json.logs || []);
+      const sentGift = Boolean(giftMessageInput.trim());
       setDeltaInput('');
       setReasonInput('');
+      setGiftMessageInput('');
       setNotice(
-        `✓ ${json.user.email} 적용 완료 → 현재 잔액 ${json.user.balance_ens.toLocaleString()}엔스`,
+        `✓ ${json.user.email} 적용 완료 → 현재 잔액 ${json.user.balance_ens.toLocaleString()}엔스${sentGift ? ' (🎁 선물 쪽지 함께 발송됨)' : ''}`,
       );
       void fetchUsers(query, json.user.email);
     } catch {
@@ -286,6 +290,44 @@ export default function NoahEnsAdminModal({
                 placeholder="사유 메모 (예: 1만원 무통장 입금 확인 / 오입금 환불)"
                 className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
               />
+              <div className="space-y-1.5 rounded-lg border border-amber-500/40 bg-slate-900/70 p-2">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-amber-300">🎁 선물 쪽지 멘트 (선택 · 유저 팝업/우편함)</span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!reasonInput.trim()) setReasonInput('협회장님 응원 선물');
+                        setGiftMessageInput(
+                          '엔스튜디오를 이용해 주셔서 진심으로 감사드립니다! 감사의 마음으로 엔스를 선물로 드립니다. 주변에도 많이 홍보해 주시고, 처음이라 부족하고 불편한 점은 너그러이 혜량해 주십시오.'
+                        );
+                      }}
+                      className="rounded border border-amber-600/60 bg-amber-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-900"
+                    >
+                      홍보 감사 템플릿
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!reasonInput.trim()) setReasonInput('오픈 초기 양해 선물');
+                        setGiftMessageInput(
+                          '오픈 초기라 아직 다듬어가는 중이라 불편한 점이 많으실 줄 압니다. 너그러이 혜량해 주시길 부탁드리며, 응원의 마음으로 엔스를 선물로 드립니다! 많은 이용과 홍보 부탁드립니다.'
+                        );
+                      }}
+                      className="rounded border border-cyan-600/60 bg-cyan-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-900"
+                    >
+                      양해 부탁 템플릿
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={3}
+                  value={giftMessageInput}
+                  onChange={(e) => setGiftMessageInput(e.target.value)}
+                  placeholder="비워두면 쪽지 없이 포인트만 반영됩니다. 입력 시 유저가 입장할 때 축하 팝업과 우편함으로 전달됩니다."
+                  className="w-full resize-none rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-amber-100 placeholder:text-slate-500"
+                />
+              </div>
               {previewAfter !== null && (
                 <div className="rounded border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
                   적용 미리보기: {baseBalance.toLocaleString()} →{' '}
