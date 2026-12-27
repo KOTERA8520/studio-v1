@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import type {
-  ImageResolution,
-  StoryboardCut,
-  StoryboardScenario,
-  SubtitleStyle,
-  Tier,
+import {
+  IMAGE_STYLE_OPTIONS,
+  type ImageResolution,
+  type StoryboardCut,
+  type StoryboardScenario,
+  type SubtitleStyle,
+  type Tier,
 } from '@/types/storyboard';
 
 export const runtime = 'edge';
@@ -297,8 +298,17 @@ function buildCharacterSheetPrompt(
   name: string,
   spec: CompiledCharacterSheetSpec,
   hasReference: boolean,
+  styleProfile?: StyleProfile,
 ): string {
   const safeName = stripKoreanAndClean(name) || 'the character';
+  const isPhoto = styleProfile ? styleProfile.isPhoto : true;
+  const mediumSheetLabel = isPhoto
+    ? 'studio turnaround photograph'
+    : `${styleProfile!.anchor}, studio character sheet illustration`;
+  const portraitLabel = isPhoto
+    ? 'studio portrait photograph'
+    : `${styleProfile!.anchor}, studio character portrait illustration`;
+  const mediumLock = styleProfile && !isPhoto ? ` STYLE LOCK: ${styleProfile.tokens}.` : '';
   const genderAnchor =
     spec.gender === 'FEMALE'
       ? 'STRICT SUBJECT GENDER LOCK: adult woman, unmistakably feminine anatomy, graceful feminine proportions, delicate feminine face, zero facial hair, not male, not masculine'
@@ -314,15 +324,15 @@ function buildCharacterSheetPrompt(
     : '';
 
   if (sheetType === 'bodyFront') {
-    return `${genderAnchor}. ${outfitAnchor}. Single continuous studio turnaround photograph of ${safeName}, strict neck-down framing cropped cleanly below the collarbone and shoulders down to the dress hem and shoes (headless neck-down reference, no face visible), torso arms hands legs and footwear centered in neutral standing front pose. Body build and identity: ${idText}. Plain solid light gray studio background, flat even lighting, clean silhouette.`;
+    return `${genderAnchor}. ${outfitAnchor}. Single continuous ${mediumSheetLabel} of ${safeName}, strict neck-down framing cropped cleanly below the collarbone and shoulders down to the dress hem and shoes (headless neck-down reference, no face visible), torso arms hands legs and footwear centered in neutral standing front pose. Body build and identity: ${idText}.${mediumLock} Plain solid light gray studio background, flat even lighting, clean silhouette.`;
   }
   if (sheetType === 'bodyBack') {
-    return `${genderAnchor}. ${outfitAnchor}. ${refCue} Single continuous studio reference photograph, full body rear back view of ${safeName}, standing straight facing completely away from the camera, clear back of natural head and hairstyle, shoulders, back tailoring of the exact same outfit down to hemline and shoes. Body build and identity: ${idText}. Plain solid light gray studio background, even flat studio lighting, completely clean background.`;
+    return `${genderAnchor}. ${outfitAnchor}. ${refCue} Single continuous ${mediumSheetLabel}, full body rear back view of ${safeName}, standing straight facing completely away from the camera, clear back of natural head and hairstyle, shoulders, back tailoring of the exact same outfit down to hemline and shoes. Body build and identity: ${idText}.${mediumLock} Plain solid light gray studio background, even flat studio lighting, completely clean background.`;
   }
   if (sheetType === 'faceFront') {
-    return `${genderAnchor}. ${outfitAnchor}. Single continuous studio portrait photograph, strict front view head and shoulders close-up of ${safeName}, neutral calm expression looking directly at camera, clear eyes, eyebrows, nose, lips, jawline, skin tone, and exact hairstyle. Identity: ${idText}, neckline collar matching ${spec.wardrobeEn}. Plain solid light gray studio background, even flat studio lighting, symmetrical composition.`;
+    return `${genderAnchor}. ${outfitAnchor}. Single continuous ${portraitLabel}, strict front view head and shoulders close-up of ${safeName}, neutral calm expression looking directly at camera, clear eyes, eyebrows, nose, lips, jawline, skin tone, and exact hairstyle. Identity: ${idText}, neckline collar matching ${spec.wardrobeEn}.${mediumLock} Plain solid light gray studio background, even flat studio lighting, symmetrical composition.`;
   }
-  return `${genderAnchor}. ${outfitAnchor}. ${refCue} Single continuous studio portrait photograph, strict 90-degree side profile head and shoulders close-up of ${safeName}, facing right, exact same facial structure, forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette as the front portrait. Identity: ${idText}, neckline collar matching ${spec.wardrobeEn}. Plain solid light gray studio background, even flat studio lighting.`;
+  return `${genderAnchor}. ${outfitAnchor}. ${refCue} Single continuous ${portraitLabel}, strict 90-degree side profile head and shoulders close-up of ${safeName}, facing right, exact same facial structure, forehead, nose bridge, lips, chin, jawline, ear, and side hairstyle silhouette as the front portrait. Identity: ${idText}, neckline collar matching ${spec.wardrobeEn}.${mediumLock} Plain solid light gray studio background, even flat studio lighting.`;
 }
 
 function stripStageDirections(text: string): string {
@@ -546,81 +556,242 @@ function getGeminiApiKeysForStoryboard(): string[] {
 }
 
 interface StyleProfile {
+  id: string;
+  isPhoto: boolean;
   anchor: string;
   tokens: string;
   lighting: string;
+  antiDrift: string;
 }
 
-const STYLE_PROFILES: Array<{ match: RegExp; profile: StyleProfile }> = [
-  {
-    match: /oil|유화|impasto|canvas|classical/i,
-    profile: {
-      anchor: 'Classical oil painting on stretched linen canvas',
-      tokens:
-        'authentic classical oil painting on stretched linen canvas, thick visible impasto brushstrokes, palette knife texture, rich layered pigments',
-      lighting:
-        'chiaroscuro oil-painting lighting, warm candle and practical highlights, deep umber shadows',
-    },
+const STYLE_PROFILES_BY_ID: Record<string, StyleProfile> = {
+  // 1. 웹툰·만화 (6종)
+  webtoon_kr: {
+    id: 'webtoon_kr', isPhoto: false,
+    anchor: 'Polished modern Korean webtoon digital illustration (manhwa)',
+    tokens: 'korean webtoon manhwa style, razor-clean tapered black lineart, smooth crisp cel shading, glossy eye and hair highlights, vivid modern digital colors, refined stylized Korean webtoon anatomy, drawn 2D illustration',
+    lighting: 'bright crisp webtoon key lighting with clean gradient color accents and soft rim highlights',
+    antiDrift: 'strictly 2D hand-drawn Korean webtoon art, flat graphic color rendering, not photography, not 3D CGI',
   },
-  {
-    match: /graphic.?novel|ink|noir|hardboiled|shadow|느와르|웹툰|만화|webtoon|manhwa/i,
-    profile: {
-      anchor: 'Stylized Korean noir digital ink painting, one seamless full-bleed widescreen illustration',
-      tokens:
-        'stylized Korean noir digital ink illustration, crisp bold black ink lineart, dramatic cel-shaded black shadow blocks, gritty dark rainy city atmosphere, painted cyan and crimson rim highlights, single uninterrupted edge-to-edge canvas painting',
-      lighting: 'dramatic high-contrast inked chiaroscuro cel-shading with deep solid black shadow shapes',
-    },
+  webtoon_noir: {
+    id: 'webtoon_noir', isPhoto: false,
+    anchor: 'Stark Korean noir ink webtoon illustration',
+    tokens: 'noir webtoon style, heavy solid black ink shadow blocks, razor-sharp crosshatching, gritty angular ink contours, stark monochromatic contrast accented with one muted color tone, drawn 2D graphic art',
+    lighting: 'extreme high-contrast chiaroscuro comic shadows, hard slicing rim light against pitch-black ink fills',
+    antiDrift: 'strictly 2D inked noir manhwa art, not photography, not soft pastel',
   },
-  {
-    match: /35mm|cinema|film|movie|real|photo|thriller|시네마틱/i,
-    profile: {
-      anchor: '35mm live-action cinematic film still photograph',
-      tokens:
-        '35mm live-action cinematic film still photograph, natural organic film grain, authentic camera optics, shallow depth of field, photorealistic skin pores and fabric weave, real-world set lighting',
-      lighting: 'motivated practical cinema lighting, natural shadow depth, realistic dynamic range',
-    },
+  manga_shonen: {
+    id: 'manga_shonen', isPhoto: false,
+    anchor: 'Dynamic Japanese shonen action manga illustration',
+    tokens: 'shonen manga style, bold expressive G-pen ink linework, dramatic speed lines and radiating action focus lines, screentone halftone shading texture, exaggerated kinetic anatomy, high-energy graphic impact',
+    lighting: 'sharp high-impact black-and-white manga contrast with stark highlight cutouts and electric accent color',
+    antiDrift: 'strictly 2D kinetic shonen manga line art, not photography, not realistic skin textures',
   },
-  {
-    match: /manhwa|webtoon|comic/i,
-    profile: {
-      anchor: 'Korean webtoon illustration',
-      tokens:
-        'Korean webtoon illustration style, clean sharp linework, vibrant cel shading',
-      lighting: 'clear directional key light, crisp rim highlight',
-    },
+  manga_shojo: {
+    id: 'manga_shojo', isPhoto: false,
+    anchor: 'Delicate lyrical shojo romance manga illustration',
+    tokens: 'shojo manga aesthetic, ultra-fine delicate brown-black ink lines, shimmering starry luminous eyes, airy translucent pastel shading, floating petals and soft bokeh sparkles, graceful slender proportions, dreamy emotional beauty',
+    lighting: 'warm glowing dreamy soft diffused backlight, pearlescent highlights, airy rose and cream palette',
+    antiDrift: 'strictly 2D delicate shojo romance illustration, light bright emotional tone, not dark noir, not gritty photography',
   },
-  {
-    match: /anime|animation/i,
-    profile: {
-      anchor: 'Modern anime feature film cel frame',
-      tokens:
-        'modern anime illustration style, expressive clean line art, painted cel color',
-      lighting: 'balanced cinematic lighting, subtle bloom',
-    },
+  comic_graphic: {
+    id: 'comic_graphic', isPhoto: false,
+    anchor: 'Heavy-inked Western graphic novel comic art',
+    tokens: 'graphic novel style, thick brush-ink outlines, rich printed halftone dots, weathered textured paper color plates, bold chiaroscuro silhouettes, matte vintage comic book inks, dense tactile brushwork',
+    lighting: 'bold stylized graphic novel palette with dramatic block shadows and muted warm-cool print tones',
+    antiDrift: 'strictly 2D printed graphic novel artwork, bold ink strokes, not slick glossy photo',
   },
-  {
-    match: /water.?color|wash/i,
-    profile: {
-      anchor: 'Traditional watercolor painting on cold-press paper',
-      tokens:
-        'watercolor painting medium, translucent pigment texture on cold-press paper, soft hand-painted brushwork',
-      lighting: 'soft natural lighting faithful to the exact scene',
-    },
+  chibi_sd: {
+    id: 'chibi_sd', isPhoto: false,
+    anchor: 'Cute exaggerated super-deformed chibi comic illustration',
+    tokens: 'chibi SD comic style, 2-to-3 head-tall cute proportions, oversized round expressive head and sparkling big eyes, exaggerated comedic facial reactions, thick clean rounded outlines, bright playful candy flat colors, bouncy cartoon charm',
+    lighting: 'bright cheerful flat cartoon lighting, lively saturated playful colors, crisp clean shadows',
+    antiDrift: 'strictly super-deformed cute 2D chibi cartoon proportions, NOT realistic adult proportions, NOT dark noir, NOT photography',
   },
-];
+  // 2. 애니메이션 (6종)
+  anime_cinema: {
+    id: 'anime_cinema', isPhoto: false,
+    anchor: 'Big-budget Japanese theatrical anime feature film frame',
+    tokens: 'anime movie key visual, Makoto Shinkai inspired ultra-detailed painted sky and background art, crisp cel-shaded characters, lush atmospheric depth, floating dust motes, glowing lens bloom, vibrant theatrical anime colors',
+    lighting: 'breathtaking volumetric golden-hour or dramatic theatrical backlighting, luminous painted atmosphere',
+    antiDrift: 'strictly high-end 2D theatrical anime painting, cel-shaded characters, not live-action photo',
+  },
+  anime_retro: {
+    id: 'anime_retro', isPhoto: false,
+    anchor: 'Authentic 1990s hand-painted cel animation anime frame',
+    tokens: '1990s retro anime style, hand-inked vintage acetate cel shading, classic 90s character design with sharp chin and large expressive eyes, warm analog NTSC color palette, soft subtle analog halation, painted gouache backgrounds',
+    lighting: 'warm nostalgic 90s broadcast cel lighting, rich muted shadows, soft glowing vintage highlights',
+    antiDrift: 'strictly 1990s hand-painted 2D cel anime, not modern 3D CGI, not live-action photo',
+  },
+  anime_dark: {
+    id: 'anime_dark', isPhoto: false,
+    anchor: 'Sharp gothic dark fantasy anime illustration',
+    tokens: 'dark fantasy anime style, razor-sharp angular linework, deep obsidian ink shadows, glowing crimson or ember magical accents, moody gothic fantasy texture, intense dramatic silhouettes, polished 2D anime painting',
+    lighting: 'ominous low-key backlit anime lighting with fiery amber/crimson ember rim highlights',
+    antiDrift: 'strictly stylized 2D dark fantasy anime art, not photography, not cute pastel',
+  },
+  anime_slice: {
+    id: 'anime_slice', isPhoto: false,
+    anchor: 'Bright healing slice-of-life 2D anime illustration',
+    tokens: 'slice of life anime style, gentle clean warm lineart, translucent sunlit watercolor-inspired pastel tones, crisp breezy outdoor colors, friendly approachable anime expressions, clean airy everyday atmosphere',
+    lighting: 'soft radiant morning sunlight, dappled leaf shadows, uplifting bright airy pastel palette',
+    antiDrift: 'strictly bright uplifting 2D slice-of-life anime art, NO dark noir gloom, NOT photography',
+  },
+  anime_scifi: {
+    id: 'anime_scifi', isPhoto: false,
+    anchor: 'Sleek futuristic sci-fi mecha anime illustration',
+    tokens: 'sci-fi mecha anime style, hyper-detailed mechanical panel lines and metallic rivets, sharp industrial anime architecture, crisp electric cyan and orange visor reflections, dynamic futuristic cel shading, polished 2D anime art',
+    lighting: 'razor-crisp cool neon rim lighting reflecting off brushed steel and glossy anime surfaces',
+    antiDrift: 'strictly stylized 2D sci-fi anime artwork, not live-action photo',
+  },
+  anime_ghibli_like: {
+    id: 'anime_ghibli_like', isPhoto: false,
+    anchor: 'Warm hand-painted pastoral watercolor anime film frame',
+    tokens: 'hand-painted anime background style, lush tactile gouache greenery and billowing cumulus clouds, soft nostalgic organic linework, charming expressive round-faced anime characters, poetic storybook brushwork, rich natural pigments',
+    lighting: 'soft dappled natural afternoon sunlight, gentle warm sky glow, poetic painterly serenity',
+    antiDrift: 'strictly traditional hand-painted gouache 2D anime, not 3D CGI, not photography',
+  },
+  // 3. 실사·시네마 (6종)
+  cinema_35mm: {
+    id: 'cinema_35mm', isPhoto: true,
+    anchor: 'Authentic 35mm live-action feature film still photograph',
+    tokens: '35mm film still, natural organic Kodak film grain, authentic cinema lens optics, shallow depth of field bokeh, photorealistic skin pores and fabric weave, real-world film set production design',
+    lighting: 'motivated natural cinema lighting, rich subtle filmic color grading, realistic shadow rolloff',
+    antiDrift: 'strictly photorealistic live-action 35mm cinema still, NOT cartoon, NOT illustration, NOT anime',
+  },
+  cinema_thriller: {
+    id: 'cinema_thriller', isPhoto: true,
+    anchor: 'Cold high-tension live-action psychological thriller film still',
+    tokens: 'live-action thriller film frame, gritty desaturated cold teal-slate shadows, razor-sharp realistic facial tension and sweat pores, claustrophobic movie cinematography, subtle anamorphic grain',
+    lighting: 'stark overhead cold fluorescent and deep slate shadow tones, oppressive thriller tension',
+    antiDrift: 'strictly photorealistic live-action movie photography, NOT illustration, NOT anime',
+  },
+  cinema_documentary: {
+    id: 'cinema_documentary', isPhoto: true,
+    anchor: 'Unstaged raw photojournalistic documentary photograph',
+    tokens: 'documentary photography style, candid natural handheld framing, authentic imperfect real-world textures, natural skin without retouching, raw street photojournalism authenticity',
+    lighting: 'pure unpolished available ambient daylight or raw indoor light, realistic contrast',
+    antiDrift: 'strictly candid documentary photograph, NOT staged glossy studio art, NOT illustration',
+  },
+  cinema_neon: {
+    id: 'cinema_neon', isPhoto: true,
+    anchor: 'Atmospheric night-time live-action neon cinema photograph',
+    tokens: 'night live-action cinema still, wet rain-slick asphalt mirroring vibrant neon signage, shimmering cyan and magenta rim highlights on realistic clothing and skin, creamy night bokeh, cinematic anamorphic lens flare',
+    lighting: 'vivid electric neon practical lighting cutting across deep midnight wet street shadows',
+    antiDrift: 'strictly photorealistic live-action night photograph, NOT cartoon, NOT 2D illustration',
+  },
+  cinema_period: {
+    id: 'cinema_period', isPhoto: true,
+    anchor: 'Lavish live-action historical period drama film still',
+    tokens: 'period drama film still, museum-grade woven historical costumes, authentic weathered wood and silk textures, painterly live-action cinematography, photorealistic human expression',
+    lighting: 'warm flickering golden candlelight chiaroscuro against deep velvet shadows',
+    antiDrift: 'strictly photorealistic live-action historical cinema, NOT illustration, NOT anime',
+  },
+  cinema_hdr: {
+    id: 'cinema_hdr', isPhoto: true,
+    anchor: 'Ultra-crisp big-budget live-action IMAX blockbuster VFX film still',
+    tokens: 'high-budget VFX film frame, ultra-sharp IMAX clarity, sweeping epic scale, razor-crisp micro-textures, Hollywood blockbuster photorealism, balanced HDR dynamic range',
+    lighting: 'dramatic epic golden-and-steel blockbuster lighting with crystal-clear highlight and shadow detail',
+    antiDrift: 'strictly photorealistic blockbuster VFX cinema still, NOT cartoon, NOT flat 2D art',
+  },
+  // 4. 회화·아트 (5종)
+  art_watercolor: {
+    id: 'art_watercolor', isPhoto: false,
+    anchor: 'Expressive traditional hand-painted watercolor artwork on cold-press cotton paper',
+    tokens: 'watercolor illustration, luminous translucent pigment washes, visible wet-on-wet pigment bleeds and soft water blooms, delicate raw paper grain showing through, subtle pencil underdrawing, airy white paper highlights',
+    lighting: 'soft luminous natural watercolor luminosity, delicate transparent color layering',
+    antiDrift: 'strictly traditional wet watercolor painting on textured paper, NOT photography, NOT heavy digital cel shading',
+  },
+  art_oil: {
+    id: 'art_oil', isPhoto: false,
+    anchor: 'Museum-grade classical oil painting on stretched linen canvas',
+    tokens: 'oil painting style, thick sculpted visible impasto brushstrokes, palette knife paint ridges, rich layered oil pigments, woven canvas texture gleaming beneath glaze, classical fine-art painterly mastery',
+    lighting: 'dramatic Rembrandt chiaroscuro oil lighting, glowing warm ochre highlights, deep rich umber shadows',
+    antiDrift: 'strictly thick textured classical oil painting on canvas, NOT smooth digital art, NOT photography',
+  },
+  art_ink: {
+    id: 'art_ink', isPhoto: false,
+    anchor: 'Minimalist East Asian traditional sumi-e ink wash painting on hanji rice paper',
+    tokens: 'ink wash painting style, expressive calligraphy brush sumi-e brushwork, organic black India ink bleeding into fibrous ivory rice paper, vast poetic negative space (yeobaek), sparse delicate vermilion seal-style accent, monochrome tones',
+    lighting: 'minimalist high-contrast wet ink density fading gracefully into blank warm ivory paper',
+    antiDrift: 'strictly minimalist monochrome sumi-e ink painting on rice paper, NOT full-color digital art, NOT photography',
+  },
+  art_concept: {
+    id: 'art_concept', isPhoto: false,
+    anchor: 'AAA video game and film matte-painting digital concept art',
+    tokens: 'concept art matte painting, sweeping atmospheric perspective, painterly textured digital brushes, grand architectural and environmental scale, rich storytelling detail, evocative moody color keys',
+    lighting: 'epic layered volumetric atmospheric lighting with sweeping god rays and crisp focal highlights',
+    antiDrift: 'strictly painterly digital concept art matte painting, visible brushwork, NOT raw photograph',
+  },
+  art_pastel: {
+    id: 'art_pastel', isPhoto: false,
+    anchor: 'Warm cozy hand-drawn chalk soft pastel illustration',
+    tokens: 'soft pastel illustration, powdery chalky dry-brush grain on toothy toned paper, gentle rounded simplified color blocks, heartwarming cozy picture-book aesthetic, soft blended dusty pinks creams and sage blues',
+    lighting: 'gentle diffused cozy warm daylight, soft velvety highlights, low-contrast soothing mood',
+    antiDrift: 'strictly soft powdery chalk pastel picture-book art, NO dark noir gloom, NOT photography',
+  },
+  // 5. 특수·장르 (5종)
+  genre_cyberpunk: {
+    id: 'genre_cyberpunk', isPhoto: false,
+    anchor: 'Hyper-detailed futuristic cyberpunk digital illustration',
+    tokens: 'cyberpunk aesthetic, towering megacity skyscrapers dripping with glowing holographic signage, intricate cybernetic implants and techwear cables, vivid electric magenta cyan and acid neon palette, rain-soaked high-tech low-life grit',
+    lighting: 'intense saturated dual-tone magenta and cyan neon illumination with gleaming wet metallic reflections',
+    antiDrift: 'strictly stylized futuristic cyberpunk neon digital painting, unmistakable sci-fi techwear and holograms',
+  },
+  genre_postapoc: {
+    id: 'genre_postapoc', isPhoto: false,
+    anchor: 'Gritty ruined post-apocalyptic survival concept illustration',
+    tokens: 'post-apocalyptic ruins, crumbling overgrown concrete towers reclaimed by wild vines and rust, thick choking amber dust haze, scavenged weathered survival gear, desolate stark realism in painterly brushwork',
+    lighting: 'bleak hazy bleached sun piercing through drifting dust and ash clouds, muted rust and olive palette',
+    antiDrift: 'strictly desolate post-apocalyptic wasteland ruin illustration, dusty weathered atmosphere',
+  },
+  genre_occult: {
+    id: 'genre_occult', isPhoto: false,
+    anchor: 'Eerie supernatural occult mystery dark illustration',
+    tokens: 'occult mystery aesthetic, swirling ghostly mist and creeping fog, uncanny pale supernatural glow, arcane ritual textures, unsettling asymmetrical shadows, haunting gothic ink-and-paint atmosphere',
+    lighting: 'chilling eerie ghostly green-violet or pale moonlight glow radiating out of impenetrable fog',
+    antiDrift: 'strictly haunting occult supernatural mystery illustration, unsettling eerie fog and glow',
+  },
+  genre_wuxia: {
+    id: 'genre_wuxia', isPhoto: false,
+    anchor: 'Epic Eastern wuxia martial fantasy painting illustration',
+    tokens: 'wuxia fantasy art, dramatic flowing silk martial robes and long hair whipping in wind, sweeping energy sword qi trails, misty towering karst ink-style mountains, graceful dynamic aerial martial pose, rich Eastern fantasy brushwork',
+    lighting: 'sweeping ethereal silver moonlight and jade mist cutting through dramatic glowing sword qi arcs',
+    antiDrift: 'strictly flowing Eastern wuxia martial fantasy painting, NOT modern urban clothing, NOT photography',
+  },
+  genre_3d_clay: {
+    id: 'genre_3d_clay', isPhoto: false,
+    anchor: 'Polished stylized 3D animated CGI render (Pixar/stop-motion clay aesthetic)',
+    tokens: 'stylized 3D render, charming sculpted clay-like rounded geometry, soft tactile subsurface scattering skin, matte miniature studio materials, crisp clean silhouettes, global illumination bounce lighting, Cinema4D Octane render aesthetic',
+    lighting: 'clean soft three-point studio miniature lighting with warm rim glow and silky ambient occlusion',
+    antiDrift: 'strictly stylized sculpted 3D CGI animated render, NOT flat 2D drawing, NOT raw live-action photograph',
+  },
+};
 
 function getStyleProfile(styleId: unknown): StyleProfile {
   const raw = String(styleId ?? '').trim();
-  const normalized = raw.toLowerCase().replace(/[_-]+/g, ' ');
-  const hit = STYLE_PROFILES.find((entry) => entry.match.test(normalized));
-  if (hit) return hit.profile;
-
-  const label = normalized || '35mm live-action cinematic film still';
-  return {
-    anchor: `${label} visual medium`,
-    tokens: `${label} visual rendering style, cohesive palette and texture`,
-    lighting: 'natural scene-appropriate lighting',
-  };
+  const normalizedId = raw === 'cinematic_35mm' ? 'cinema_35mm' : raw;
+  if (normalizedId && STYLE_PROFILES_BY_ID[normalizedId]) {
+    return STYLE_PROFILES_BY_ID[normalizedId];
+  }
+  const matchedOpt = IMAGE_STYLE_OPTIONS.find(
+    (opt) => opt.id === normalizedId || opt.name === raw,
+  );
+  if (matchedOpt && STYLE_PROFILES_BY_ID[matchedOpt.id]) {
+    return STYLE_PROFILES_BY_ID[matchedOpt.id];
+  }
+  if (matchedOpt) {
+    const isPhoto = matchedOpt.category === '실사·시네마';
+    return {
+      id: matchedOpt.id,
+      isPhoto,
+      anchor: `${matchedOpt.name} (${matchedOpt.promptSuffix})`,
+      tokens: matchedOpt.promptSuffix,
+      lighting: isPhoto ? 'natural cinema lighting' : 'cohesive stylized art lighting matching the medium',
+      antiDrift: isPhoto ? 'photorealistic live-action film still' : 'strictly stylized non-photographic artwork',
+    };
+  }
+  return STYLE_PROFILES_BY_ID.webtoon_kr;
 }
 
 function getGroqApiKey(): string {
@@ -841,10 +1012,31 @@ const CAMERA_FRAMING_MATRIX: string[][] = [
   ],
 ];
 
+const ILLUSTRATION_FRAMING_MATRIX: string[][] = [
+  [
+    'Wide sweeping establishing panel composition from an off-center diagonal vantage point, deep layered background',
+    'Dynamic three-quarter medium-wide artwork framing using asymmetric rule-of-thirds layout',
+    'Low-horizon grand perspective emphasizing scale, weather, and atmospheric backdrop',
+    'High-corner observational composition showing full environment layout and staging',
+  ],
+  [
+    'Focused medium composition centering clearly on the exact subject or action described in the beat',
+    'Expressive tilted close-up panel composition spotlighting key facial emotion, gesture, or story prop',
+    'Dramatic low-angle medium composition isolating the focal character against stylized background depth',
+    'Tight graphic detail framing capturing immediate motion and story tension',
+  ],
+  [
+    'Striking low-angle reverse perspective composition with bold foreground silhouette and atmospheric depth',
+    'Dynamic tilted Dutch-angle climax composition amplifying movement and emotional payoff',
+    'Three-quarter storytelling payoff framing revealing surrounding world mood and visual contrast',
+    'High-angle downward viewpoint framing full staging and narrative atmosphere',
+  ],
+];
+
 const SCENERY_ONLY_CAMERA_POOL: string[] = [
-  'Extreme low-angle macro ground-level close-up looking straight down at wet black asphalt pavement, neon-lit rain puddles, and dark iron storm drain grate',
-  'Tight close-up detail shot angled downward at rain-soaked street surface, swirling rainwater into a storm drain, and colorful neon reflections',
-  'Still-life macro object close-up focusing exclusively on surface textures, raindrops, and dramatic lighting reflections',
+  'Extreme low-angle macro ground-level close-up looking straight down at key environmental surface textures, atmospheric lighting, and story details',
+  'Tight close-up detail shot angled downward at the main setting surface and ambient reflections',
+  'Still-life macro object close-up focusing exclusively on surface textures, atmosphere, and dramatic lighting',
 ];
 
 const REGEN_VARIATION_DIRECTIVES: string[] = [
@@ -863,7 +1055,8 @@ function getSlotCameraDirective(
   hasCharacters = true,
 ): string {
   const safeSlot = Math.max(0, Math.min(2, slotIndex));
-  const pool = hasCharacters ? CAMERA_FRAMING_MATRIX[safeSlot] : SCENERY_ONLY_CAMERA_POOL;
+  const matrix = isPhotoStyle ? CAMERA_FRAMING_MATRIX : ILLUSTRATION_FRAMING_MATRIX;
+  const pool = hasCharacters ? matrix[safeSlot] : SCENERY_ONLY_CAMERA_POOL;
   const idx =
     Math.abs(cutIndex * 3 + safeSlot * 5 + variationIndex * 7) % pool.length;
   const maskedBeat = maskNonWeaponKoreanWords(beatText);
@@ -962,10 +1155,9 @@ function buildFallbackScenarios(
         idx + 1,
         segLines,
       );
-      const palette = CUT_PALETTE_ROTATION[idx % CUT_PALETTE_ROTATION.length];
       return {
         index: idx + 1,
-        visualPrompt: `cut ${idx + 1}, ${palette}, ${subtitles[0]?.text || ''}`,
+        visualPrompt: `cut ${idx + 1}, ${subtitles[0]?.text || ''}`,
         dialogue: subtitles[1]?.text || fallbackTuple[1],
         actionDesc: `${pIdx + 1}안 ${idx + 1}컷 현장 행동`,
         expressionDesc: '긴박한 시선과 판단',
@@ -1128,11 +1320,10 @@ async function generateScenariosWithGemini(
           cIdx + 1,
           chapterSegments[cIdx] || [],
         );
-        const palette = CUT_PALETTE_ROTATION[cIdx % CUT_PALETTE_ROTATION.length];
         const rawPrompt = String(raw.visualPrompt || '').trim();
         return {
           index: cIdx + 1,
-          visualPrompt: rawPrompt ? `${palette}, ${rawPrompt}` : fb.visualPrompt,
+          visualPrompt: rawPrompt || fb.visualPrompt,
           dialogue,
           actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
           expressionDesc: String(
@@ -1341,11 +1532,10 @@ async function generateScenariosWithGroq(
           cIdx + 1,
           chapterSegments[cIdx] || [],
         );
-        const palette = CUT_PALETTE_ROTATION[cIdx % CUT_PALETTE_ROTATION.length];
         const rawPrompt = String(raw.visualPrompt || '').trim();
         return {
           index: cIdx + 1,
-          visualPrompt: rawPrompt ? `${palette}, ${rawPrompt}` : fb.visualPrompt,
+          visualPrompt: rawPrompt || fb.visualPrompt,
           dialogue,
           actionDesc: String(raw.actionDesc || fb.actionDesc).trim(),
           expressionDesc: String(
@@ -1530,6 +1720,7 @@ async function compileEnglishVisualPromptWithGroq(
     sfx?: string;
     bgmMood?: string;
     styleAnchor?: string;
+    styleProfile?: StyleProfile;
     sceneContext: string;
     cutIndex: number;
     slotIndex: number;
@@ -1540,7 +1731,8 @@ async function compileEnglishVisualPromptWithGroq(
   budget: SubrequestBudget,
 ): Promise<{ prompt: string; compiler: 'groq' | 'offline_fallback' }> {
   const groqKey = getGroqApiKey();
-  const isPhotoStyle = /35mm|cinema|film|movie|real|photo/i.test(String(input.styleAnchor || ''));
+  const sp = input.styleProfile;
+  const isPhotoStyle = sp ? sp.isPhoto : /35mm|cinema|film|movie|real|photo/i.test(String(input.styleAnchor || ''));
   const hasCharacters = Boolean(input.characterRoster && input.characterRoster.trim());
   const slotCameraRule = getSlotCameraDirective(
     input.cutIndex,
@@ -1579,7 +1771,7 @@ async function compileEnglishVisualPromptWithGroq(
   ].join(' ');
 
   const usr = [
-    `VISUAL STYLE MODE (MANDATORY): ${input.styleAnchor || 'Korean noir webtoon illustration'}`,
+    `VISUAL STYLE MODE (HIGHEST PRIORITY - MANDATORY): ${sp ? `${sp.anchor} | REQUIRED TEXTURE/LINE/COLOR: ${sp.tokens} | LIGHTING: ${sp.lighting} | ${sp.antiDrift}` : (input.styleAnchor || 'Polished modern Korean webtoon digital illustration')}`,
     `Chapter Context: ${input.sceneContext || 'Korean dramatic scene'}`,
     `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3, Regeneration Variation #${input.variationIndex}`,
     slotCameraRule,
@@ -1770,7 +1962,7 @@ async function generateCutImageWithBfl(
 
   const profile = getStyleProfile(options.imageStyleId);
   const strippedCore = sanitizeVisualPromptTokens(prompt);
-  const isPhotoStyle = /35mm|cinema|film|movie|real|photo/i.test(String(options.imageStyleId ?? ''));
+  const isPhotoStyle = profile.isPhoto;
   const mediumWord = isPhotoStyle ? 'film frame' : 'illustration artwork';
   const verticalWord = isPhotoStyle ? 'photograph' : 'illustration artwork';
   const frameCue = isLandscapeSlot
@@ -1781,13 +1973,13 @@ async function generateCutImageWithBfl(
     ? 'Preserve only character facial identity and wardrobe from the reference; compose a completely new camera angle, fresh posture, and distinct spatial staging.'
     : '';
 
-  // 스타일 앵커를 최상단과 하단에 이중 잠금하여 FLASH→PRO→ULTRA 전환 시 화풍 드리프트 차단
+  // 28종 화풍 이중 샌드위치 잠금 (최상단 + 하단에 전용 매체·조명·안티드리프트 강제 고정)
   const cleanPrompt = [
-    `${profile.anchor}.`,
+    `MANDATORY ART STYLE: ${profile.anchor}. ${profile.tokens}.`,
     stagingCue,
     `${strippedCore}.`,
-    `Lighting: ${profile.lighting}.`,
-    `Visual medium lock: ${profile.tokens}.`,
+    `Lighting & Color Mood: ${profile.lighting}.`,
+    `STRICT MEDIUM LOCK: ${profile.antiDrift}. ${profile.tokens}.`,
     `${frameCue}, clean pure image surface completely devoid of written text or captions.`,
   ]
     .filter(Boolean)
@@ -2174,11 +2366,13 @@ export async function POST(req: NextRequest) {
         },
         budget,
       );
+      const sheetStyleProfile = getStyleProfile(body.imageStyleId);
       const sheetPrompt = buildCharacterSheetPrompt(
         sheetType,
         charName,
         compiledSpec,
         Boolean(refB64),
+        sheetStyleProfile,
       );
       const generated = await generateCutImageWithBfl(
         tier,
@@ -2276,6 +2470,7 @@ export async function POST(req: NextRequest) {
           sfx: sfxText,
           bgmMood: bgmMoodText,
           styleAnchor: styleProfile.anchor,
+          styleProfile,
           sceneContext,
           cutIndex,
           slotIndex,
