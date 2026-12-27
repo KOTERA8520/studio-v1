@@ -1224,7 +1224,7 @@ export function StoryboardPanel({
     setLoadingScenarios(true);
     setStatusNote(`제${currentChapter.chapterNumber}장 시나리오 3안 생성 중...`);
     try {
-      const allowed = await consumeEnsBeforeAction(
+      const allowed = await checkLoginAndEnsBeforeImage(
         `text_${effectiveScenarioTier.toLowerCase()}_meta`,
         `시나리오3안(${effectiveScenarioTier})`,
       );
