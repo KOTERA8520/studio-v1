@@ -694,6 +694,17 @@ function cloneProjectForCopy(source: ProjectWorkspaceData): ProjectWorkspaceData
   };
 }
 
+function buildGenreDetailContext(labels: string[]): string {
+  const list = Array.isArray(labels) ? labels.filter(Boolean) : [];
+  if (list.length === 0) return '';
+  return list
+    .map((label) => {
+      const matched = ALL_GENRE_ITEMS.find((item) => item.label === label);
+      return matched ? `- ${matched.label}: ${matched.description}` : `- ${label}`;
+    })
+    .join('\n');
+}
+
 function parseGenresFromString(raw: string): string[] {
   if (!raw || !raw.trim()) return [];
   const tokens = raw
@@ -2793,6 +2804,7 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
         'WORLD_CHAR_PACKAGES',
         {
           genre,
+          genreDetail: buildGenreDetailContext(selectedGenres),
           seriesTitle: currentProjectTitle === '무제' ? '' : currentProjectTitle,
           protagonistSetting: protagonist,
           ifEvent: ifVariable.trim(),
@@ -2895,6 +2907,7 @@ const getActiveWorldAndCharContext = () => {
         'OUTLINE',
         {
           genre,
+          genreDetail: buildGenreDetailContext(selectedGenres),
           protagonistSetting: protagonist,
           worldviewContext,
           characterContext,
@@ -3162,6 +3175,7 @@ const handleGenerateOutline = async (
         'ADD_CHARACTER',
         {
           genre,
+          genreDetail: buildGenreDetailContext(selectedGenres),
           seriesTitle: currentProjectTitle === '무제' ? '' : currentProjectTitle,
           protagonistSetting: protagonist,
           ifEvent: ifVariable.trim(),
@@ -3370,6 +3384,7 @@ const handleGenerateOutline = async (
         'SYNC_OUTLINE_CHAR',
         {
           genre,
+          genreDetail: buildGenreDetailContext(selectedGenres),
           worldviewContext,
           characterContext,
           targetCharacterName: targetCharacterName || '',
@@ -3788,6 +3803,7 @@ const handleRecommendSeriesTitles = async (
         'SERIES_TITLES',
         {
           genre,
+          genreDetail: buildGenreDetailContext(selectedGenres),
           protagonistSetting: protagonist,
           worldviewContext,
           characterContext,
@@ -4016,6 +4032,7 @@ const handleGenerateNovel = async (
         'NOVEL',
         {
           genre,
+          genreDetail: buildGenreDetailContext(selectedGenres),
           seriesTitle: currentProjectTitle === '무제' ? '' : currentProjectTitle,
           protagonistSetting: protagonist,
           ifEvent: cleanedIfEvent,
@@ -6298,16 +6315,7 @@ const handleGenerateNovel = async (
               </div>
             )}
 
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                handleGenerateStoryboards();
-              }}
-              disabled={isSbLoading || !novelContent}
-              className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-semibold py-2.5 px-4 rounded text-xs transition"
-            >
-              {isSbLoading ? '웹툰 컷 구성 중...' : `2단계: 제${currentChapter}장 웹툰 컷 생성 →`}
-            </button>
+
           </section>
         )}
 
