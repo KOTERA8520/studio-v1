@@ -90,31 +90,83 @@ function collectNestedKeys(obj: unknown, prefix = '', depth = 0): string[] {
   return Array.from(new Set(out)).slice(0, 80);
 }
 
-function extractVideoUrlDefensive(json: Record<string, unknown>): string {
-  const direct =
-    json.videoUrl || json.video_url || json.uri || json.url || json.file_uri;
-  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+function looksLikeMp4Base64(b64: string): boolean {
+  const s = b64.trim();
+  if (s.length < 120) return false;
+  return (
+    s.startsWith('AAAA') ||
+    s.startsWith('AAA') ||
+    s.slice(0, 32).includes('Z3R5c') ||
+    s.slice(0, 32).includes('ZnR5c')
+  );
+}
 
-  const outputs = json.outputs;
-  if (Array.isArray(outputs)) {
-    for (const item of outputs) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const cand =
-        rec.videoUrl || rec.video_url || rec.uri || rec.url || rec.file_uri;
-      if (typeof cand === 'string' && cand.trim()) return cand.trim();
-      const content = rec.content;
-      if (Array.isArray(content)) {
-        for (const c of content) {
-          if (!c || typeof c !== 'object') continue;
-          const cr = c as Record<string, unknown>;
-          const nested = cr.uri || cr.url || cr.file_uri || cr.video_url;
-          if (typeof nested === 'string' && nested.trim()) return nested.trim();
-        }
-      }
+function extractVideoUrlDefensive(node: unknown, depth = 0): string {
+  if (!node || typeof node !== 'object' || depth > 7) return '';
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = extractVideoUrlDefensive(item, depth + 1);
+      if (found) return found;
+    }
+    return '';
+  }
+
+  const rec = node as Record<string, unknown>;
+  const mime = String(rec.mime_type || rec.mimeType || rec.contentType || rec.media_type || '').toLowerCase();
+  const directUrl = rec.videoUrl || rec.video_url || rec.file_uri || rec.uri || rec.url;
+  if (typeof directUrl === 'string' && directUrl.trim()) {
+    const trimmed = directUrl.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:video/')) {
+      return trimmed;
+    }
+  }
+
+  const inlineData = rec.data || rec.bytes || rec.base64 || rec.b64_data;
+  if (typeof inlineData === 'string' && inlineData.trim()) {
+    const b64 = inlineData.trim();
+    if (b64.startsWith('data:video/')) return b64;
+    if (mime.startsWith('video/') || looksLikeMp4Base64(b64)) {
+      const safeMime = mime.startsWith('video/') ? mime : 'video/mp4';
+      return `data:${safeMime};base64,${b64}`;
+    }
+  }
+
+  const priorityKeys = ['outputs', 'steps', 'content', 'parts', 'inlineData', 'inline_data', 'video', 'media', 'result'];
+  for (const k of priorityKeys) {
+    if (k in rec) {
+      const found = extractVideoUrlDefensive(rec[k], depth + 1);
+      if (found) return found;
+    }
+  }
+  for (const [k, v] of Object.entries(rec)) {
+    if (priorityKeys.includes(k)) continue;
+    if (v && typeof v === 'object') {
+      const found = extractVideoUrlDefensive(v, depth + 1);
+      if (found) return found;
     }
   }
   return '';
+}
+
+function summarizeRawForProbe(node: unknown, depth = 0): unknown {
+  if (depth > 6) return '[MAX_DEPTH]';
+  if (typeof node === 'string') {
+    if (node.length > 320) {
+      return `[STRING len=${node.length} head="${node.slice(0, 48)}..."]`;
+    }
+    return node;
+  }
+  if (Array.isArray(node)) {
+    return node.slice(0, 8).map((item) => summarizeRawForProbe(item, depth + 1));
+  }
+  if (node && typeof node === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      out[k] = summarizeRawForProbe(v, depth + 1);
+    }
+    return out;
+  }
+  return node;
 }
 
 /**
@@ -394,9 +446,16 @@ export async function POST(req: NextRequest) {
             httpStatus: probeRes.httpStatus,
             extractedJobId: probeRes.jobId,
             extractedStatus: probeRes.status,
-            extractedVideoUrl: probeRes.videoUrl,
+            hasExtractedVideo: Boolean(probeRes.videoUrl),
+            extractedVideoKind: probeRes.videoUrl.startsWith('data:')
+              ? 'inline-data-url'
+              : probeRes.videoUrl.startsWith('http')
+                ? 'http-url'
+                : 'none',
+            extractedVideoLength: probeRes.videoUrl.length,
+            extractedVideoHead: probeRes.videoUrl.slice(0, 80),
             responseKeys: probeRes.responseKeys,
-            raw: probeRes.raw,
+            raw: summarizeRawForProbe(probeRes.raw),
           },
           { status: 200, headers: { 'Cache-Control': 'no-store' } },
         );
@@ -416,7 +475,7 @@ export async function POST(req: NextRequest) {
             httpStatus: e.httpStatus ?? 502,
             error: e.message,
             responseKeys: e.responseKeys || [],
-            raw: e.raw || {},
+            raw: summarizeRawForProbe(e.raw || {}),
           },
           { status: 200, headers: { 'Cache-Control': 'no-store' } },
         );
