@@ -941,6 +941,59 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (step === 'SYNC_OUTLINE_CHAR') {
+      const outlineMaxTokens = Math.max(maxTokens, 6144);
+      const lockedOutlines = Array.isArray(payload.lockedOutlines) ? payload.lockedOutlines : [];
+      const editableOutlines = Array.isArray(payload.editableOutlines) ? payload.editableOutlines : [];
+      const lockedSummary = lockedOutlines
+        .map((o: any) => `제${o.chapter}장 [확정·수정금지] ${o.title}: ${o.summary}`)
+        .join('\n');
+      const editableSummary = editableOutlines
+        .map((o: any) => `제${o.chapter}장 [수정대상] ${o.title}: ${o.summary}`)
+        .join('\n');
+      const chainResult = await runTierChain({
+        tier,
+        geminiKeys: apiKeys,
+        groqKeys,
+        maxOutputTokens: outlineMaxTokens,
+        jsonMode: true,
+        systemPrompt: [
+          '당신은 웹소설·웹툰 스토리 아키텍트입니다.',
+          '기존 확정된 장([확정·수정금지])의 사건과 서사 흐름은 절대 변경하지 말고, 오직 [수정대상] 미확정 장의 목차만 업데이트하세요.',
+          '새로 추가되거나 변경된 인물 설정을 세계관·장르와 자연스럽게 어우러지도록 [수정대상] 장들의 제목과 줄거리에 반영하세요.',
+          '반드시 JSON 객체 {"outlines":[{"chapter":4,"title":"...","summary":"..."}]} 형태로 [수정대상] 장들만 빠짐없이 반환하세요.',
+        ].join('\n'),
+        userPrompt: [
+          '[1순위 · 최신 세계관 & 캐릭터 시트]',
+          payload.worldviewContext ? '세계관: ' + payload.worldviewContext : '세계관: 미지정',
+          payload.characterContext ? '등장인물:\n' + payload.characterContext : '등장인물: 미지정',
+          payload.targetCharacterName ? '중점 반영 인물: ' + payload.targetCharacterName : '',
+          '',
+          '[2순위 · 선택 장르]',
+          payload.genre || '미지정',
+          '',
+          '[확정된 장 — 맥락 유지용, 출력에서 제외]',
+          lockedSummary || '없음',
+          '',
+          '[수정대상 미확정 장 — 이 장들만 JSON으로 반환]',
+          editableSummary || '없음',
+        ]
+          .filter((line) => line !== undefined)
+          .join('\n'),
+      });
+      modelUsed = chainResult.modelUsed;
+      const parsed = parseJsonSafe(chainResult.text);
+      return NextResponse.json({
+        success: true,
+        tier,
+        modelUsed: chainResult.modelUsed,
+        providerUsed: chainResult.providerUsed,
+        fallbackUsed: chainResult.fallbackUsed,
+        attempts: chainResult.attempts,
+        data: { outlines: Array.isArray(parsed?.outlines) ? parsed.outlines : [] },
+      });
+    }
+
     if (step === 'SERIES_TITLES') {
       const chainResult = await runTierChain({
         tier,
