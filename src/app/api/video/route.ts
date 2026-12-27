@@ -42,6 +42,7 @@ export interface VideoAdapterResult {
   jobId: string;
   status: 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'UNKNOWN';
   videoUrl: string;
+  videoTokens?: number;
   responseKeys: string[];
   raw: Record<string, unknown>;
 }
@@ -99,6 +100,37 @@ function looksLikeMp4Base64(b64: string): boolean {
     s.slice(0, 32).includes('Z3R5c') ||
     s.slice(0, 32).includes('ZnR5c')
   );
+}
+
+function extractVideoFromInteractionSteps(json: Record<string, unknown>): string {
+  const steps = json.steps;
+  if (!Array.isArray(steps)) return '';
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i] as Record<string, unknown> | null;
+    if (!step || typeof step !== 'object') continue;
+    if (step.type !== 'model_output' || !Array.isArray(step.content)) continue;
+    for (const part of step.content) {
+      const p = part as Record<string, unknown> | null;
+      if (!p || typeof p !== 'object') continue;
+      if (p.type === 'video' && typeof p.data === 'string' && p.data.trim()) {
+        const mime = typeof p.mime_type === 'string' && p.mime_type.startsWith('video/')
+          ? p.mime_type
+          : 'video/mp4';
+        return `data:${mime};base64,${p.data.trim()}`;
+      }
+    }
+  }
+  return '';
+}
+
+function extractVideoTokensFromUsage(json: Record<string, unknown>): number {
+  const usage = json.usage as Record<string, unknown> | undefined;
+  const modalities = usage?.output_tokens_by_modality;
+  if (!Array.isArray(modalities)) return 0;
+  const videoMod = modalities.find(
+    (m) => m && typeof m === 'object' && (m as Record<string, unknown>).modality === 'video',
+  ) as Record<string, unknown> | undefined;
+  return Number(videoMod?.tokens ?? 0) || 0;
 }
 
 function extractVideoUrlDefensive(node: unknown, depth = 0): string {
@@ -214,7 +246,10 @@ async function invokeGeminiOmniVideoAdapter(
   }
 
   const responseKeys = collectNestedKeys(parsedJson);
-  const videoUrl = extractVideoUrlDefensive(parsedJson);
+  const videoUrl =
+    extractVideoFromInteractionSteps(parsedJson) ||
+    extractVideoUrlDefensive(parsedJson);
+  const videoTokens = extractVideoTokensFromUsage(parsedJson);
   const jobId = String(
     parsedJson.id || parsedJson.interaction_id || parsedJson.jobId || input.receiptKey,
   );
@@ -244,6 +279,7 @@ async function invokeGeminiOmniVideoAdapter(
     jobId,
     status,
     videoUrl,
+    videoTokens,
     responseKeys,
     raw: parsedJson,
   };
@@ -572,6 +608,7 @@ export async function POST(req: NextRequest) {
           jobId: result.jobId,
           status: result.status,
           videoUrl: result.videoUrl,
+          videoTokens: result.videoTokens ?? 0,
           responseKeys: result.responseKeys,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
