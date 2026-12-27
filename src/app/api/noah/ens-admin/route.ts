@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
     const email = String(body.email || '').trim().toLowerCase();
     const deltaEns = Math.trunc(Number(body.deltaEns));
     const reasonInput = String(body.reason || '').trim();
+    const giftMessage = String(body.giftMessage || '').trim().slice(0, 600);
     const defaultReason = deltaEns >= 0 ? '협회장님 수동 충전' : '협회장님 수동 차감(환불/정정)';
     const reason = reasonInput || defaultReason;
 
@@ -113,6 +114,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (giftMessage) {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS user_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            ens_delta INTEGER NOT NULL DEFAULT 0,
+            message TEXT NOT NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            actor_email TEXT NOT NULL DEFAULT 'CHAIRMAN',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )`,
+        )
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO user_notices (email, ens_delta, message, is_read, actor_email) VALUES (?, ?, ?, 0, 'CHAIRMAN')`,
+        )
+        .bind(email, deltaEns > 0 ? deltaEns : 0, giftMessage)
+        .run();
+    }
+
     const logRes = await db
       .prepare(
         `SELECT id, email, delta_ens, balance_after, reason, actor_email, created_at FROM ens_point_logs WHERE email = ? ORDER BY id DESC LIMIT 30`,
@@ -121,7 +144,7 @@ export async function POST(req: NextRequest) {
       .all<EnsPointLogRow>();
 
     return NextResponse.json(
-      { success: true, user: result.user, logs: logRes.results || [] },
+      { success: true, user: result.user, logs: logRes.results || [], giftSent: Boolean(giftMessage) },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (err) {
