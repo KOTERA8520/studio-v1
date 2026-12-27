@@ -1385,6 +1385,9 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [highlightGenreSection, setHighlightGenreSection] = useState(false);
   const [charBaselineNames, setCharBaselineNames] = useState<Record<string, string>>({});
   const [isSyncingOutlineChar, setIsSyncingOutlineChar] = useState(false);
+  const [showManualRenameBox, setShowManualRenameBox] = useState(false);
+  const [manualOldName, setManualOldName] = useState('');
+  const [manualNewName, setManualNewName] = useState('');
   const [outlineCharSyncModal, setOutlineCharSyncModal] = useState<{
     isOpen: boolean;
     mode: 'RENAME' | 'ADD';
@@ -3275,6 +3278,16 @@ const handleGenerateOutline = async (
     field: keyof CharacterProfile,
     value: string
   ) => {
+    if (field === 'name') {
+      const key = `${pkgId}::${charIdx}`;
+      const curPkg = worldCharPackages.find((p) => p.id === pkgId);
+      const oldVal = (curPkg?.characters?.[charIdx]?.name || '').trim();
+      if (oldVal && !charBaselineNames[key]) {
+        setCharBaselineNames((prev) =>
+          prev[key] ? prev : { ...prev, [key]: oldVal }
+        );
+      }
+    }
     setWorldCharPackages((prev) =>
       prev.map((pkg) => {
         if (pkg.id !== pkgId) return pkg;
@@ -3307,8 +3320,13 @@ const handleGenerateOutline = async (
     if (updatedChapterCount > 0) {
       setOutlineList(nextOutlines);
       setOutlineVersion((prev) => prev + 1);
+      setShowManualRenameBox(false);
       setDriveNotice(
         `✓ 미확정 목차 ${updatedChapterCount}개 장에서 [${oldName}] → [${newName}] (${totalReplaceCount}곳, 조사 자동 보정) 일괄 변경되었습니다.`
+      );
+    } else {
+      setDriveNotice(
+        `미확정 장 목차에서 [${oldName}] 이름과 일치하는 항목을 찾지 못했습니다. (확정된 장은 변경되지 않습니다)`
       );
     }
   };
@@ -3816,9 +3834,57 @@ const handleRecommendSeriesTitles = async (
       return;
     }
 
+    const activePkg = worldCharPackages.find((p) => p.id === selectedPackageId);
+    let detectedRename: {
+      pkgId: string;
+      charIdx: number;
+      oldName: string;
+      newName: string;
+      affectedChapters: number[];
+    } | null = null;
+
+    if (activePkg && outlineList.length > 0) {
+      for (let i = 0; i < activePkg.characters.length; i += 1) {
+        const key = `${activePkg.id}::${i}`;
+        const prevName = (charBaselineNames[key] || '').trim();
+        const nextName = (activePkg.characters[i]?.name || '').trim();
+        if (prevName.length >= 2 && nextName.length >= 2 && prevName !== nextName) {
+          const affected = outlineList
+            .filter(
+              (item) =>
+                !chapterArchive[item.chapter]?.confirmed &&
+                (item.title.includes(prevName) || item.summary.includes(prevName))
+            )
+            .map((item) => item.chapter);
+          if (affected.length > 0) {
+            detectedRename = {
+              pkgId: activePkg.id,
+              charIdx: i,
+              oldName: prevName,
+              newName: nextName,
+              affectedChapters: affected,
+            };
+            break;
+          }
+        }
+      }
+    }
+
     setDirtyCharKeys({});
     setCharBaselineNames(snapshotCharNames(worldCharPackages));
     setIsWorldCharConfirmed(true);
+
+    if (detectedRename) {
+      setOutlineCharSyncModal({
+        isOpen: true,
+        mode: 'RENAME',
+        pkgId: detectedRename.pkgId,
+        charIdx: detectedRename.charIdx,
+        oldName: detectedRename.oldName,
+        newName: detectedRename.newName,
+        affectedChapters: detectedRename.affectedChapters,
+      });
+    }
   };
 
   const handleConfirmOutline = async () => {
@@ -5354,6 +5420,14 @@ const handleGenerateNovel = async (
                     목차 저장
                   </button>
                   <button
+                    type="button"
+                    onClick={() => setShowManualRenameBox((prev) => !prev)}
+                    disabled={outlineList.length === 0}
+                    className="px-2.5 py-1 rounded bg-amber-800/80 hover:bg-amber-700 disabled:opacity-40 text-amber-100 text-[11px] font-semibold"
+                  >
+                    {showManualRenameBox ? '이름 변경 닫기' : '인물명 일괄 변경'}
+                  </button>
+                  <button
                     onClick={() => setShowBulkOutlineBox((prev) => !prev)}
                     className="px-2.5 py-1 rounded bg-cyan-900/70 hover:bg-cyan-800 text-cyan-200 text-[11px] font-semibold"
                   >
@@ -5399,6 +5473,43 @@ const handleGenerateNovel = async (
                   className="w-full bg-slate-900 border border-slate-800 rounded px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-600"
                 />
               </div>
+
+              {showManualRenameBox && (
+                <div className="bg-slate-900 border border-amber-700/70 rounded p-2.5 space-y-2">
+                  <div className="text-[11px] text-amber-200 font-semibold">
+                    🔁 미확정 장 목차 인물명 일괄 변경 (0엔스 · 한글 조사 자동 보정 · 확정된 장 보호)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      value={manualOldName}
+                      onChange={(e) => setManualOldName(e.target.value)}
+                      placeholder="이전 이름 (예: 엘라)"
+                      className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-[11px] text-white"
+                    />
+                    <input
+                      value={manualNewName}
+                      onChange={(e) => setManualNewName(e.target.value)}
+                      placeholder="새 이름 (예: 엘란트라)"
+                      className="bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-[11px] text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const oldN = manualOldName.trim();
+                        const newN = manualNewName.trim();
+                        if (oldN.length < 2 || !newN) {
+                          setDriveNotice('이전 이름(2글자 이상)과 새 이름을 모두 입력해 주세요.');
+                          return;
+                        }
+                        handleExecuteOutlineRename(oldN, newN);
+                      }}
+                      className="rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold py-1.5 px-3"
+                    >
+                      미확정 장 일괄 변경 (0엔스)
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {showBulkOutlineBox && (
                 <div className="bg-slate-900 border border-cyan-800/70 rounded p-2.5 space-y-2">
