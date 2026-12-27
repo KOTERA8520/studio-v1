@@ -305,6 +305,33 @@ function parseJsonSafe(raw: string): any {
   }
 }
 
+function buildGenrePromptBlock(genre: string, genreDetail?: string): string {
+  const rawGenre = String(genre || '').trim();
+  const rawDetail = String(genreDetail || '').trim();
+  if (!rawGenre && !rawDetail) return '선택 장르: 미지정';
+  const genreItems = rawGenre
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const isMulti = genreItems.length >= 2;
+  const lines = [
+    '선택 장르: ' + (rawGenre || '미지정'),
+  ];
+  if (rawDetail) {
+    lines.push('장르별 핵심 정의(반드시 모두 구현):\n' + rawDetail);
+  }
+  if (isMulti) {
+    lines.push(
+      `복수 장르 균형 규칙(${genreItems.length}개 결합): 첫 번째 장르만 강조하지 말고, 선택한 ${genreItems.length}개 장르 각각의 핵심 분위기·갈등 구조·연출 클리셰가 모든 구간에 고르게 교차 반영되도록 작성하세요.`
+    );
+  } else {
+    lines.push(
+      '단일 장르 몰입 규칙: 위 장르의 고유한 분위기·문체·갈등 구조·전개 리듬을 처음부터 끝까지 일관되고 선명하게 유지하세요.'
+    );
+  }
+  return lines.join('\n');
+}
+
 function sanitizeErrorText(raw: unknown): string {
   return String(raw || '')
     .replace(/[\r\n]+/g, ' ')
@@ -821,8 +848,8 @@ export async function POST(req: NextRequest) {
             ? '주인공 마스터 설정: ' + payload.protagonistSetting
             : '',
           '',
-          '[2순위 · 참조: 장르]',
-          '선택 장르: ' + (payload.genre || '미지정'),
+          '[2순위 · 참조: 장르 (핵심 정의 및 복수 결합 규칙 필수 준수)]',
+          buildGenrePromptBlock(payload.genre, payload.genreDetail),
           '',
           '[3순위 · 참조: 목차 수정·재생성 요청 의도]',
           payload.changeIntent
@@ -867,12 +894,13 @@ export async function POST(req: NextRequest) {
         systemPrompt:
           '당신은 세계관 및 캐릭터 설계 전문가입니다. 반드시 {"packages":[{"id":"pkg-1","title":"...","era":"...","environment":"...","valuesAndEthos":"...","goalAndRule":"...","characters":[{"name":"...","role":"...","ageGender":"...","job":"...","appearanceAndExpression":"...","personality":"...","tasteAndDesire":"..."}]}]} JSON 형태로만 답하세요.',
         userPrompt: [
-          '장르: ' + (payload.genre || '미지정'),
+          '[필수 기준 · 장르 (핵심 정의 및 복수 결합 규칙)]',
+          buildGenrePromptBlock(payload.genre, payload.genreDetail),
           payload.seriesTitle ? '작품명: ' + payload.seriesTitle : '',
           '주인공 설정: ' + (payload.protagonistSetting || '미지정'),
           payload.ifEvent ? '원포인트 시나리오 변경: ' + payload.ifEvent : '',
           payload.outlineSummary ? '목차 요약:\n' + payload.outlineSummary : '',
-          '통합 세트 후보 3개를 제안하고, 각 세트에 주요 등장인물 3~4명을 포함하세요.',
+          '위 장르의 시대감·갈등 축·분위기와 완벽히 맞물리는 통합 세트 후보 3개를 제안하고, 각 세트에 주요 등장인물 3~4명을 포함하세요.',
         ]
           .filter(Boolean)
           .join('\n'),
@@ -915,7 +943,7 @@ export async function POST(req: NextRequest) {
           '반드시 JSON 객체 {"character":{"name":"...","role":"...","ageGender":"...","job":"...","appearanceAndExpression":"...","personality":"...","tasteAndDesire":"..."}} 형태로만 답하세요.',
         ].join('\n'),
         userPrompt: [
-          '장르: ' + (payload.genre || '미지정'),
+          buildGenrePromptBlock(payload.genre, payload.genreDetail),
           payload.seriesTitle ? '작품명: ' + payload.seriesTitle : '',
           payload.worldviewContext ? '세계관 설정: ' + payload.worldviewContext : '',
           payload.protagonistSetting ? '주인공 설정: ' + payload.protagonistSetting : '',
@@ -969,8 +997,8 @@ export async function POST(req: NextRequest) {
           payload.characterContext ? '등장인물:\n' + payload.characterContext : '등장인물: 미지정',
           payload.targetCharacterName ? '중점 반영 인물: ' + payload.targetCharacterName : '',
           '',
-          '[2순위 · 선택 장르]',
-          payload.genre || '미지정',
+          '[2순위 · 선택 장르 (핵심 정의 및 복수 결합 규칙)]',
+          buildGenrePromptBlock(payload.genre, payload.genreDetail),
           '',
           '[확정된 장 — 맥락 유지용, 출력에서 제외]',
           lockedSummary || '없음',
@@ -1011,8 +1039,8 @@ export async function POST(req: NextRequest) {
           '4) 반드시 JSON 객체 {"titles":["제목1","제목2","제목3","제목4"]} 형태로만 답하세요.',
         ].join('\n'),
         userPrompt: [
-          '[필수 요소 1 · 확정된 장르]',
-          payload.genre || '미지정',
+          '[필수 요소 1 · 확정된 장르 (핵심 정의 및 복수 결합 규칙)]',
+          buildGenrePromptBlock(payload.genre, payload.genreDetail),
           '',
           '[필수 요소 2 · 확정된 세계관 & 캐릭터 시트]',
           payload.worldviewContext ? '세계관: ' + payload.worldviewContext : '세계관: 미지정',
@@ -1054,7 +1082,7 @@ export async function POST(req: NextRequest) {
           '당신은 몰입감 높은 한국어 웹소설 작가입니다. 지정된 장르의 톤앤매너와 갈등 구조를 강하게 살리고, 대사, 행동, 감정선, 장면 전환을 생생하게 묘사하며 해당 회차 본문을 작성하세요. 분량은 공백 포함 3,000~3,200자 목표(최대 3,300자 이하)로 기승전결이 완결되게 작성하세요.',
         userPrompt: [
           '작품명: ' + (payload.seriesTitle || '무제'),
-          '장르 (문체·분위기·갈등 구조 필수 반영): ' + (payload.genre || '미지정'),
+          '[장르 문체·분위기·갈등 구조 필수 반영]\n' + buildGenrePromptBlock(payload.genre, payload.genreDetail),
           '현재 회차: 제' + chNum + '장 / 총 ' + (payload.totalChapters || 30) + '장',
           payload.worldviewContext ? '세계관 설정: ' + payload.worldviewContext : '',
           payload.characterContext ? '등장인물 설정:\n' + payload.characterContext : '',
