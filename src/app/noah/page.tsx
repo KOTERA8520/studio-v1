@@ -1072,6 +1072,11 @@ export default function NoahCommandCenterPage() {
       autoLoadedOnEnterRef.current = false;
       setIsAuthorized(true);
       setPasscodeError('');
+      void fetch('/api/presence', {
+        cache: 'no-store',
+        credentials: 'include',
+        headers: { 'x-chairman-passcode': passcode },
+      }).catch(() => {});
       const connected = await fetchSessionsFromDrive({ autoOpenLatestIfFresh: true });
       if (!connected) {
         handleConnectGoogleDrive();
