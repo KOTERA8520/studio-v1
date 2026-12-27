@@ -500,6 +500,24 @@ export default function NoahCommandCenterPage() {
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [isEnsAdminOpen, setIsEnsAdminOpen] = useState(false);
   const [isShopAdminOpen, setIsShopAdminOpen] = useState(false);
+  const [isPresenceOpen, setIsPresenceOpen] = useState(false);
+  const [presenceLoading, setPresenceLoading] = useState(false);
+  const [presenceError, setPresenceError] = useState('');
+  const [presenceData, setPresenceData] = useState<{
+    onlineTotal: number;
+    memberCount: number;
+    guestCount: number;
+    todayUniqueCount: number;
+    sessions: Array<{
+      session_id: string;
+      is_member: number;
+      email: string;
+      nickname: string;
+      active_stage: string;
+      project_title: string;
+      last_seen_at: string;
+    }>;
+  } | null>(null);
   const [isCreditMenuOpen, setIsCreditMenuOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [moderationModal, setModerationModal] = useState<{
@@ -1063,6 +1081,45 @@ export default function NoahCommandCenterPage() {
     }
   };
 
+  const fetchPresenceList = useCallback(async () => {
+    setPresenceLoading(true);
+    setPresenceError('');
+    try {
+      const res = await fetch('/api/presence', { cache: 'no-store', credentials: 'include' });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        onlineTotal?: number;
+        memberCount?: number;
+        guestCount?: number;
+        todayUniqueCount?: number;
+        sessions?: Array<{
+          session_id: string;
+          is_member: number;
+          email: string;
+          nickname: string;
+          active_stage: string;
+          project_title: string;
+          last_seen_at: string;
+        }>;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+      setPresenceData({
+        onlineTotal: Number(json.onlineTotal ?? 0),
+        memberCount: Number(json.memberCount ?? 0),
+        guestCount: Number(json.guestCount ?? 0),
+        todayUniqueCount: Number(json.todayUniqueCount ?? 0),
+        sessions: Array.isArray(json.sessions) ? json.sessions : [],
+      });
+    } catch (err) {
+      setPresenceError(err instanceof Error ? err.message : '접속자 조회 오류');
+    } finally {
+      setPresenceLoading(false);
+    }
+  }, []);
+
   const handleLockRoom = () => {
     setIsAuthorized(false);
     try {
@@ -1506,6 +1563,16 @@ export default function NoahCommandCenterPage() {
           <button
             type="button"
             onClick={() => {
+              setIsPresenceOpen(true);
+              void fetchPresenceList();
+            }}
+            className="px-3 py-1.5 rounded-lg bg-cyan-800 hover:bg-cyan-700 text-cyan-100 border border-cyan-400/60 text-xs font-bold transition shadow"
+          >
+            👥 접속자
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setIsEnsAdminOpen(false);
               setIsShopAdminOpen(true);
             }}
@@ -1680,6 +1747,17 @@ export default function NoahCommandCenterPage() {
                 💾 대화 저장
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsPresenceOpen(true);
+                setIsMobileSidebarOpen(false);
+                void fetchPresenceList();
+              }}
+              className="w-full p-1.5 rounded bg-cyan-800/80 border border-cyan-400/60 text-cyan-100 text-[11px] font-bold"
+            >
+              👥 실시간 접속자 보기
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -2100,6 +2178,130 @@ export default function NoahCommandCenterPage() {
         onClose={() => setIsShopAdminOpen(false)}
         passcode={passcode}
       />
+      {isPresenceOpen && (
+        <div
+          onClick={() => setIsPresenceOpen(false)}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-2xl flex-col space-y-4 rounded-2xl border border-cyan-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-cyan-300">👥 엔스튜디오 실시간 접속자 현황</h3>
+                <p className="text-[11px] text-slate-400">최근 2분 이내 생존 신호 기준 · 60초 자동 수집</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={presenceLoading}
+                  onClick={() => void fetchPresenceList()}
+                  className="rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  {presenceLoading ? '조회 중...' : '↻ 새로고침'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPresenceOpen(false)}
+                  className="text-sm font-bold text-slate-400 hover:text-white"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {presenceError && (
+              <div className="rounded-lg border border-rose-500/60 bg-rose-950/50 p-3 text-xs font-semibold text-rose-200">
+                {presenceError}
+              </div>
+            )}
+
+            {presenceData && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                <div className="rounded-lg border border-cyan-500/40 bg-slate-950 p-2.5">
+                  <div className="text-[10px] text-slate-400">현재 접속 총원</div>
+                  <div className="mt-0.5 text-lg font-extrabold text-cyan-300">
+                    {presenceData.onlineTotal.toLocaleString()}명
+                  </div>
+                </div>
+                <div className="rounded-lg border border-emerald-500/40 bg-slate-950 p-2.5">
+                  <div className="text-[10px] text-slate-400">로그인 회원</div>
+                  <div className="mt-0.5 text-lg font-extrabold text-emerald-300">
+                    {presenceData.memberCount.toLocaleString()}명
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-500/40 bg-slate-950 p-2.5">
+                  <div className="text-[10px] text-slate-400">비로그인 손님</div>
+                  <div className="mt-0.5 text-lg font-extrabold text-amber-300">
+                    {presenceData.guestCount.toLocaleString()}명
+                  </div>
+                </div>
+                <div className="rounded-lg border border-indigo-500/40 bg-slate-950 p-2.5">
+                  <div className="text-[10px] text-slate-400">오늘 누적 방문</div>
+                  <div className="mt-0.5 text-lg font-extrabold text-indigo-300">
+                    {presenceData.todayUniqueCount.toLocaleString()}명
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950">
+              {presenceLoading && !presenceData ? (
+                <div className="py-10 text-center text-xs text-slate-400">접속자 목록 조회 중...</div>
+              ) : !presenceData || presenceData.sessions.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">현재 최근 2분 이내 접속자가 없습니다.</div>
+              ) : (
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-900 text-slate-400">
+                    <tr className="border-b border-slate-800">
+                      <th className="px-3 py-2 font-semibold">구분</th>
+                      <th className="px-3 py-2 font-semibold">회원 / 손님</th>
+                      <th className="px-3 py-2 font-semibold">위치</th>
+                      <th className="px-3 py-2 font-semibold">프로젝트</th>
+                      <th className="px-3 py-2 font-semibold">최근 활동</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {presenceData.sessions.map((s) => (
+                      <tr key={s.session_id} className="hover:bg-slate-900/60">
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              s.is_member === 1
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/70'
+                                : 'bg-amber-950 text-amber-200 border border-amber-700/70'
+                            }`}
+                          >
+                            {s.is_member === 1 ? '회원' : '손님'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="font-bold text-slate-100">{s.nickname}</div>
+                          {s.email && <div className="text-[10px] text-slate-400">{s.email}</div>}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-cyan-300 font-semibold">
+                          {s.active_stage === 'STORYBOARD'
+                            ? '2단계 · 웹툰'
+                            : s.active_stage === 'VIDEO'
+                              ? '3단계 · 숏폼'
+                              : '1단계 · 웹소설'}
+                        </td>
+                        <td className="max-w-[160px] truncate px-3 py-2 text-slate-300">
+                          {s.project_title || '무제'}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-slate-400">
+                          {String(s.last_seen_at || '').slice(11, 19)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {moderationModal && (
         <div className="fixed inset-0 z-[90] bg-black/75 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-slate-950 border border-amber-500/70 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
