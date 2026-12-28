@@ -6453,7 +6453,7 @@ const handleGenerateNovel = async (
               }}
               className="w-full bg-purple-600 hover:bg-purple-500 text-white font-semibold py-2.5 px-4 rounded text-xs transition"
             >
-              3단계: 숏폼영상 스튜디오 열기 (무료 제작 가이드 포함) →
+              3단계: 숏폼 프롬프트·영상 스튜디오 열기 →
             </button>
           </section>
         )}
@@ -6470,11 +6470,15 @@ const handleGenerateNovel = async (
               balanceEns={ensBalance}
               driveConnected={driveConnected}
               layoutMode={viewLayout}
-              legacyStoryboards={storyboards}
-              onRefreshBalance={() => void refreshEnsWallet()}
+              isChairman={isChairman}
+              novelContent={chapterArchive[currentChapter]?.content?.trim() || novelContent.trim() || ''}
+              worldviewText={getActiveWorldAndCharContext().worldviewContext}
+              characterText={getActiveWorldAndCharContext().characterContext}
+              onEnsChange={(nextBal, nextEarn, canUltra) => { setEnsBalance(nextBal); setEnsEarned(nextEarn); setEnsCanUseUltra(canUltra); }}
+              onNeedEnsCharge={(msg) => { setIsEnsChargeOpen(true); if (msg) { openFriendlyPopup(msg, selectedTier, undefined, '💎 엔스포인트 안내'); } }}
               onSaveToDrive={() =>
                 void handleSaveToGoogleDriveProjectFolder(
-                  `${currentProjectTitle} · 제${currentChapter}장 숏폼 설정 저장`
+                  `${currentProjectTitle} · 제${currentChapter}장 숏폼 프롬프트 저장`
                 )
               }
               onNotice={(msg) => setDriveNotice(msg)}
