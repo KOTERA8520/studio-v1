@@ -12,7 +12,7 @@ export const ENS_SHOP_PRICES = {
   novelVoiceAddon: 120,
   novelVoice: 300,
   webtoon: 100,
-  shortform: 200,
+  shortform: 300,
 } as const;
 
 export const ENS_ACTION_COSTS = {
