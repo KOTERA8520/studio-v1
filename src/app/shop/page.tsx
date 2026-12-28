@@ -82,6 +82,50 @@ export default function PublishingShopPage() {
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
   const paraRefs = useRef<Array<HTMLParagraphElement | null>>([]);
   const userScrollPauseUntilRef = useRef(0);
+  const shortformPlayerWrapRef = useRef<HTMLDivElement | null>(null);
+  const [shortformExpanded, setShortformExpanded] = useState(false);
+
+  const handleToggleShortformFullscreen = () => {
+    const el = shortformPlayerWrapRef.current;
+    if (!el) {
+      setShortformExpanded((p) => !p);
+      return;
+    }
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    if (typeof el.requestFullscreen === 'function') {
+      void el.requestFullscreen().catch(() => setShortformExpanded((p) => !p));
+    } else {
+      setShortformExpanded((p) => !p);
+    }
+  };
+
+  const compressCoverImageFile = async (file: File): Promise<string> => {
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = () => reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+        i.src = objUrl;
+      });
+      const maxW = 540;
+      const scale = img.width > maxW ? maxW / img.width : 1;
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('캔버스 생성 실패');
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', 0.8);
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  };
   const [coverModalItem, setCoverModalItem] = useState<ShopItem | null>(null);
   const [coverCandidates, setCoverCandidates] = useState<Array<{ slotIdx: number; imageData: string }>>([]);
   const [coverCurrentImage, setCoverCurrentImage] = useState('');
@@ -885,7 +929,7 @@ export default function PublishingShopPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-3 rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className={`flex max-h-[90vh] w-full flex-col gap-3 rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl ${shortformExpanded ? 'max-w-4xl' : 'max-w-2xl'}`}
           >
             <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
@@ -1064,14 +1108,31 @@ export default function PublishingShopPage() {
                 >
                   {unlocked.category === 'shortform' && unlocked.driveFileId?.startsWith('YT:') ? (
                     <div className="space-y-3">
-                      <div className="mx-auto w-full max-w-[360px] overflow-hidden rounded-xl border border-rose-500/60 bg-black shadow-lg">
+                      <div ref={shortformPlayerWrapRef}
+                        className={`mx-auto flex w-full flex-col overflow-hidden rounded-xl border border-rose-500/60 bg-black shadow-lg ${shortformExpanded ? 'max-w-full' : 'max-w-[360px]'}`}>
                         <iframe
                           src={`https://www.youtube.com/embed/${unlocked.driveFileId.slice(3)}?rel=0`}
                           title={unlocked.title}
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                           allowFullScreen
-                          className="aspect-[9/16] w-full border-0"
+                          className={`w-full flex-1 border-0 ${shortformExpanded ? 'h-[65vh]' : 'aspect-[9/16]'}`}
                         />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShortformExpanded((p) => !p)}
+                          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700"
+                        >
+                          {shortformExpanded ? '↙ 기본 크기' : '↔ 화면 크게'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleShortformFullscreen}
+                          className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-rose-500"
+                        >
+                          ⛶ 전체화면(전체모드) 확대
+                        </button>
                       </div>
                       <div className="text-center text-[11px] text-slate-400">
                         ▶️ 유튜브(일부 공개) 스트리밍 전용 상품입니다.
@@ -1084,16 +1145,31 @@ export default function PublishingShopPage() {
                     </div>
                   ) : unlocked.category === 'shortform' && unlocked.driveFileId ? (
                     <div className="space-y-3">
-                      <div className="mx-auto w-full max-w-[340px] overflow-hidden rounded-xl border border-amber-500/50 bg-black shadow-lg">
+                      <div ref={shortformPlayerWrapRef}
+                        className={`mx-auto flex w-full flex-col overflow-hidden rounded-xl border border-amber-500/50 bg-black shadow-lg ${shortformExpanded ? 'max-w-full' : 'max-w-[340px]'}`}>
                         <iframe
                           src={`https://drive.google.com/file/d/${unlocked.driveFileId}/preview`}
                           title={unlocked.title}
                           allow="autoplay; fullscreen"
                           allowFullScreen
-                          className="aspect-[9/16] w-full border-0"
+                          className={`w-full flex-1 border-0 ${shortformExpanded ? 'h-[65vh]' : 'aspect-[9/16]'}`}
                         />
                       </div>
                       <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShortformExpanded((p) => !p)}
+                          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700"
+                        >
+                          {shortformExpanded ? '↙ 기본 크기' : '↔ 화면 크게'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleShortformFullscreen}
+                          className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-indigo-500"
+                        >
+                          ⛶ 전체화면(전체모드) 확대
+                        </button>
                         <a
                           href={`https://drive.google.com/uc?export=download&id=${unlocked.driveFileId}`}
                           target="_blank"
@@ -1199,6 +1275,25 @@ export default function PublishingShopPage() {
               >
                 ✕
               </button>
+            </div>
+            <div className="space-y-1.5 rounded-xl border border-cyan-700/60 bg-slate-950 p-3 text-xs">
+              <div className="font-bold text-cyan-300">📤 내 PC에서 별도 대표(대문) 이미지 직접 올리기 (0엔스)</div>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/*"
+                disabled={coverSaving}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const dataUrl = await compressCoverImageFile(f);
+                    await handleSelectCover(dataUrl);
+                  } catch (err) {
+                    setNotice(err instanceof Error ? err.message : '이미지 처리 실패');
+                  }
+                }}
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-200"
+              />
             </div>
             {coverLoading ? (
               <div className="py-10 text-center text-xs text-cyan-300">15컷 표지 후보를 불러오는 중...</div>
