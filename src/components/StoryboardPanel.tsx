@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImageStyleRadioSelector } from '@/components/ImageStyleRadioSelector';
+import { copyCharacterMasterSheetToClipboard, downloadCharacterMasterSheet } from '@/components/shortform/characterSheetExport';
 import {
   type ChapterInput,
   type ImageResolution,
@@ -2616,6 +2617,48 @@ export function StoryboardPanel({
                         className="rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
                       >
                         이 인물 4종 생성
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const list = CHAR_SHEET_LABELS.map((s) => ({
+                              key: s.key,
+                              label: s.label,
+                              imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
+                            }));
+                            await downloadCharacterMasterSheet(projectTitle, ch.name, list);
+                            setStatusNote(`[${ch.name}] 4종 통합 시트 1장 PNG 저장 완료!`);
+                          } catch (err) {
+                            setStatusNote(err instanceof Error ? err.message : '통합 시트 생성 실패');
+                          }
+                        }}
+                        className="rounded border border-emerald-400/70 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        📦 4종 1장 저장
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const list = CHAR_SHEET_LABELS.map((s) => ({
+                              key: s.key,
+                              label: s.label,
+                              imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
+                            }));
+                            const res = await copyCharacterMasterSheetToClipboard(ch.name, list);
+                            setStatusNote(
+                              res === 'COPIED'
+                                ? `[${ch.name}] 4종 통합 시트 클립보드 복사 완료! Ctrl+V로 붙여넣으세요.`
+                                : `[${ch.name}] 브라우저 보안 정책으로 파일로 저장되었습니다.`,
+                            );
+                          } catch (err) {
+                            setStatusNote(err instanceof Error ? err.message : '통합 시트 복사 실패');
+                          }
+                        }}
+                        className="rounded border border-cyan-400/70 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+                      >
+                        📋 1장 복사
                       </button>
                       <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${confirmedCount === 4 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
                         시트 확정 {confirmedCount}/4
