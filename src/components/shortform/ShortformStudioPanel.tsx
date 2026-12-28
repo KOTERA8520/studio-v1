@@ -17,10 +17,19 @@ import {
   ShortformFreeGuideModal,
   ShortformVideoPausedModal,
 } from './ShortformGuideModals';
+import { ShortformPublishModal } from './ShortformPublishModal';
+
+export interface ShortformChapterPromptsRecord {
+  clips: GeneratedClipPrompt[];
+  confirmed?: boolean;
+  confirmedAt?: string;
+  updatedAt?: string;
+}
 
 interface ShortformStudioPanelProps {
   projectTitle: string;
   chapterNumber: number;
+  totalChapters?: number;
   globalTier: ModelTier;
   balanceEns: number;
   driveConnected: boolean;
@@ -29,6 +38,14 @@ interface ShortformStudioPanelProps {
   novelContent: string;
   worldviewText: string;
   characterText: string;
+  shortformPromptsEntry?: ShortformChapterPromptsRecord | null;
+  allChaptersPromptsMap?: Record<number, ShortformChapterPromptsRecord>;
+  onChangeChapter?: (nextChapter: number) => void;
+  onSaveChapterPrompts?: (
+    chapterNum: number,
+    clips: GeneratedClipPrompt[],
+    confirmed: boolean,
+  ) => void;
   onEnsChange?: (nextBalance: number, nextEarned: number, canUseUltra: boolean) => void;
   onNeedEnsCharge?: (msg?: string) => void;
   onSaveToDrive?: () => void;
@@ -38,6 +55,7 @@ interface ShortformStudioPanelProps {
 export function ShortformStudioPanel({
   projectTitle,
   chapterNumber,
+  totalChapters = 30,
   globalTier,
   balanceEns,
   driveConnected,
@@ -46,6 +64,10 @@ export function ShortformStudioPanel({
   novelContent,
   worldviewText,
   characterText,
+  shortformPromptsEntry = null,
+  allChaptersPromptsMap = {},
+  onChangeChapter,
+  onSaveChapterPrompts,
   onEnsChange,
   onNeedEnsCharge,
   onSaveToDrive,
@@ -64,6 +86,7 @@ export function ShortformStudioPanel({
   const [loadingBundle, setLoadingBundle] = useState(false);
 
   const [clips, setClips] = useState<GeneratedClipPrompt[]>([]);
+  const [isConfirmed, setIsConfirmed] = useState(false);
   const [selectedClipNum, setSelectedClipNum] = useState<number>(1);
   const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string>('');
@@ -71,6 +94,7 @@ export function ShortformStudioPanel({
 
   const [freeGuideOpen, setFreeGuideOpen] = useState(false);
   const [videoPausedOpen, setVideoPausedOpen] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
 
   const isWebtoonComplete = bundle.completedCutCount >= MIN_REQUIRED_WEBTOON_CUTS;
   const canGeneratePrompts = isWebtoonComplete && !isGeneratingPrompts;
@@ -87,11 +111,23 @@ export function ShortformStudioPanel({
 
   useEffect(() => {
     void refreshStage2();
-    const saved = loadSavedShortformPrompts(projectTitle, chapterNumber);
-    setClips(saved);
-    setSelectedClipNum(saved[0]?.clipNumber || 1);
-    setStatusMessage('');
   }, [projectTitle, chapterNumber]);
+
+  // 프로젝트 스냅샷(구글 드라이브 복원분) 우선 동기화, 없으면 로컬 캐시 복원
+  useEffect(() => {
+    if (shortformPromptsEntry && Array.isArray(shortformPromptsEntry.clips) && shortformPromptsEntry.clips.length > 0) {
+      setClips(shortformPromptsEntry.clips);
+      setIsConfirmed(Boolean(shortformPromptsEntry.confirmed));
+      setSelectedClipNum(shortformPromptsEntry.clips[0]?.clipNumber || 1);
+      saveShortformPrompts(projectTitle, chapterNumber, shortformPromptsEntry.clips);
+    } else {
+      const saved = loadSavedShortformPrompts(projectTitle, chapterNumber);
+      setClips(saved);
+      setIsConfirmed(false);
+      setSelectedClipNum(saved[0]?.clipNumber || 1);
+    }
+    setStatusMessage('');
+  }, [projectTitle, chapterNumber, shortformPromptsEntry]);
 
   const selectedClip = useMemo(
     () => clips.find((c) => c.clipNumber === selectedClipNum) || clips[0] || null,
@@ -130,6 +166,19 @@ export function ShortformStudioPanel({
     a.click();
     a.remove();
     onNotice?.(`[${charName} · ${sheetLabel}] 참조 이미지를 저장했습니다. Google Flow에 함께 등록하세요.`);
+  };
+
+  const handleConfirmChapterPrompts = () => {
+    if (clips.length === 0) {
+      setStatusMessage('먼저 6클립 프롬프트를 생성해 주세요.');
+      return;
+    }
+    setIsConfirmed(true);
+    saveShortformPrompts(projectTitle, chapterNumber, clips);
+    onSaveChapterPrompts?.(chapterNumber, clips, true);
+    const msg = `✓ 제${chapterNumber}장 숏폼 프롬프트(6클립)가 확정되었습니다. 구글 드라이브 저장·불러오기 시 원격지에서도 그대로 복원됩니다.`;
+    setStatusMessage(msg);
+    onNotice?.(msg);
   };
 
   const handleGenerateSixPrompts = async () => {
@@ -208,9 +257,11 @@ export function ShortformStudioPanel({
       }
 
       setClips(json.clips);
+      setIsConfirmed(false);
       setSelectedClipNum(json.clips[0]?.clipNumber || 1);
       saveShortformPrompts(projectTitle, chapterNumber, json.clips);
-      const okMsg = `✓ 제${chapterNumber}장 Google Flow 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감)`;
+      onSaveChapterPrompts?.(chapterNumber, json.clips, false);
+      const okMsg = `✓ 제${chapterNumber}장 Google Flow 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감) — 확인 후 [프롬프트 확정]을 눌러 주세요.`;
       setStatusMessage(okMsg);
       onNotice?.(okMsg);
     } catch (err) {
@@ -231,9 +282,9 @@ export function ShortformStudioPanel({
 
   return (
     <div className="flex flex-col space-y-3 rounded-lg border border-slate-800 bg-slate-900 p-3 text-slate-100 sm:p-4">
-      {/* ① 상단 상태·생성 컨트롤 바 */}
+      {/* ① 상단 상태·장 이동·생성·확정·출판 컨트롤 바 */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800 pb-3">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-bold text-purple-400">
               3단계: 숏폼 프롬프트·영상 스튜디오 (제{chapterNumber}장)
@@ -252,17 +303,52 @@ export function ShortformStudioPanel({
                 ? `✓ 웹툰 완성 ${bundle.completedCutCount}/${MIN_REQUIRED_WEBTOON_CUTS}컷`
                 : `🔒 웹툰 미완성 ${bundle.completedCutCount}/${MIN_REQUIRED_WEBTOON_CUTS}컷`}
             </span>
+            {isConfirmed && (
+              <span className="rounded border border-amber-400/70 bg-amber-950/70 px-2 py-0.5 text-[10px] font-extrabold text-amber-200">
+                ✓ 제{chapterNumber}장 확정됨
+              </span>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
-            <span>참조 우선순위:</span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
-              ① 웹소설 전문 ({novelContent.length.toLocaleString()}자)
-            </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
-              ② 세계관·캐릭터 ({worldviewText || characterText ? '연동됨' : '미입력'})
-            </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
-              ③ 시나리오 5컷 ({bundle.scenarioCuts.length}컷)
+
+          {/* 1~30장 이동 바 */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              disabled={chapterNumber <= 1}
+              onClick={() => onChangeChapter?.(chapterNumber - 1)}
+              className="rounded bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            >
+              ◀ 이전 장
+            </button>
+            <select
+              value={chapterNumber}
+              onChange={(e) => onChangeChapter?.(Number(e.target.value))}
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 font-semibold text-slate-100"
+            >
+              {Array.from({ length: totalChapters }, (_, i) => i + 1).map((num) => {
+                const entry = allChaptersPromptsMap[num];
+                const tag = entry?.confirmed
+                  ? ' (확정)'
+                  : entry?.clips?.length
+                    ? ' (생성됨)'
+                    : '';
+                return (
+                  <option key={num} value={num}>
+                    제{num}장{tag}
+                  </option>
+                );
+              })}
+            </select>
+            <button
+              type="button"
+              disabled={chapterNumber >= totalChapters}
+              onClick={() => onChangeChapter?.(chapterNumber + 1)}
+              className="rounded bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            >
+              다음 장 ▶
+            </button>
+            <span className="ml-1 text-[10px] text-slate-400">
+              참조: ① 웹소설({novelContent.length.toLocaleString()}자) → ② 세계관·캐릭터 → ③ 시나리오({bundle.scenarioCuts.length}컷)
             </span>
           </div>
         </div>
@@ -292,11 +378,30 @@ export function ShortformStudioPanel({
                 ? `6클립 프롬프트 생성 (${tierSpec.costEns}엔스)`
                 : `제${chapterNumber}장 웹툰 15컷을 먼저 완성해 주세요.`
             }
-            className="rounded-lg bg-purple-600 px-3.5 py-1.5 text-[11px] font-extrabold text-white shadow transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-lg bg-purple-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isGeneratingPrompts
-              ? '6클립 프롬프트 생성 중...'
+              ? '6클립 생성 중...'
               : `6클립 프롬프트 생성 (${tierSpec.costEns}엔스)`}
+          </button>
+          <button
+            type="button"
+            disabled={clips.length === 0}
+            onClick={handleConfirmChapterPrompts}
+            className={`rounded-lg px-3 py-1.5 text-[11px] font-extrabold transition disabled:opacity-40 ${
+              isConfirmed
+                ? 'border border-emerald-400 bg-emerald-700 text-emerald-100'
+                : 'bg-emerald-600 text-white hover:bg-emerald-500'
+            }`}
+          >
+            {isConfirmed ? `✓ 제${chapterNumber}장 확정 완료` : `제${chapterNumber}장 프롬프트 확정`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPublishModalOpen(true)}
+            className="rounded-lg border border-amber-400/80 bg-amber-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 shadow transition hover:bg-amber-400"
+          >
+            📤 숏폼 출판하기 (300엔스)
           </button>
           <button
             type="button"
@@ -304,7 +409,7 @@ export function ShortformStudioPanel({
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-cyan-500 hover:text-cyan-200"
             title="유료 영상 API 직접 호출은 현재 보류(0원 방어) 상태입니다."
           >
-            동영상 직접 생성 (보류·0원)
+            직접 생성 (보류·0원)
           </button>
         </div>
       </div>
@@ -340,7 +445,7 @@ export function ShortformStudioPanel({
             아직 제{chapterNumber}장 웹툰 컷이 없습니다. 2단계 웹툰 스튜디오에서 15컷을 완성해 주세요.
           </div>
         ) : (
-          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10 xl:grid-cols-15">
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10 xl:grid-cols-[repeat(15,minmax(0,1fr))]">
             {bundle.frames.map((frame) => (
               <div
                 key={`${frame.cutIndex}-${frame.slotIndex}`}
@@ -516,10 +621,10 @@ export function ShortformStudioPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFreeGuideOpen(true)}
-                  className="rounded-lg border border-emerald-500/70 bg-emerald-950/70 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-900"
+                  onClick={() => setPublishModalOpen(true)}
+                  className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
                 >
-                  무료 제작 가이드 보기
+                  📤 완성 영상 출판하기 (300엔스)
                 </button>
               </div>
             </div>
@@ -579,7 +684,9 @@ export function ShortformStudioPanel({
                           ? { ...c, flowPromptEn: nextVal }
                           : c,
                       );
+                      setIsConfirmed(false);
                       saveShortformPrompts(projectTitle, chapterNumber, updated);
+                      onSaveChapterPrompts?.(chapterNumber, updated, false);
                       return updated;
                     });
                   }}
@@ -627,7 +734,7 @@ export function ShortformStudioPanel({
               </div>
 
               <div className="rounded-lg border border-emerald-700/50 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-200">
-                💡 무료 계정은 매일 <strong>50크레딧</strong>이 충전되어 <strong>360p 10초 클립을 하루 5개(총 50초)</strong> 무료 생성할 수 있습니다. 6번 클립은 익일 갱신분으로 완성 후 캡컷에서 무료로 합쳐주세요.
+                💡 작업 완료 후 반드시 상단의 <strong>[제{chapterNumber}장 프롬프트 확정]</strong>을 눌러 두시면 구글 드라이브에 함께 저장되어 다른 PC에서도 그대로 불러올 수 있습니다.
               </div>
             </>
           )}
@@ -646,6 +753,23 @@ export function ShortformStudioPanel({
         onOpenFreeGuide={() => {
           setVideoPausedOpen(false);
           setFreeGuideOpen(true);
+        }}
+      />
+
+      <ShortformPublishModal
+        isOpen={publishModalOpen}
+        projectTitle={projectTitle}
+        chapterNumber={chapterNumber}
+        driveConnected={driveConnected}
+        defaultSummaryText={
+          clips.length > 0
+            ? clips.map((c) => `${c.clipNumber}. ${c.title} (${c.timeRange})`).join('\n')
+            : ''
+        }
+        onClose={() => setPublishModalOpen(false)}
+        onPublished={(msg) => {
+          setStatusMessage(msg);
+          onNotice?.(msg);
         }}
       />
     </div>
