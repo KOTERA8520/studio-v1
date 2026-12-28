@@ -515,13 +515,29 @@ async function sendGroqRequest(
   }
 }
 
+function collectBackupGeminiKeys(): string[] {
+  const cfEnv = getCloudflareContextEnv();
+  const names = ['GEMINI_API_KEY', 'GEMINI_API_KEY_1', 'GEMINI_API_KEY_2', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEYS'];
+  const out: string[] = [];
+  for (const n of names) {
+    const val = cfEnv[n] ?? process.env[n];
+    if (typeof val === 'string' && val.trim()) {
+      for (const k of val.split(/[,;\n]/)) {
+        const c = k.trim().replace(/^Bearer\s+/i, '');
+        if (c && !out.includes(c)) out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
 async function callGeminiChatBackup(
   systemPrompt: string,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
 ): Promise<string | null> {
-  const cfEnv = getCloudflareContextEnv();
-  const rawKey = cfEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || cfEnv.GOOGLE_API_KEY || process.env.GOOGLE_API_KEY;
-  const apiKey = typeof rawKey === 'string' ? rawKey.split(/[,;\n]/)[0].trim() : '';
+  const keys = collectBackupGeminiKeys();
+  if (keys.length === 0) return null;
+  const apiKey = keys[0];
   if (!apiKey) return null;
   try {
     const res = await fetch(GEMINI_BACKUP_ENDPOINT, {
@@ -558,9 +574,9 @@ async function callGroqChatSafe(
   const apiKeys = collectGroqApiKeys();
   if (apiKeys.length === 0) return { reply: null, reason: 'GROQ_API_KEY_MISSING' };
 
-  // HTTP 413 페이로드 초과 방어: 프롬프트 총량 24,000자 상한 슬라이싱
-  const safeSystemPrompt = systemPrompt.length > 24000
-    ? `${systemPrompt.slice(0, 24000)}\n... [용량 최적화 조절됨]`
+  // HTTP 413 완벽 차단: Groq 무료 티어 안전 규격 7,500자로 타이트하게 슬라이싱
+  const safeSystemPrompt = systemPrompt.length > 7500
+    ? `${systemPrompt.slice(0, 7500)}\n[참고: 핵심 지식 외 부속 규정은 협회 안내 원칙 준용]`
     : systemPrompt;
   const messages = [
     { role: 'system', content: safeSystemPrompt },
