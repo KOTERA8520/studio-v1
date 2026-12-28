@@ -6,10 +6,11 @@ export const runtime = 'edge';
 
 const GROQ_API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODEL_CHAIN = [
+  'qwen/qwen3.8-27b',
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
-  'qwen/qwen3.8-27b',
 ];
+const GEMINI_BACKUP_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini?path=v1beta/models/gemini-3.8-flash:generateContent';
 
 const RESTRICTED_RESPONSE =
   '지금 질문에 대해서는 답변이 제한되니 양해해 주시기 바랍니다.\n\n' +
@@ -514,6 +515,42 @@ async function sendGroqRequest(
   }
 }
 
+async function callGeminiChatBackup(
+  systemPrompt: string,
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
+): Promise<string | null> {
+  const cfEnv = getCloudflareContextEnv();
+  const rawKey = cfEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || cfEnv.GOOGLE_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = typeof rawKey === 'string' ? rawKey.split(/[,;\n]/)[0].trim() : '';
+  if (!apiKey) return null;
+  try {
+    const res = await fetch(GEMINI_BACKUP_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      signal: AbortSignal.timeout(12000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: contents.map((c) => ({
+          role: c.role === 'model' ? 'model' : 'user',
+          parts: c.parts,
+        })),
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 2000,
+        },
+      }),
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json().catch(() => null);
+    return String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 async function callGroqChatSafe(
   systemPrompt: string,
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
@@ -521,8 +558,12 @@ async function callGroqChatSafe(
   const apiKeys = collectGroqApiKeys();
   if (apiKeys.length === 0) return { reply: null, reason: 'GROQ_API_KEY_MISSING' };
 
+  // HTTP 413 페이로드 초과 방어: 프롬프트 총량 24,000자 상한 슬라이싱
+  const safeSystemPrompt = systemPrompt.length > 24000
+    ? `${systemPrompt.slice(0, 24000)}\n... [용량 최적화 조절됨]`
+    : systemPrompt;
   const messages = [
-    { role: 'system', content: systemPrompt },
+    { role: 'system', content: safeSystemPrompt },
     ...contents.map((item) => ({
       role: item.role === 'model' ? ('assistant' as const) : ('user' as const),
       content: item.parts.map((p) => p.text).join('\n'),
@@ -1039,6 +1080,13 @@ export async function POST(req: NextRequest) {
       const groqRes = await callGroqChatSafe(systemPrompt, contents);
       reply = groqRes.reply;
       groqReason = groqRes.reason;
+      if (!reply) {
+        // Groq 소진 시 Gemini 릴레이 안전 폴백 가동
+        reply = await callGeminiChatBackup(systemPrompt, contents);
+        if (reply) {
+          groqReason = 'GEMINI_BACKUP_SUCCESS';
+        }
+      }
     } catch {
       reply = null;
     }
