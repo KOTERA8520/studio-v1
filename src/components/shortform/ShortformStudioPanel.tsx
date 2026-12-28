@@ -1,18 +1,21 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import type { ModelTier, StoryboardItem } from '@/types/studio';
+import type { ModelTier } from '@/types/studio';
 import {
-  SHORTFORM_BATCH_COUNT,
-  SHORTFORM_TIER_SPECS,
-  loadClipsFromStage2,
-  type ShortformClipItem,
-  type VideoResolution,
+  GOOGLE_FLOW_URL,
+  MIN_REQUIRED_WEBTOON_CUTS,
+  PROMPT_TIER_SPECS,
+  SHORTFORM_CLIP_COUNT,
+  loadSavedShortformPrompts,
+  loadStage2Bundle,
+  saveShortformPrompts,
+  type GeneratedClipPrompt,
+  type Stage2Bundle,
 } from './shortformConfig';
 import {
-  ShortformCostWarningModal,
-  ShortformEngineNoticeModal,
   ShortformFreeGuideModal,
+  ShortformVideoPausedModal,
 } from './ShortformGuideModals';
 
 interface ShortformStudioPanelProps {
@@ -21,22 +24,16 @@ interface ShortformStudioPanelProps {
   globalTier: ModelTier;
   balanceEns: number;
   driveConnected: boolean;
+  isChairman?: boolean;
   layoutMode?: 'SINGLE' | 'SPLIT_2' | 'SPLIT_3';
-  legacyStoryboards?: StoryboardItem[];
-  onRefreshBalance?: () => void;
+  novelContent: string;
+  worldviewText: string;
+  characterText: string;
+  onEnsChange?: (nextBalance: number, nextEarned: number, canUseUltra: boolean) => void;
+  onNeedEnsCharge?: (msg?: string) => void;
   onSaveToDrive?: () => void;
-  onNotice?: (message: string) => void;
+  onNotice?: (msg: string) => void;
 }
-
-const STATUS_BADGE_MAP: Record<
-  ShortformClipItem['status'],
-  { label: string; className: string }
-> = {
-  IDLE: { label: '대기', className: 'bg-slate-800 text-slate-300' },
-  GENERATING: { label: '생성중', className: 'bg-amber-950 text-amber-300' },
-  COMPLETED: { label: '완료', className: 'bg-emerald-950 text-emerald-300' },
-  REFUNDED: { label: '실패·환불됨', className: 'bg-rose-950 text-rose-300' },
-};
 
 export function ShortformStudioPanel({
   projectTitle,
@@ -44,166 +41,193 @@ export function ShortformStudioPanel({
   globalTier,
   balanceEns,
   driveConnected,
+  isChairman = false,
   layoutMode = 'SINGLE',
-  legacyStoryboards = [],
-  onRefreshBalance,
+  novelContent,
+  worldviewText,
+  characterText,
+  onEnsChange,
+  onNeedEnsCharge,
   onSaveToDrive,
   onNotice,
 }: ShortformStudioPanelProps) {
-  const tierSpec = SHORTFORM_TIER_SPECS[globalTier];
+  const tierSpec = PROMPT_TIER_SPECS[globalTier];
 
-  const [clips, setClips] = useState<ShortformClipItem[]>([]);
-  const [selectedClipId, setSelectedClipId] = useState<string>('');
-  const [resolution, setResolution] = useState<VideoResolution>(tierSpec.resolution);
-  const [durationSec, setDurationSec] = useState<number>(tierSpec.defaultDuration);
-  const [isLoadingClips, setIsLoadingClips] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
-
-  // 모달 상태
-  const [warningModal, setWarningModal] = useState<{ open: boolean; isBatch: boolean }>({
-    open: false,
-    isBatch: false,
+  const [bundle, setBundle] = useState<Stage2Bundle>({
+    scenarioTitle: '',
+    frames: [],
+    completedCutCount: 0,
+    scenarioCuts: [],
+    characters: [],
+    source: 'empty',
   });
-  const [freeGuideOpen, setFreeGuideOpen] = useState(false);
-  const [engineNoticeOpen, setEngineNoticeOpen] = useState(false);
+  const [loadingBundle, setLoadingBundle] = useState(false);
 
-  const reloadStage2Clips = async () => {
-    setIsLoadingClips(true);
+  const [clips, setClips] = useState<GeneratedClipPrompt[]>([]);
+  const [selectedClipNum, setSelectedClipNum] = useState<number>(1);
+  const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string>('');
+  const [statusMessage, setStatusMessage] = useState<string>('');
+
+  const [freeGuideOpen, setFreeGuideOpen] = useState(false);
+  const [videoPausedOpen, setVideoPausedOpen] = useState(false);
+
+  const isWebtoonComplete = bundle.completedCutCount >= MIN_REQUIRED_WEBTOON_CUTS;
+  const canGeneratePrompts = isWebtoonComplete && !isGeneratingPrompts;
+
+  const refreshStage2 = async () => {
+    setLoadingBundle(true);
     try {
-      const next = await loadClipsFromStage2(
-        projectTitle,
-        chapterNumber,
-        tierSpec,
-        legacyStoryboards,
-      );
-      setClips(next);
-      setSelectedClipId((prev) =>
-        next.some((c) => c.id === prev) ? prev : next[0]?.id || '',
-      );
+      const next = await loadStage2Bundle(projectTitle, chapterNumber);
+      setBundle(next);
     } finally {
-      setIsLoadingClips(false);
+      setLoadingBundle(false);
     }
   };
 
   useEffect(() => {
-    void reloadStage2Clips();
+    void refreshStage2();
+    const saved = loadSavedShortformPrompts(projectTitle, chapterNumber);
+    setClips(saved);
+    setSelectedClipNum(saved[0]?.clipNumber || 1);
+    setStatusMessage('');
   }, [projectTitle, chapterNumber]);
 
-  // 상단 FLASH / PRO / ULTRA 스위치 실시간 동기화
-  useEffect(() => {
-    setResolution(tierSpec.resolution);
-    setDurationSec(tierSpec.defaultDuration);
-    setClips((prev) =>
-      prev.map((c) => ({
-        ...c,
-        resolution: tierSpec.resolution,
-        durationSec:
-          tierSpec.resolution === '360p'
-            ? Math.min(10, Math.max(3, c.durationSec || tierSpec.defaultDuration))
-            : tierSpec.defaultDuration,
-      })),
-    );
-  }, [globalTier, tierSpec.resolution, tierSpec.defaultDuration]);
-
   const selectedClip = useMemo(
-    () => clips.find((c) => c.id === selectedClipId) || clips[0] || null,
-    [clips, selectedClipId],
+    () => clips.find((c) => c.clipNumber === selectedClipNum) || clips[0] || null,
+    [clips, selectedClipNum],
   );
 
-  // 생성 중 경과 시간 타이머(실제 표시용)
-  useEffect(() => {
-    if (selectedClip?.status !== 'GENERATING') {
-      setElapsedSec(0);
-      return;
-    }
-    const timer = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [selectedClip?.status]);
-
-  const singleCostEns = tierSpec.costEns;
-  const batchCostEns = tierSpec.costEns * SHORTFORM_BATCH_COUNT;
-  const is360p = resolution === '360p';
-
-  const handleResolutionChange = (nextRes: VideoResolution) => {
-    setResolution(nextRes);
-    const nextDur = nextRes === '360p' && durationSec > 10 ? 10 : durationSec;
-    setDurationSec(nextDur);
-    if (selectedClip) {
-      setClips((prev) =>
-        prev.map((c) =>
-          c.id === selectedClip.id ? { ...c, resolution: nextRes, durationSec: nextDur } : c,
-        ),
-      );
-    }
-  };
-
-  const handleDurationChange = (nextDur: number) => {
-    const safeDur = is360p ? Math.min(10, Math.max(3, nextDur)) : Math.min(15, Math.max(3, nextDur));
-    setDurationSec(safeDur);
-    if (selectedClip) {
-      setClips((prev) =>
-        prev.map((c) => (c.id === selectedClip.id ? { ...c, durationSec: safeDur } : c)),
-      );
-    }
-  };
-
-  const handlePromptChange = (text: string) => {
-    if (!selectedClip) return;
-    setClips((prev) =>
-      prev.map((c) => (c.id === selectedClip.id ? { ...c, motionPrompt: text } : c)),
-    );
-  };
-
-  const handleDeleteClip = (clipId: string) => {
-    setClips((prev) => {
-      if (prev.length <= 1) return prev;
-      const filtered = prev.filter((c) => c.id !== clipId);
-      if (selectedClipId === clipId) {
-        setSelectedClipId(filtered[0]?.id || '');
-      }
-      return filtered;
-    });
-  };
-
-  const handleOpenWarning = (isBatch: boolean) => {
-    if (isSubmitting) return;
-    if (is360p && durationSec > 10) {
-      onNotice?.('360p 해상도는 최대 10초까지만 선택할 수 있습니다. (15초 요청 차단)');
-      return;
-    }
-    setWarningModal({ open: true, isBatch });
-  };
-
-  const handleProceedWithoutCharge = () => {
-    setIsSubmitting(true);
-    setWarningModal({ open: false, isBatch: false });
-    // 실제 유료 API 실호출 및 엔스 차감 0원 영구 보장
-    setEngineNoticeOpen(true);
-    onRefreshBalance?.();
-    onNotice?.('엔스는 차감되지 않았습니다(0원). 무료 제작 가이드를 이용해 보세요.');
-    window.setTimeout(() => setIsSubmitting(false), 300);
-  };
-
-  const handleCopyPrompt = async () => {
-    if (!selectedClip?.motionPrompt) return;
+  const handleCopyText = async (key: string, text: string, label: string) => {
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(selectedClip.motionPrompt);
-      setCopiedPrompt(true);
-      onNotice?.(`${selectedClip.sceneLabel} 모션 프롬프트가 복사되었습니다.`);
-      window.setTimeout(() => setCopiedPrompt(false), 1600);
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      onNotice?.(`${label} 복사 완료! Google Flow에 그대로 붙여넣으세요.`);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1600);
     } catch {
-      onNotice?.('클립보드 복사에 실패했습니다. 직접 선택해 복사해 주세요.');
+      onNotice?.('클립보드 복사에 실패했습니다. 텍스트를 선택해 복사해 주세요.');
     }
   };
 
-  const innerGridClass =
+  const handleCopyAllPrompts = () => {
+    if (clips.length === 0) return;
+    const text = clips
+      .map(
+        (c) =>
+          `=== 클립 #${c.clipNumber} (${c.timeRange}) · ${c.title} ===\n[참조 캐릭터] ${c.refCharacterNames.join(', ') || '없음'}\n[영문 프롬프트]\n${c.flowPromptEn}\n[한글 연출]\n${c.flowPromptKo}\n[대사] ${c.dialogue || '-'}\n[오디오] ${c.audioNote}`,
+      )
+      .join('\n\n');
+    void handleCopyText('ALL', text, '6클립 전체 프롬프트');
+  };
+
+  const handleDownloadRefSheet = (charName: string, sheetLabel: string, src: string) => {
+    if (!src) return;
+    const a = document.createElement('a');
+    a.href = src;
+    a.download = `${projectTitle}_${charName}_${sheetLabel}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    onNotice?.(`[${charName} · ${sheetLabel}] 참조 이미지를 저장했습니다. Google Flow에 함께 등록하세요.`);
+  };
+
+  const handleGenerateSixPrompts = async () => {
+    if (isGeneratingPrompts) return;
+
+    if (!driveConnected && !isChairman) {
+      onNotice?.('상단 [스튜디오 작업실 입장하기]로 로그인한 뒤 이용해 주세요.');
+      return;
+    }
+
+    if (!isWebtoonComplete) {
+      setStatusMessage(
+        `제${chapterNumber}장 웹툰 15컷이 완성되어야 프롬프트를 생성할 수 있습니다. (현재 ${bundle.completedCutCount}/${MIN_REQUIRED_WEBTOON_CUTS}컷)`,
+      );
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      const ok = window.confirm(
+        `제${chapterNumber}장 숏폼 6클립 프롬프트를 생성하시겠습니까?\n\n• 적용 티어: ${tierSpec.tier} (${tierSpec.engineLabel})\n• 차감 엔스: ${tierSpec.costEns}엔스 (시나리오 생성 단가 동일)\n• 현재 잔액: ${balanceEns.toLocaleString()}엔스 → 예상 잔액: ${(balanceEns - tierSpec.costEns).toLocaleString()}엔스\n• 참조 순서: ① 웹소설 전문 → ② 세계관·캐릭터 → ③ 시나리오 5컷`,
+      );
+      if (!ok) return;
+    }
+
+    setIsGeneratingPrompts(true);
+    setStatusMessage(
+      `${tierSpec.tier} 엔진으로 1~3순위 참조 기반 6클립 프롬프트 생성 중... (${tierSpec.costEns}엔스)`,
+    );
+
+    try {
+      const res = await fetch('/api/shortform-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          tier: globalTier,
+          projectTitle,
+          chapterNumber,
+          completedCutCount: bundle.completedCutCount,
+          novelContent,
+          worldviewText,
+          characterText,
+          scenarioCuts: bundle.scenarioCuts,
+          refCharacterNames: bundle.characters.map((c) => c.name),
+        }),
+      });
+
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        clips?: GeneratedClipPrompt[];
+        costEns?: number;
+        chargedEns?: number;
+        balanceEns?: number | null;
+        earnedEns?: number | null;
+        canUseUltra?: boolean;
+        modelUsed?: string;
+        code?: string;
+        error?: string;
+      } | null;
+
+      if (typeof json?.balanceEns === 'number') {
+        onEnsChange?.(
+          json.balanceEns,
+          typeof json.earnedEns === 'number' ? json.earnedEns : 0,
+          Boolean(json.canUseUltra),
+        );
+      }
+
+      if (!res.ok || !json?.success || !Array.isArray(json.clips)) {
+        const errMsg = json?.error || `프롬프트 생성 실패 (HTTP ${res.status})`;
+        setStatusMessage(errMsg);
+        if (res.status === 402 || json?.code === 'INSUFFICIENT_ENS') {
+          onNeedEnsCharge?.(errMsg);
+        }
+        return;
+      }
+
+      setClips(json.clips);
+      setSelectedClipNum(json.clips[0]?.clipNumber || 1);
+      saveShortformPrompts(projectTitle, chapterNumber, json.clips);
+      const okMsg = `✓ 제${chapterNumber}장 Google Flow 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감)`;
+      setStatusMessage(okMsg);
+      onNotice?.(okMsg);
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : '프롬프트 생성 서버 통신 오류',
+      );
+    } finally {
+      setIsGeneratingPrompts(false);
+    }
+  };
+
+  const mainGridClass =
     layoutMode === 'SPLIT_3'
       ? 'grid-cols-1'
       : layoutMode === 'SPLIT_2'
         ? 'grid-cols-1'
-        : 'grid-cols-1 xl:grid-cols-[270px_minmax(0,1fr)_320px]';
+        : 'grid-cols-1 xl:grid-cols-[270px_minmax(0,1fr)]';
 
   return (
     <div className="flex flex-col space-y-3 rounded-lg border border-slate-800 bg-slate-900 p-3 text-slate-100 sm:p-4">
@@ -212,405 +236,415 @@ export function ShortformStudioPanel({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-bold text-purple-400">
-              3단계: 숏폼영상 스튜디오 ({selectedClip?.sceneLabel || '컷 #1'})
+              3단계: 숏폼 프롬프트·영상 스튜디오 (제{chapterNumber}장)
             </h2>
-            <span className={`rounded border px-2 py-0.5 text-[11px] font-bold ${tierSpec.badgeColor}`}>
-              {tierSpec.label} · {resolution} · {durationSec}초 · {singleCostEns.toLocaleString()}엔스
+            <span className={`rounded border px-2 py-0.5 text-[11px] font-bold ${tierSpec.badgeClass}`}>
+              {tierSpec.tier} · 프롬프트 {SHORTFORM_CLIP_COUNT}개 일괄 {tierSpec.costEns}엔스
             </span>
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-              {SHORTFORM_BATCH_COUNT}클립 x {durationSec}초
+            <span
+              className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                isWebtoonComplete
+                  ? 'border-emerald-500/70 bg-emerald-950/70 text-emerald-300'
+                  : 'border-rose-500/70 bg-rose-950/60 text-rose-200'
+              }`}
+            >
+              {isWebtoonComplete
+                ? `✓ 웹툰 완성 ${bundle.completedCutCount}/${MIN_REQUIRED_WEBTOON_CUTS}컷`
+                : `🔒 웹툰 미완성 ${bundle.completedCutCount}/${MIN_REQUIRED_WEBTOON_CUTS}컷`}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400">
-            프로젝트: <span className="font-semibold text-slate-200">{projectTitle}</span> (제{chapterNumber}장) · 상단 FLASH / PRO / ULTRA 선택값과 실시간 연동
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+            <span>참조 우선순위:</span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
+              ① 웹소설 전문 ({novelContent.length.toLocaleString()}자)
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
+              ② 세계관·캐릭터 ({worldviewText || characterText ? '연동됨' : '미입력'})
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
+              ③ 시나리오 5컷 ({bundle.scenarioCuts.length}컷)
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => void reloadStage2Clips()}
-            disabled={isLoadingClips}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-40"
+            disabled={loadingBundle}
+            onClick={() => void refreshStage2()}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40"
           >
-            {isLoadingClips ? '불러오는 중...' : '2단계 컷 불러오기'}
+            {loadingBundle ? '불러오는 중...' : '2단계 15컷 새로고침'}
           </button>
           <button
             type="button"
             onClick={() => setFreeGuideOpen(true)}
-            className="rounded-lg border border-emerald-500/70 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-extrabold text-emerald-200 transition hover:bg-emerald-900"
+            className="rounded-lg border border-emerald-500/70 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-900"
           >
-            🎁 무료 제작 방법 (0원)
+            🎁 Google Flow 무료 제작법
           </button>
           <button
             type="button"
-            disabled={isSubmitting || !selectedClip}
-            onClick={() => handleOpenWarning(false)}
-            className="rounded-lg bg-purple-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-purple-500 disabled:opacity-40"
+            disabled={!canGeneratePrompts}
+            onClick={() => void handleGenerateSixPrompts()}
+            title={
+              isWebtoonComplete
+                ? `6클립 프롬프트 생성 (${tierSpec.costEns}엔스)`
+                : `제${chapterNumber}장 웹툰 15컷을 먼저 완성해 주세요.`
+            }
+            className="rounded-lg bg-purple-600 px-3.5 py-1.5 text-[11px] font-extrabold text-white shadow transition hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            선택 컷 영상 생성 ({singleCostEns.toLocaleString()}엔스)
+            {isGeneratingPrompts
+              ? '6클립 프롬프트 생성 중...'
+              : `6클립 프롬프트 생성 (${tierSpec.costEns}엔스)`}
           </button>
           <button
             type="button"
-            disabled={isSubmitting || clips.length === 0}
-            onClick={() => handleOpenWarning(true)}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-indigo-500 disabled:opacity-40"
+            onClick={() => setVideoPausedOpen(true)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-cyan-500 hover:text-cyan-200"
+            title="유료 영상 API 직접 호출은 현재 보류(0원 방어) 상태입니다."
           >
-            6클립 일괄 생성 ({batchCostEns.toLocaleString()}엔스)
+            동영상 직접 생성 (보류·0원)
           </button>
         </div>
       </div>
 
-      {/* 4대 패널 본문 */}
-      <div className={`grid gap-3 ${innerGridClass}`}>
-        {/* ② 좌측: 소스 컷 선택 & 클립 리스트 */}
+      {/* 미완성 잠금 안내 배너 */}
+      {!isWebtoonComplete && (
+        <div className="rounded-lg border border-amber-500/60 bg-amber-950/35 px-3 py-2 text-xs text-amber-100">
+          ⚠️ <strong>제{chapterNumber}장 웹툰 15컷이 완성되어야 동영상 6클립 프롬프트 생성이 열립니다.</strong>{' '}
+          (현재 {bundle.completedCutCount}/{MIN_REQUIRED_WEBTOON_CUTS}컷 · 2단계에서 컷을 완성하신 뒤 [2단계 15컷 새로고침]을 눌러 주세요.)
+        </div>
+      )}
+
+      {statusMessage && (
+        <div className="rounded-lg border border-cyan-700/60 bg-cyan-950/30 px-3 py-2 text-xs font-semibold text-cyan-200">
+          {statusMessage}
+        </div>
+      )}
+
+      {/* ② 완성 웹툰 15컷 미리보기 + 캐릭터 레지스트리 4종 참조 */}
+      <div className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/90 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span className="font-bold text-blue-300">
+            🖼️ 제{chapterNumber}장 웹툰 보드 ({bundle.completedCutCount}/{MIN_REQUIRED_WEBTOON_CUTS}컷)
+            {bundle.scenarioTitle ? ` · ${bundle.scenarioTitle}` : ''}
+          </span>
+          <span className="text-[10px] text-slate-400">
+            데이터 출처: {bundle.source === 'local' ? '브라우저 금고' : bundle.source === 'cloud' ? '계정 클라우드 금고' : '없음'}
+          </span>
+        </div>
+
+        {bundle.frames.length === 0 ? (
+          <div className="rounded border border-dashed border-slate-800 py-5 text-center text-[11px] text-slate-500">
+            아직 제{chapterNumber}장 웹툰 컷이 없습니다. 2단계 웹툰 스튜디오에서 15컷을 완성해 주세요.
+          </div>
+        ) : (
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10 xl:grid-cols-15">
+            {bundle.frames.map((frame) => (
+              <div
+                key={`${frame.cutIndex}-${frame.slotIndex}`}
+                className={`overflow-hidden rounded border bg-slate-900 ${
+                  frame.imageUrl ? 'border-emerald-700/70' : 'border-slate-800 border-dashed'
+                }`}
+                title={frame.caption || frame.label}
+              >
+                <div className="relative aspect-[9/16] w-full bg-slate-950">
+                  {frame.imageUrl ? (
+                    <img
+                      src={frame.imageUrl}
+                      alt={frame.label}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-[9px] text-slate-600">
+                      빈칸
+                    </div>
+                  )}
+                </div>
+                <div className="truncate bg-slate-950/90 px-1 py-0.5 text-center text-[9px] text-slate-300">
+                  {frame.cutIndex}-{frame.slotIndex + 1}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 캐릭터 레지스트리 참조 파일 (Google Flow 첨부용) */}
+        <div className="border-t border-slate-800 pt-2.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold text-indigo-300">
+              👤 캐릭터 레지스트리 참조 파일 ({bundle.characters.length}명) — Google Flow 영상 생성 시 함께 등록 필수
+            </span>
+            <a
+              href={GOOGLE_FLOW_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded border border-emerald-600/70 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-900"
+            >
+              Google Flow 바로가기 ↗
+            </a>
+          </div>
+
+          {bundle.characters.length === 0 ? (
+            <div className="text-[11px] text-slate-500">
+              등록된 캐릭터 시트가 없습니다. 2단계 캐릭터 레지스트리에서 얼굴 정면·전신 시트를 확정하면 여기 자동으로 뜹니다.
+            </div>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {bundle.characters.map((ch) => (
+                <div
+                  key={ch.id}
+                  className="shrink-0 space-y-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[10px]"
+                >
+                  <div className="font-bold text-white">
+                    {ch.name} {ch.role ? <span className="font-normal text-slate-400">({ch.role})</span> : null}
+                  </div>
+                  <div className="flex gap-1.5">
+                    {ch.sheets.length === 0 ? (
+                      <span className="text-slate-500">이미지 없음</span>
+                    ) : (
+                      ch.sheets.map((sh) => (
+                        <button
+                          key={`${ch.id}-${sh.key}`}
+                          type="button"
+                          onClick={() => handleDownloadRefSheet(ch.name, sh.label, sh.imageUrl)}
+                          title={`클릭하여 [${ch.name} ${sh.label}] 참조 이미지 다운로드`}
+                          className="group flex flex-col items-center gap-0.5"
+                        >
+                          <img
+                            src={sh.imageUrl}
+                            alt={`${ch.name} ${sh.label}`}
+                            className="h-14 w-11 rounded border border-slate-700 object-cover group-hover:border-emerald-400"
+                          />
+                          <span className="text-[9px] text-slate-300 group-hover:text-emerald-300">
+                            {sh.label} ⬇
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ③ 6클립(10초 x 6개) 프롬프트 제작 & 복사 워크스페이스 */}
+      <div className={`grid gap-3 ${mainGridClass}`}>
         <aside className="flex flex-col space-y-2 rounded-lg border border-slate-800 bg-slate-950/90 p-2.5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-1.5 text-[11px]">
             <span className="font-bold text-purple-300">
-              소스 컷 & 클립 ({clips.length}개)
+              6클립 목록 (10초 × 6개)
             </span>
-            <span className="text-[10px] text-slate-400">6클립 기준</span>
-          </div>
-
-          <div className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
-            {clips.map((clip) => {
-              const active = selectedClip?.id === clip.id;
-              const badge = STATUS_BADGE_MAP[clip.status];
-              return (
-                <div
-                  key={clip.id}
-                  onClick={() => setSelectedClipId(clip.id)}
-                  className={`cursor-pointer rounded-lg border p-2 text-xs transition ${
-                    active
-                      ? 'border-purple-400 bg-purple-950/40 ring-1 ring-purple-400/50'
-                      : 'border-slate-800 bg-slate-900/80 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-start gap-2">
-                    <div className="relative h-16 w-11 shrink-0 overflow-hidden rounded border border-slate-700 bg-slate-950">
-                      {clip.thumbnailUrl ? (
-                        <img
-                          src={clip.thumbnailUrl}
-                          alt={clip.sceneLabel}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[10px] font-bold text-slate-500">
-                          #{clip.clipNumber}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-bold text-slate-100">
-                          {clip.sceneLabel}
-                        </span>
-                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}>
-                          {badge.label}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-slate-400">
-                        {clip.durationSec}s · {clip.resolution}
-                      </div>
-                      <p className="line-clamp-1 text-[10px] text-slate-400">
-                        {clip.dialogue || clip.motionPrompt}
-                      </p>
-                      <div className="flex items-center gap-1 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedClipId(clip.id);
-                          }}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-slate-700"
-                          title="선택/재생"
-                        >
-                          ▶
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedClipId(clip.id);
-                            handleOpenWarning(false);
-                          }}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-slate-700"
-                          title="재생성"
-                        >
-                          ↻
-                        </button>
-                        <button
-                          type="button"
-                          disabled={clips.length <= 1}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteClip(clip.id);
-                          }}
-                          className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-950 disabled:opacity-30"
-                          title="삭제"
-                        >
-                          🗑
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </aside>
-
-        {/* ③ 중앙: 9:16 숏폼 영상 프리뷰 플레이어 */}
-        <div className="flex flex-col items-center justify-between space-y-3 rounded-lg border border-slate-800 bg-slate-950/90 p-3">
-          <div className="flex w-full items-center justify-between text-[11px] text-slate-400">
-            <span className="font-bold text-slate-200">
-              9:16 프리뷰 · {selectedClip?.sceneLabel || '컷 #1'}
-            </span>
-            <span>
-              {resolution} · {durationSec}초
-            </span>
-          </div>
-
-          <div className="relative flex aspect-[9/16] w-full max-w-[270px] items-center justify-center overflow-hidden rounded-xl border border-slate-700 bg-black shadow-xl">
-            {selectedClip?.videoUrl ? (
-              <video
-                src={selectedClip.videoUrl}
-                controls
-                playsInline
-                className="h-full w-full object-contain"
-              />
-            ) : selectedClip?.status === 'GENERATING' ? (
-              <div className="space-y-2 p-4 text-center">
-                <div className="text-2xl animate-pulse">🎬</div>
-                <div className="text-xs font-bold text-amber-300">
-                  영상 생성 중... ({elapsedSec}초)
-                </div>
-              </div>
-            ) : (
-              <div className="relative flex h-full w-full flex-col items-center justify-center p-4 text-center">
-                {selectedClip?.thumbnailUrl && (
-                  <img
-                    src={selectedClip.thumbnailUrl}
-                    alt={selectedClip.sceneLabel}
-                    className="absolute inset-0 h-full w-full object-cover opacity-30"
-                  />
-                )}
-                <div className="relative z-10 space-y-3 rounded-lg border border-slate-700/70 bg-slate-950/85 p-3.5 backdrop-blur">
-                  <div className="text-2xl">🎞️</div>
-                  <p className="text-[11px] leading-relaxed text-slate-200">
-                    좌측에서 웹툰 컷을 선택하거나 프롬프트를 입력해 생성하세요.
-                  </p>
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setFreeGuideOpen(true)}
-                      className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400"
-                    >
-                      무료로 만들기 (0원 가이드)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSubmitting || !selectedClip}
-                      onClick={() => handleOpenWarning(false)}
-                      className="rounded-lg border border-purple-500/70 bg-purple-950/80 px-3 py-1.5 text-[11px] font-bold text-purple-200 hover:bg-purple-900 disabled:opacity-40"
-                    >
-                      선택 컷 생성 ({singleCostEns.toLocaleString()}엔스)
-                    </button>
-                  </div>
-                </div>
-              </div>
+            {clips.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyAllPrompts}
+                className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-slate-700"
+              >
+                {copiedKey === 'ALL' ? '✓ 복사됨' : '전체 복사'}
+              </button>
             )}
           </div>
 
-          <div className="grid w-full grid-cols-3 gap-1.5 text-[11px]">
-            <button
-              type="button"
-              disabled={!selectedClip?.videoUrl}
-              onClick={() => {
-                if (!selectedClip?.videoUrl) return;
-                const a = document.createElement('a');
-                a.href = selectedClip.videoUrl;
-                a.download = `${projectTitle}_${selectedClip.sceneLabel}.mp4`;
-                a.click();
-              }}
-              className="rounded-lg border border-slate-700 bg-slate-800 py-1.5 font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-40"
-            >
-              다운로드(MP4)
-            </button>
-            <button
-              type="button"
-              disabled={!driveConnected}
-              onClick={() => onSaveToDrive?.()}
-              className="rounded-lg border border-indigo-700/70 bg-indigo-950/80 py-1.5 font-semibold text-indigo-200 transition hover:bg-indigo-900 disabled:opacity-40"
-            >
-              드라이브 저장
-            </button>
-            <button
-              type="button"
-              disabled={isSubmitting || !selectedClip}
-              onClick={() => handleOpenWarning(false)}
-              className="rounded-lg border border-purple-600/70 bg-purple-950/80 py-1.5 font-semibold text-purple-200 transition hover:bg-purple-900 disabled:opacity-40"
-            >
-              재생성
-            </button>
-          </div>
-        </div>
-
-        {/* ④ 우측: 모션·프롬프트 & 오디오 설정 패널 */}
-        <aside className="flex flex-col space-y-3 rounded-lg border border-slate-800 bg-slate-950/90 p-3 text-xs">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-            <span className="font-bold text-cyan-300">
-              모션·프롬프트 & 설정
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleCopyPrompt()}
-              className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-slate-700"
-            >
-              {copiedPrompt ? '✓ 복사됨' : '프롬프트 복사'}
-            </button>
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-[11px] text-slate-400">
-              모션 / 연출 프롬프트 (한국어 · 영어 입력 가능)
-            </label>
-            <textarea
-              rows={5}
-              value={selectedClip?.motionPrompt || ''}
-              onChange={(e) => handlePromptChange(e.target.value)}
-              placeholder="웹툰 컷의 대사·카메라 움직임·표정 변화를 입력하세요."
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 p-2 text-[11px] leading-relaxed text-slate-100 placeholder:text-slate-500"
-            />
-          </div>
-
-          <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-300">해상도</span>
-              <div className="flex gap-1">
-                {(['360p', '720p'] as VideoResolution[]).map((res) => (
-                  <button
-                    key={res}
-                    type="button"
-                    onClick={() => handleResolutionChange(res)}
-                    className={`rounded border px-2.5 py-1 text-[10px] font-bold transition ${
-                      resolution === res
-                        ? 'border-purple-400 bg-purple-600/30 text-purple-100'
-                        : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+          {clips.length === 0 ? (
+            <div className="py-8 text-center text-[11px] text-slate-500">
+              [6클립 프롬프트 생성] 버튼을 누르면 0초~60초 구간 6개 프롬프트가 생성됩니다.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {clips.map((c) => {
+                const active = selectedClip?.clipNumber === c.clipNumber;
+                return (
+                  <div
+                    key={c.clipNumber}
+                    onClick={() => setSelectedClipNum(c.clipNumber)}
+                    className={`cursor-pointer rounded-lg border p-2 text-xs transition ${
+                      active
+                        ? 'border-purple-400 bg-purple-950/40 ring-1 ring-purple-400/50'
+                        : 'border-slate-800 bg-slate-900/80 hover:border-slate-700'
                     }`}
                   >
-                    {res}
-                  </button>
-                ))}
-              </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-slate-100">
+                        클립 #{c.clipNumber} ({c.timeRange})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleCopyText(
+                            `EN-${c.clipNumber}`,
+                            c.flowPromptEn,
+                            `클립 #${c.clipNumber} 영문 프롬프트`,
+                          );
+                        }}
+                        className="rounded bg-purple-700/80 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-purple-600"
+                      >
+                        {copiedKey === `EN-${c.clipNumber}` ? '✓' : '복사'}
+                      </button>
+                    </div>
+                    <div className="mt-0.5 truncate text-[10px] text-purple-200">{c.title}</div>
+                  </div>
+                );
+              })}
             </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-slate-300">영상 길이</span>
-                <span className="font-mono font-bold text-emerald-300">{durationSec}초</span>
-              </div>
-              <input
-                type="range"
-                min={3}
-                max={is360p ? 10 : 15}
-                step={1}
-                value={durationSec}
-                onChange={(e) => handleDurationChange(Number(e.target.value))}
-                className="w-full accent-purple-500"
-              />
-              <div className="grid grid-cols-3 gap-1 pt-0.5 text-[10px]">
-                {[5, 10, 15].map((sec) => {
-                  const disabled15 = is360p && sec === 15;
-                  return (
-                    <button
-                      key={sec}
-                      type="button"
-                      disabled={disabled15}
-                      onClick={() => handleDurationChange(sec)}
-                      className={`rounded border py-1 font-bold transition ${
-                        disabled15
-                          ? 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-600 line-through'
-                          : durationSec === sec
-                            ? 'border-emerald-400 bg-emerald-600/25 text-emerald-200'
-                            : 'border-slate-700 bg-slate-950 text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {sec}초
-                    </button>
-                  );
-                })}
-              </div>
-              {is360p && (
-                <p className="pt-1 text-[10px] font-semibold text-amber-300">
-                  ※ 360p 해상도는 3~10초만 허용됩니다. (15초 요청 차단)
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* 오디오 고정 안내 배지 (무음 옵션 미노출) */}
-          <div className="flex items-center gap-2 rounded-lg border border-indigo-700/60 bg-indigo-950/40 px-2.5 py-2 text-[11px] font-semibold text-indigo-200">
-            <span>🔊</span>
-            <span>기본 내장 오디오 포함 생성</span>
-          </div>
-
-          {/* 과금 확인 영역 */}
-          <div className="space-y-1.5 rounded-lg border border-amber-600/50 bg-slate-900 p-2.5 text-[11px]">
-            <div className="font-bold text-amber-300">과금 확인 ({tierSpec.label})</div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">현재 잔액</span>
-              <span className="font-mono font-bold text-slate-100">
-                {balanceEns.toLocaleString()}엔스
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">차감 예정 엔스 (1클립)</span>
-              <span className="font-mono font-bold text-rose-300">
-                -{singleCostEns.toLocaleString()}엔스
-              </span>
-            </div>
-            <div className="flex justify-between border-t border-slate-800 pt-1">
-              <span className="text-slate-400">생성 후 예상 잔액</span>
-              <span className="font-mono font-bold text-emerald-300">
-                {(balanceEns - singleCostEns).toLocaleString()}엔스
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-400">
-              * 6클립 일괄 기준: {batchCostEns.toLocaleString()}엔스 ({(batchCostEns / 1000).toLocaleString()}천원)
-            </div>
-          </div>
+          )}
         </aside>
-      </div>
 
-      <ShortformCostWarningModal
-        isOpen={warningModal.open}
-        isBatch={warningModal.isBatch}
-        clipLabel={selectedClip?.sceneLabel || '컷 #1'}
-        tierSpec={tierSpec}
-        expectedCostEns={warningModal.isBatch ? batchCostEns : singleCostEns}
-        balanceEns={balanceEns}
-        onClose={() => setWarningModal({ open: false, isBatch: false })}
-        onOpenFreeGuide={() => {
-          setWarningModal({ open: false, isBatch: false });
-          setFreeGuideOpen(true);
-        }}
-        onProceedAnyway={handleProceedWithoutCharge}
-      />
+        <div className="flex flex-col space-y-3 rounded-lg border border-slate-800 bg-slate-950/90 p-3 text-xs">
+          {!selectedClip ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-center">
+              <div className="text-3xl">🎬</div>
+              <p className="max-w-md text-xs leading-relaxed text-slate-300">
+                완성된 웹툰 <strong>15컷</strong>과 <strong>웹소설 전문 · 세계관 · 캐릭터 · 시나리오 5컷</strong>을 모두 참조해 Google Flow 전용 10초 클립 프롬프트 6개를 한 번에 만듭니다.
+              </p>
+              <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-[11px] text-slate-400">
+                현재 잔액: <strong className="text-emerald-300">{balanceEns.toLocaleString()}엔스</strong> ·
+                프롬프트 6개 생성 비용: <strong className="text-amber-300">{tierSpec.costEns}엔스 ({tierSpec.tier})</strong>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={!canGeneratePrompts}
+                  onClick={() => void handleGenerateSixPrompts()}
+                  className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  6클립 프롬프트 생성 ({tierSpec.costEns}엔스)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFreeGuideOpen(true)}
+                  className="rounded-lg border border-emerald-500/70 bg-emerald-950/70 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-900"
+                >
+                  무료 제작 가이드 보기
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-purple-300">
+                    클립 #{selectedClip.clipNumber} ({selectedClip.timeRange}) · {selectedClip.title}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Google Flow 첨부 권장 캐릭터:{' '}
+                    <span className="font-semibold text-amber-200">
+                      {selectedClip.refCharacterNames.join(', ') || '위 레지스트리 참고'}
+                    </span>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(
+                        `EN-${selectedClip.clipNumber}`,
+                        selectedClip.flowPromptEn,
+                        `클립 #${selectedClip.clipNumber} 영문 프롬프트`,
+                      )
+                    }
+                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400"
+                  >
+                    {copiedKey === `EN-${selectedClip.clipNumber}`
+                      ? '✓ 영문 복사됨!'
+                      : '📋 Google Flow용 영문 복사'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!driveConnected}
+                    onClick={() => onSaveToDrive?.()}
+                    className="rounded-lg border border-indigo-600/70 bg-indigo-950/80 px-3 py-1.5 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-900 disabled:opacity-40"
+                  >
+                    드라이브 저장
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold text-emerald-300">
+                  Google Flow 붙여넣기용 영문 프롬프트 (Omni 1.2 Flash · 10초)
+                </div>
+                <textarea
+                  rows={5}
+                  value={selectedClip.flowPromptEn}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setClips((prev) => {
+                      const updated = prev.map((c) =>
+                        c.clipNumber === selectedClip.clipNumber
+                          ? { ...c, flowPromptEn: nextVal }
+                          : c,
+                      );
+                      saveShortformPrompts(projectTitle, chapterNumber, updated);
+                      return updated;
+                    });
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-xs leading-relaxed text-slate-100"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-cyan-300">
+                    한국어 연출 설명
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(
+                        `KO-${selectedClip.clipNumber}`,
+                        selectedClip.flowPromptKo,
+                        `클립 #${selectedClip.clipNumber} 한글 연출`,
+                      )
+                    }
+                    className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-slate-700"
+                  >
+                    {copiedKey === `KO-${selectedClip.clipNumber}` ? '✓ 복사됨' : '한글 복사'}
+                  </button>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5 text-[11px] leading-relaxed text-slate-200">
+                  {selectedClip.flowPromptKo}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded-lg border border-slate-800 bg-slate-900 p-2">
+                  <div className="font-bold text-amber-300">대사 / 내레이션</div>
+                  <div className="mt-1 text-slate-200">{selectedClip.dialogue || '-'}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-900 p-2">
+                  <div className="font-bold text-sky-300">카메라 워킹</div>
+                  <div className="mt-1 text-slate-200">{selectedClip.cameraGuide}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-900 p-2">
+                  <div className="font-bold text-indigo-300">🔊 기본 내장 오디오</div>
+                  <div className="mt-1 text-slate-200">{selectedClip.audioNote}</div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-emerald-700/50 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-200">
+                💡 무료 계정은 매일 <strong>50크레딧</strong>이 충전되어 <strong>360p 10초 클립을 하루 5개(총 50초)</strong> 무료 생성할 수 있습니다. 6번 클립은 익일 갱신분으로 완성 후 캡컷에서 무료로 합쳐주세요.
+              </div>
+            </>
+          )}
+        </div>
+      </div>
 
       <ShortformFreeGuideModal
         isOpen={freeGuideOpen}
-        clipLabel={selectedClip?.sceneLabel || '컷 #1'}
-        motionPrompt={selectedClip?.motionPrompt || ''}
+        selectedClip={selectedClip}
         onClose={() => setFreeGuideOpen(false)}
       />
 
-      <ShortformEngineNoticeModal
-        isOpen={engineNoticeOpen}
-        onClose={() => setEngineNoticeOpen(false)}
+      <ShortformVideoPausedModal
+        isOpen={videoPausedOpen}
+        onClose={() => setVideoPausedOpen(false)}
         onOpenFreeGuide={() => {
-          setEngineNoticeOpen(false);
+          setVideoPausedOpen(false);
           setFreeGuideOpen(true);
         }}
       />
