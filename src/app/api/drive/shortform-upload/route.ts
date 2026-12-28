@@ -311,7 +311,15 @@ async function verifyYouTubeVideoLink(rawLink: string) {
     };
   }
 
-  const data = (await res.json().catch(() => null)) as { title?: string } | null;
+  const data = (await res.json().catch(() => null)) as {
+    title?: string;
+    thumbnail_url?: string;
+  } | null;
+  const thumbnailUrl =
+    (typeof data?.thumbnail_url === 'string' && data.thumbnail_url.startsWith('https://')
+      ? data.thumbnail_url
+      : '') || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+
   return {
     ok: true,
     status: 200,
@@ -319,6 +327,7 @@ async function verifyYouTubeVideoLink(rawLink: string) {
     fileId: `YT:${ytId}`,
     videoId: ytId,
     title: data?.title || '',
+    thumbnailUrl,
     previewUrl: `https://www.youtube.com/embed/${ytId}?rel=0`,
   };
 }
@@ -396,9 +405,10 @@ export async function POST(req: NextRequest) {
             fileId: ytVerified.fileId,
             videoId: ytVerified.videoId,
             title: ytVerified.title,
+            thumbnailUrl: ytVerified.thumbnailUrl,
             previewUrl: ytVerified.previewUrl,
             message:
-              '✓ 유튜브(일부 공개/공개) 연결 테스트 성공! 이제 [출판 상점 등록]만 누르시면 됩니다.',
+              '✓ 유튜브(일부 공개/공개) 연결 테스트 성공! 제목과 대표 썸네일이 자동으로 불러와졌습니다.',
           },
           { status: 200, headers: { 'Cache-Control': 'no-store' } },
         );
@@ -419,7 +429,7 @@ export async function POST(req: NextRequest) {
           previewUrl: verified.previewUrl,
           downloadUrl: verified.downloadUrl,
           message:
-            '✓ 연결 테스트 성공! 웹 스트리밍 및 다운로드가 모두 정상 확인되었습니다. 이제 [출판 상점 등록]만 누르시면 됩니다.',
+            '✓ 연결 테스트 성공! 웹 스트리밍 및 다운로드가 모두 정상 확인되었습니다.',
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
