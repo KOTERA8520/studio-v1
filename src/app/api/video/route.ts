@@ -16,6 +16,16 @@ const VIDEO_MODEL_ID = 'gemini-omni-1.2-flash';
 const DEFAULT_OMNI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
 
+/**
+ * [긴급 과금 방어 하드 잠금]
+ * 협회장님 전략 지시(실연동 차단 · 무료 제작 가이드 우회 · 0원 방어)에 따라
+ * 환경변수(VIDEO_LIVE_ENABLED) 상태와 무관하게 외부 유료 API 실호출을 영구 차단합니다.
+ */
+const VIDEO_UPSTREAM_HARD_DISABLED = true;
+
+const VIDEO_UPGRADING_MESSAGE =
+  '현재 더 저렴하고 가성비 높은 동영상 연동 엔진을 준비 중입니다. 엔스는 차감되지 않았으니(0원), 무료 제작 가이드를 이용해 보시기 바랍니다.';
+
 type VideoTierKey = 'flash' | 'pro' | 'ultra';
 
 interface VideoTierSpec {
@@ -44,14 +54,30 @@ export interface VideoAdapterResult {
   videoUrl: string;
   videoTokens?: number;
   responseKeys: string[];
-  raw: Record<string, unknown>;
 }
 
 const VIDEO_TIER_SPECS: Record<VideoTierKey, VideoTierSpec> = {
-  flash: { tier: 'flash', resolution: '360p', defaultDuration: 10, costEns: 800 },
+  flash: { tier: 'flash', resolution: '360p', defaultDuration: 10, costEns: 1000 },
   pro: { tier: 'pro', resolution: '720p', defaultDuration: 10, costEns: 2000 },
   ultra: { tier: 'ultra', resolution: '720p', defaultDuration: 15, costEns: 3000 },
 };
+
+const IN_FLIGHT_LOCK_TTL_MS = 90_000;
+const inFlightLocks = new Map<string, number>();
+
+function acquireInFlightLock(lockKey: string): boolean {
+  const now = Date.now();
+  const prev = inFlightLocks.get(lockKey);
+  if (prev && now - prev < IN_FLIGHT_LOCK_TTL_MS) {
+    return false;
+  }
+  inFlightLocks.set(lockKey, now);
+  return true;
+}
+
+function releaseInFlightLock(lockKey: string): void {
+  inFlightLocks.delete(lockKey);
+}
 
 function getOmniAdapterConfig(req: NextRequest): {
   endpoint: string;
@@ -68,7 +94,8 @@ function getOmniAdapterConfig(req: NextRequest): {
   const liveFlag = String(readBindingOrEnv(req, 'VIDEO_LIVE_ENABLED') || '')
     .trim()
     .toLowerCase();
-  const liveEnabled = liveFlag === 'true' || liveFlag === '1';
+  const liveEnabled =
+    !VIDEO_UPSTREAM_HARD_DISABLED && (liveFlag === 'true' || liveFlag === '1');
   return { endpoint, apiKey, liveEnabled };
 }
 
@@ -82,6 +109,7 @@ function collectNestedKeys(obj: unknown, prefix = '', depth = 0): string[] {
     return out;
   }
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (k === 'signature' || k === 'data' || k === 'bytes' || k === 'base64') continue;
     const path = prefix ? `${prefix}.${k}` : k;
     out.push(path);
     if (v && typeof v === 'object') {
@@ -89,38 +117,6 @@ function collectNestedKeys(obj: unknown, prefix = '', depth = 0): string[] {
     }
   }
   return Array.from(new Set(out)).slice(0, 80);
-}
-
-function looksLikeMp4Base64(b64: string): boolean {
-  const s = b64.trim();
-  if (s.length < 120) return false;
-  return (
-    s.startsWith('AAAA') ||
-    s.startsWith('AAA') ||
-    s.slice(0, 32).includes('Z3R5c') ||
-    s.slice(0, 32).includes('ZnR5c')
-  );
-}
-
-function extractVideoFromInteractionSteps(json: Record<string, unknown>): string {
-  const steps = json.steps;
-  if (!Array.isArray(steps)) return '';
-  for (let i = steps.length - 1; i >= 0; i -= 1) {
-    const step = steps[i] as Record<string, unknown> | null;
-    if (!step || typeof step !== 'object') continue;
-    if (step.type !== 'model_output' || !Array.isArray(step.content)) continue;
-    for (const part of step.content) {
-      const p = part as Record<string, unknown> | null;
-      if (!p || typeof p !== 'object') continue;
-      if (p.type === 'video' && typeof p.data === 'string' && p.data.trim()) {
-        const mime = typeof p.mime_type === 'string' && p.mime_type.startsWith('video/')
-          ? p.mime_type
-          : 'video/mp4';
-        return `data:${mime};base64,${p.data.trim()}`;
-      }
-    }
-  }
-  return '';
 }
 
 function extractVideoTokensFromUsage(json: Record<string, unknown>): number {
@@ -133,84 +129,44 @@ function extractVideoTokensFromUsage(json: Record<string, unknown>): number {
   return Number(videoMod?.tokens ?? 0) || 0;
 }
 
-function extractVideoUrlDefensive(node: unknown, depth = 0): string {
+function extractHttpVideoUrlOnly(node: unknown, depth = 0): string {
   if (!node || typeof node !== 'object' || depth > 7) return '';
   if (Array.isArray(node)) {
     for (const item of node) {
-      const found = extractVideoUrlDefensive(item, depth + 1);
+      const found = extractHttpVideoUrlOnly(item, depth + 1);
       if (found) return found;
     }
     return '';
   }
-
   const rec = node as Record<string, unknown>;
-  const mime = String(rec.mime_type || rec.mimeType || rec.contentType || rec.media_type || '').toLowerCase();
   const directUrl = rec.videoUrl || rec.video_url || rec.file_uri || rec.uri || rec.url;
   if (typeof directUrl === 'string' && directUrl.trim()) {
     const trimmed = directUrl.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:video/')) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
   }
-
-  const inlineData = rec.data || rec.bytes || rec.base64 || rec.b64_data;
-  if (typeof inlineData === 'string' && inlineData.trim()) {
-    const b64 = inlineData.trim();
-    if (b64.startsWith('data:video/')) return b64;
-    if (mime.startsWith('video/') || looksLikeMp4Base64(b64)) {
-      const safeMime = mime.startsWith('video/') ? mime : 'video/mp4';
-      return `data:${safeMime};base64,${b64}`;
-    }
-  }
-
-  const priorityKeys = ['outputs', 'steps', 'content', 'parts', 'inlineData', 'inline_data', 'video', 'media', 'result'];
-  for (const k of priorityKeys) {
-    if (k in rec) {
-      const found = extractVideoUrlDefensive(rec[k], depth + 1);
-      if (found) return found;
-    }
-  }
-  for (const [k, v] of Object.entries(rec)) {
-    if (priorityKeys.includes(k)) continue;
+  for (const v of Object.values(rec)) {
     if (v && typeof v === 'object') {
-      const found = extractVideoUrlDefensive(v, depth + 1);
+      const found = extractHttpVideoUrlOnly(v, depth + 1);
       if (found) return found;
     }
   }
   return '';
 }
 
-function summarizeRawForProbe(node: unknown, depth = 0): unknown {
-  if (depth > 6) return '[MAX_DEPTH]';
-  if (typeof node === 'string') {
-    if (node.length > 320) {
-      return `[STRING len=${node.length} head="${node.slice(0, 48)}..."]`;
-    }
-    return node;
-  }
-  if (Array.isArray(node)) {
-    return node.slice(0, 8).map((item) => summarizeRawForProbe(item, depth + 1));
-  }
-  if (node && typeof node === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      out[k] = summarizeRawForProbe(v, depth + 1);
-    }
-    return out;
-  }
-  return node;
-}
-
 /**
- * gemini-omni-1.2-flash 호출 인터페이스 어댑터
- * - 기본 엔드포인트: POST https://generativelanguage.googleapis.com/v1beta/interactions
- * - audio 강제 비활성/무음 옵션 사용 금지 (기본 내장 오디오 유지)
- * - PROBE 응답 원문 키 구조 확인 후 본 함수 내부 요청/응답 매핑 최종 고정
+ * gemini-omni-1.2-flash 단일 호출 어댑터 (자동 재시도 금지)
+ * - VIDEO_UPSTREAM_HARD_DISABLED=true 상태에서는 절대 호출되지 않음
  */
 async function invokeGeminiOmniVideoAdapter(
   input: VideoAdapterRequest,
   config: { endpoint: string; apiKey: string },
 ): Promise<VideoAdapterResult> {
+  if (VIDEO_UPSTREAM_HARD_DISABLED) {
+    throw new Error('실호출이 하드 잠금(0원 방어)으로 차단되어 있습니다.');
+  }
+
   const requestBody: Record<string, unknown> = input.rawBodyOverride
     ? input.rawBodyOverride
     : {
@@ -226,6 +182,7 @@ async function invokeGeminiOmniVideoAdapter(
           : {}),
       };
 
+  // 자동 재시도(Retry) 없음: 단 1회만 호출
   const upstreamRes = await fetch(config.endpoint, {
     method: 'POST',
     headers: {
@@ -242,13 +199,11 @@ async function invokeGeminiOmniVideoAdapter(
     const parsed = JSON.parse(rawText);
     parsedJson = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : { value: parsed };
   } catch {
-    parsedJson = { rawText: rawText.slice(0, 4000) };
+    parsedJson = { rawText: rawText.slice(0, 1000) };
   }
 
   const responseKeys = collectNestedKeys(parsedJson);
-  const videoUrl =
-    extractVideoFromInteractionSteps(parsedJson) ||
-    extractVideoUrlDefensive(parsedJson);
+  const videoUrl = extractHttpVideoUrlOnly(parsedJson);
   const videoTokens = extractVideoTokensFromUsage(parsedJson);
   const jobId = String(
     parsedJson.id || parsedJson.interaction_id || parsedJson.jobId || input.receiptKey,
@@ -266,11 +221,9 @@ async function invokeGeminiOmniVideoAdapter(
 
   if (!upstreamRes.ok) {
     const err = new Error(
-      `영상 API HTTP ${upstreamRes.status} (${rawText.slice(0, 260)})`,
-    ) as Error & { httpStatus?: number; responseKeys?: string[]; raw?: Record<string, unknown> };
+      `영상 API HTTP ${upstreamRes.status} (${rawText.slice(0, 200)})`,
+    ) as Error & { httpStatus?: number };
     err.httpStatus = upstreamRes.status;
-    err.responseKeys = responseKeys;
-    err.raw = parsedJson;
     throw err;
   }
 
@@ -281,7 +234,6 @@ async function invokeGeminiOmniVideoAdapter(
     videoUrl,
     videoTokens,
     responseKeys,
-    raw: parsedJson,
   };
 }
 
@@ -321,12 +273,25 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: '로그인이 필요합니다.' }, { status: 401 });
     }
 
+    const config = getOmniAdapterConfig(req);
+    if (VIDEO_UPSTREAM_HARD_DISABLED || !config.liveEnabled) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'VIDEO_ENGINE_UPGRADING',
+          chargedEns: 0,
+          realUpstreamCalled: false,
+          error: VIDEO_UPGRADING_MESSAGE,
+        },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     const jobId = String(req.nextUrl.searchParams.get('jobId') || '').trim();
     if (!jobId) {
       return NextResponse.json({ success: false, error: 'jobId 파라미터가 필요합니다.' }, { status: 400 });
     }
 
-    const config = getOmniAdapterConfig(req);
     if (!config.apiKey) {
       return NextResponse.json(
         { success: false, error: 'Google API 키가 설정되지 않았습니다.' },
@@ -346,18 +311,16 @@ export async function GET(req: NextRequest) {
       const p = JSON.parse(rawText);
       parsedJson = p && typeof p === 'object' ? (p as Record<string, unknown>) : { value: p };
     } catch {
-      parsedJson = { rawText: rawText.slice(0, 4000) };
+      parsedJson = { rawText: rawText.slice(0, 1000) };
     }
 
     return NextResponse.json(
       {
         success: upstreamRes.ok,
         httpStatus: upstreamRes.status,
-        statusUrl,
         jobId,
-        videoUrl: extractVideoUrlDefensive(parsedJson),
+        videoUrl: extractHttpVideoUrlOnly(parsedJson),
         responseKeys: collectNestedKeys(parsedJson),
-        raw: parsedJson,
       },
       { status: upstreamRes.ok ? 200 : upstreamRes.status, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -370,11 +333,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  let lockKey = '';
   try {
     const db = getD1Database(req);
     if (!db) {
       return NextResponse.json(
-        { success: false, error: 'D1 데이터베이스(DB) 바인딩이 연결되지 않았습니다.' },
+        { success: false, chargedEns: 0, error: 'D1 데이터베이스(DB) 바인딩이 연결되지 않았습니다.' },
         { status: 500, headers: { 'Cache-Control': 'no-store' } },
       );
     }
@@ -389,6 +353,7 @@ export async function POST(req: NextRequest) {
           success: false,
           needAuth: true,
           authUrl: '/api/drive/auth',
+          chargedEns: 0,
           error: '이 작업은 작업실 입장하신 후 이용하실 수 있습니다',
         },
         { status: 401, headers: { 'Cache-Control': 'no-store' } },
@@ -400,7 +365,7 @@ export async function POST(req: NextRequest) {
     const rawTier = String(body.tier || 'flash').trim().toLowerCase() as VideoTierKey;
     if (!Object.prototype.hasOwnProperty.call(VIDEO_TIER_SPECS, rawTier)) {
       return NextResponse.json(
-        { success: false, error: '지원하지 않는 티어입니다. (flash / pro / ultra)' },
+        { success: false, chargedEns: 0, error: '지원하지 않는 티어입니다. (flash / pro / ultra)' },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
     }
@@ -411,7 +376,7 @@ export async function POST(req: NextRequest) {
       : spec.resolution;
     if (requestedResolution === '360p' && Number(body.duration) > 10) {
       return NextResponse.json(
-        { success: false, error: '360p 해상도는 최대 10초까지만 지원됩니다. (15초 요청 차단)' },
+        { success: false, chargedEns: 0, error: '360p 해상도는 최대 10초까지만 지원됩니다. (15초 요청 차단)' },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
     }
@@ -419,8 +384,35 @@ export async function POST(req: NextRequest) {
     const durationCheck = resolveVideoDuration(spec, body.duration);
     if (!durationCheck.ok) {
       return NextResponse.json(
-        { success: false, error: durationCheck.error },
+        { success: false, chargedEns: 0, error: durationCheck.error },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    const adapterConfig = getOmniAdapterConfig(req);
+
+    // [패치 2] PROBE 모드 실호출 영구 금지: 구글 API 호출 0회 · 과금 0원 · 로컬 헬스체크만 반환
+    if (mode === 'PROBE') {
+      if (!isChairman) {
+        return NextResponse.json(
+          { success: false, chargedEns: 0, error: 'PROBE 모드는 총감독 권한이 필요합니다.' },
+          { status: 403, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          mode: 'PROBE_LOCAL_MOCK',
+          chargedEns: 0,
+          realUpstreamCalled: false,
+          hardDisabled: VIDEO_UPSTREAM_HARD_DISABLED,
+          liveEnabled: adapterConfig.liveEnabled,
+          hasApiKey: Boolean(adapterConfig.apiKey),
+          model: VIDEO_MODEL_ID,
+          tierSpecs: VIDEO_TIER_SPECS,
+          message: 'PROBE 실호출이 영구 차단되었습니다. (구글 API 호출 0회 · 과금 0원)',
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     }
 
@@ -429,114 +421,44 @@ export async function POST(req: NextRequest) {
     const previousInteractionId = String(body.previousInteractionId || '').trim();
     if (!prompt && !referenceImageUrl) {
       return NextResponse.json(
-        { success: false, error: '영상 생성 프롬프트 또는 참조 이미지가 필요합니다.' },
+        { success: false, chargedEns: 0, error: '영상 생성 프롬프트 또는 참조 이미지가 필요합니다.' },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
     }
 
-    const adapterConfig = getOmniAdapterConfig(req);
-
-    // 총감독 전용 무차감(0엔스) 실호출 스키마 프로브: 응답 JSON 원문 키 구조 확인용
-    if (mode === 'PROBE') {
-      if (!isChairman) {
-        return NextResponse.json(
-          { success: false, error: 'PROBE 모드는 총감독 권한이 필요합니다.' },
-          { status: 403, headers: { 'Cache-Control': 'no-store' } },
-        );
-      }
-      if (!adapterConfig.apiKey) {
-        return NextResponse.json(
-          {
-            success: false,
-            chargedEns: 0,
-            endpoint: adapterConfig.endpoint,
-            error: 'GOOGLE_VIDEO_API_KEY 또는 GEMINI_API_KEY 환경변수가 없습니다.',
-          },
-          { status: 503, headers: { 'Cache-Control': 'no-store' } },
-        );
-      }
-      try {
-        const probeRes = await invokeGeminiOmniVideoAdapter(
-          {
-            model: VIDEO_MODEL_ID,
-            prompt,
-            ...(referenceImageUrl ? { referenceImageUrl } : {}),
-            ...(previousInteractionId ? { previousInteractionId } : {}),
-            tier: spec.tier,
-            resolution: spec.resolution,
-            duration: durationCheck.duration,
-            receiptKey: `PROBE_${Date.now()}`,
-            ...(body.rawBody && typeof body.rawBody === 'object' && !Array.isArray(body.rawBody)
-              ? { rawBodyOverride: body.rawBody as Record<string, unknown> }
-              : {}),
-          },
-          adapterConfig,
-        );
-        return NextResponse.json(
-          {
-            success: true,
-            mode: 'PROBE',
-            chargedEns: 0,
-            endpoint: adapterConfig.endpoint,
-            model: VIDEO_MODEL_ID,
-            httpStatus: probeRes.httpStatus,
-            extractedJobId: probeRes.jobId,
-            extractedStatus: probeRes.status,
-            hasExtractedVideo: Boolean(probeRes.videoUrl),
-            extractedVideoKind: probeRes.videoUrl.startsWith('data:')
-              ? 'inline-data-url'
-              : probeRes.videoUrl.startsWith('http')
-                ? 'http-url'
-                : 'none',
-            extractedVideoLength: probeRes.videoUrl.length,
-            extractedVideoHead: probeRes.videoUrl.slice(0, 80),
-            responseKeys: probeRes.responseKeys,
-            raw: summarizeRawForProbe(probeRes.raw),
-          },
-          { status: 200, headers: { 'Cache-Control': 'no-store' } },
-        );
-      } catch (probeErr) {
-        const e = probeErr as Error & {
-          httpStatus?: number;
-          responseKeys?: string[];
-          raw?: Record<string, unknown>;
-        };
-        return NextResponse.json(
-          {
-            success: false,
-            mode: 'PROBE',
-            chargedEns: 0,
-            endpoint: adapterConfig.endpoint,
-            model: VIDEO_MODEL_ID,
-            httpStatus: e.httpStatus ?? 502,
-            error: e.message,
-            responseKeys: e.responseKeys || [],
-            raw: summarizeRawForProbe(e.raw || {}),
-          },
-          { status: 200, headers: { 'Cache-Control': 'no-store' } },
-        );
-      }
-    }
-
-    // 실결제 차감 전 가드(503): VIDEO_LIVE_ENABLED=true 전환 및 키 확인 전에는 DB 쓰기·차감 0건
-    if (!adapterConfig.liveEnabled || !adapterConfig.endpoint || !adapterConfig.apiKey) {
+    // [패치 3] 실결제 차감 전 하드 가드(503): DB 쓰기·엔스 차감 0건 · 외부 API 호출 0건
+    if (VIDEO_UPSTREAM_HARD_DISABLED || !adapterConfig.liveEnabled || !adapterConfig.endpoint || !adapterConfig.apiKey) {
       return NextResponse.json(
         {
           success: false,
-          code: 'VIDEO_ADAPTER_NOT_LIVE',
+          code: 'VIDEO_ENGINE_UPGRADING',
           chargedEns: 0,
+          realUpstreamCalled: false,
           model: VIDEO_MODEL_ID,
-          endpoint: adapterConfig.endpoint,
           liveEnabled: adapterConfig.liveEnabled,
-          hasApiKey: Boolean(adapterConfig.apiKey),
           tier: spec.tier,
           resolution: spec.resolution,
           duration: durationCheck.duration,
           estimatedCostEns: spec.costEns,
-          error:
-            '3층 숏폼 영상 API(gemini-omni-1.2-flash) 실응답 검증 대기 중입니다. 엔스는 차감되지 않았습니다.',
+          error: VIDEO_UPGRADING_MESSAGE,
         },
         { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    // 중복 호출 방어 (In-flight Lock)
+    const lockIdentity = userSession?.email || (isChairman ? 'chairman' : 'anon');
+    lockKey = `${lockIdentity}:${String(body.projectId || 'default')}:${String(body.sceneNumber || 0)}:${String(body.clipIndex || 0)}`;
+    if (!acquireInFlightLock(lockKey)) {
+      lockKey = '';
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'IN_FLIGHT_LOCKED',
+          chargedEns: 0,
+          error: '동일한 컷의 영상 생성 요청이 이미 처리 중입니다. 잠시만 기다려 주세요.',
+        },
+        { status: 409, headers: { 'Cache-Control': 'no-store' } },
       );
     }
 
@@ -545,7 +467,7 @@ export async function POST(req: NextRequest) {
       const user = await ensureEnsUser(db, chargeEmail, userSession?.nickname);
       if (spec.tier === 'ultra' && !isChairman && user.balance_ens < ENS_ULTRA_MIN_BALANCE) {
         return NextResponse.json(
-          { success: false, code: 'ULTRA_LOCKED', error: ENS_ULTRA_LOCK_MESSAGE },
+          { success: false, code: 'ULTRA_LOCKED', chargedEns: 0, error: ENS_ULTRA_LOCK_MESSAGE },
           { status: 403, headers: { 'Cache-Control': 'no-store' } },
         );
       }
@@ -570,6 +492,7 @@ export async function POST(req: NextRequest) {
           {
             success: false,
             code: 'INSUFFICIENT_ENS',
+            chargedEns: 0,
             error: deductRes.error || `엔스포인트가 부족합니다. (필요: ${spec.costEns}엔스)`,
           },
           { status: 402, headers: { 'Cache-Control': 'no-store' } },
@@ -641,8 +564,12 @@ export async function POST(req: NextRequest) {
     }
   } catch (err) {
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : '동영상 API 처리 오류' },
+      { success: false, chargedEns: 0, error: err instanceof Error ? err.message : '동영상 API 처리 오류' },
       { status: 500, headers: { 'Cache-Control': 'no-store' } },
     );
+  } finally {
+    if (lockKey) {
+      releaseInFlightLock(lockKey);
+    }
   }
 }
