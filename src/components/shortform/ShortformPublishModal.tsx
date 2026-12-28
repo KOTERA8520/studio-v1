@@ -8,6 +8,8 @@ interface ShortformPublishModalProps {
   chapterNumber: number;
   driveConnected: boolean;
   defaultSummaryText?: string;
+  copyrightChoice: 'UNSELECTED' | 'YES' | 'NO';
+  onChangeCopyrightChoice: (choice: 'UNSELECTED' | 'YES' | 'NO') => void;
   onClose: () => void;
   onPublished?: (message: string) => void;
 }
@@ -18,14 +20,17 @@ export function ShortformPublishModal({
   chapterNumber,
   driveConnected,
   defaultSummaryText = '',
+  copyrightChoice,
+  onChangeCopyrightChoice,
   onClose,
   onPublished,
 }: ShortformPublishModalProps) {
-  const [uploadMode, setUploadMode] = useState<'ONECLICK' | 'LINK'>('ONECLICK');
+  const [uploadMode, setUploadMode] = useState<'ONECLICK' | 'LINK' | 'YOUTUBE'>('ONECLICK');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const [driveLinkInput, setDriveLinkInput] = useState('');
+  const [youtubeLinkInput, setYoutubeLinkInput] = useState('');
   const [testingLink, setTestingLink] = useState(false);
 
   const [verifiedFileId, setVerifiedFileId] = useState('');
@@ -45,8 +50,26 @@ export function ShortformPublishModal({
   if (!isOpen) return null;
 
   const shopTitle = `${projectTitle} (제${chapterNumber}장)`;
+  const isYoutube = verifiedFileId.startsWith('YT:');
+
+  const ensureCopyrightConfirmed = (): boolean => {
+    if (copyrightChoice === 'NO') {
+      setErrorMsg(
+        "외부에서 불러온 동영상(숏폼) 저작권 책임 확인에 '아니오'를 체크하시면 서비스를 이용에 제한이 있습니다.",
+      );
+      return false;
+    }
+    if (copyrightChoice !== 'YES') {
+      setErrorMsg(
+        "먼저 '외부에서 불러온 동영상(숏폼)의 저작권 및 법적 책임은 이용자 본인에게 있음을 확인합니다' 항목에서 [예]를 체크해 주세요.",
+      );
+      return false;
+    }
+    return true;
+  };
 
   const handleOneClickUpload = async () => {
+    if (!ensureCopyrightConfirmed()) return;
     if (!driveConnected) {
       setErrorMsg('상단 [스튜디오 작업실 입장하기]로 구글 드라이브를 먼저 연결해 주세요.');
       return;
@@ -96,24 +119,31 @@ export function ShortformPublishModal({
     }
   };
 
-  const handleVerifyDriveLink = async () => {
-    if (!driveLinkInput.trim()) {
-      setErrorMsg('구글 드라이브 공유 링크 주소를 입력해 주세요.');
+  const handleVerifyExternalLink = async (type: 'GDRIVE' | 'YOUTUBE') => {
+    if (!ensureCopyrightConfirmed()) return;
+    const rawLink = (type === 'YOUTUBE' ? youtubeLinkInput : driveLinkInput).trim();
+    if (!rawLink) {
+      setErrorMsg(
+        type === 'YOUTUBE'
+          ? '유튜브 영상 주소(일부 공개/공개)를 입력해 주세요.'
+          : '구글 드라이브 공유 링크 주소를 입력해 주세요.',
+      );
       return;
     }
     setTestingLink(true);
     setErrorMsg('');
-    setNotice('연결 테스트 중 (다른 회원 열람 가능 여부 확인)...');
+    setNotice('연결 테스트 중 (시청 가능 여부 확인)...');
     try {
       const res = await fetch('/api/drive/shortform-upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ linkOrId: driveLinkInput.trim() }),
+        body: JSON.stringify({ linkType: type, linkOrId: rawLink }),
       });
       const json = (await res.json().catch(() => null)) as {
         success?: boolean;
         fileId?: string;
+        title?: string;
         message?: string;
         error?: string;
       } | null;
@@ -126,7 +156,9 @@ export function ShortformPublishModal({
       }
 
       setVerifiedFileId(json.fileId);
-      setVerifiedFolderInfo(`Drive File ID: ${json.fileId}`);
+      setVerifiedFolderInfo(
+        json.title ? `YouTube: ${json.title}` : `ID: ${json.fileId}`,
+      );
       setNotice(
         json.message ||
           '✓ 연결 테스트 성공! 이제 아래 [출판 상점 등록]만 누르시면 완료됩니다.',
@@ -141,6 +173,7 @@ export function ShortformPublishModal({
   };
 
   const handlePublish = async (publishMode?: 'REPLACE' | 'NEW', targetItemId?: string) => {
+    if (!ensureCopyrightConfirmed()) return;
     if (!verifiedFileId) {
       setErrorMsg('먼저 영상 업로드 또는 연결 테스트를 완료해 주세요.');
       return;
@@ -224,8 +257,52 @@ export function ShortformPublishModal({
           </button>
         </div>
 
-        {/* 방식 선택 탭 */}
-        <div className="grid grid-cols-2 gap-2 text-xs">
+        {/* 외부 동영상 저작권 책임 확인 (1영역과 동일 기준) */}
+        <div className="space-y-2 rounded-xl border border-amber-600/60 bg-slate-950 p-3 text-xs">
+          <div className="font-bold text-amber-300">
+            🛡️ 외부 동영상(숏폼) 저작권 책임 확인 (필수)
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-200">
+            외부에서 불러온 동영상(숏폼)의 저작권 및 법적 책임은 이용자 본인에게 있음을 확인합니다.
+          </p>
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-emerald-200">
+              <input
+                type="checkbox"
+                checked={copyrightChoice === 'YES'}
+                onChange={(e) => {
+                  onChangeCopyrightChoice(e.target.checked ? 'YES' : 'UNSELECTED');
+                  setErrorMsg('');
+                }}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              <span>예 (책임 확인 및 동의)</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-rose-200">
+              <input
+                type="checkbox"
+                checked={copyrightChoice === 'NO'}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    onChangeCopyrightChoice('NO');
+                    setVerifiedFileId('');
+                    setErrorMsg(
+                      "외부에서 불러온 동영상(숏폼) 저작권 책임 확인에 '아니오'를 체크하시면 서비스를 이용에 제한이 있습니다.",
+                    );
+                  } else {
+                    onChangeCopyrightChoice('UNSELECTED');
+                    setErrorMsg('');
+                  }
+                }}
+                className="h-4 w-4 accent-rose-500"
+              />
+              <span>아니오</span>
+            </label>
+          </div>
+        </div>
+
+        {/* 방식 선택 3종 탭 */}
+        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
           <button
             type="button"
             onClick={() => {
@@ -238,7 +315,7 @@ export function ShortformPublishModal({
                 : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
             }`}
           >
-            🚀 원클릭 자동 업로드 (추천)
+            🚀 원클릭 업로드
           </button>
           <button
             type="button"
@@ -252,34 +329,49 @@ export function ShortformPublishModal({
                 : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
             }`}
           >
-            🔗 드라이브 링크 직접 등록
+            🔗 드라이브 링크
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUploadMode('YOUTUBE');
+              setErrorMsg('');
+            }}
+            className={`rounded-lg border py-2 font-extrabold transition ${
+              uploadMode === 'YOUTUBE'
+                ? 'border-rose-400 bg-rose-600/25 text-rose-200'
+                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+            }`}
+          >
+            ▶️ 유튜브 링크
           </button>
         </div>
 
         {uploadMode === 'ONECLICK' ? (
           <div className="space-y-2.5 rounded-xl border border-emerald-700/60 bg-slate-950 p-3.5 text-xs">
             <div className="font-bold text-emerald-300">
-              내 PC의 완성 MP4 파일을 선택하면 구글 드라이브 저장·공개 설정까지 자동 처리됩니다
+              내 PC 완성 MP4 선택 → 구글 드라이브 저장·공개 설정 자동 처리 (최대 50MB)
             </div>
             <p className="text-[11px] leading-relaxed text-slate-300">
-              • 별도로 구글 드라이브 창에 들어가 공유 설정을 바꿀 필요가 없습니다. (최대 50MB)
-              <br />• 300엔스를 결제한 인증 회원에게만 웹 스트리밍 재생 및 다운로드가 열립니다.
+              • 별도로 공유 설정을 바꿀 필요 없이 300엔스 구매 회원에게만 웹 스트리밍·다운로드가 열립니다.
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <input
                 type="file"
+                disabled={copyrightChoice !== 'YES'}
                 accept="video/mp4,video/quicktime,video/webm,video/*"
                 onChange={(e) => {
+                  if (!ensureCopyrightConfirmed()) return;
                   const f = e.target.files?.[0] || null;
                   setSelectedFile(f);
                   setVerifiedFileId('');
                   setErrorMsg('');
                 }}
-                className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200"
+                className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 disabled:opacity-40"
               />
               <button
                 type="button"
-                disabled={uploading || !selectedFile}
+                disabled={uploading || !selectedFile || copyrightChoice !== 'YES'}
                 onClick={() => void handleOneClickUpload()}
                 className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
               >
@@ -287,15 +379,14 @@ export function ShortformPublishModal({
               </button>
             </div>
           </div>
-        ) : (
+        ) : uploadMode === 'LINK' ? (
           <div className="space-y-2.5 rounded-xl border border-cyan-700/60 bg-slate-950 p-3.5 text-xs">
             <div className="font-bold text-cyan-300">
-              ⚠️ 링크 등록 전 필수 주의사항 (실수 방지 안내)
+              ⚠️ 구글 드라이브 링크 등록 주의사항
             </div>
             <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-slate-300">
-              <li>구글 드라이브에 완성 영상(MP4)을 올린 뒤 파일 우클릭 → <strong>[공유]</strong> 클릭</li>
-              <li>일반 액세스를 반드시 <strong>[제한됨] → [링크가 있는 모든 사용자 (뷰어)]</strong>로 변경</li>
-              <li>[링크 복사] 후 아래 칸에 붙여넣고 <strong>[🔍 연결 테스트]</strong>를 꼭 눌러주세요.</li>
+              <li>구글 드라이브 파일 우클릭 → <strong>[공유]</strong> → 일반 액세스를 <strong>[링크가 있는 모든 사용자 (뷰어)]</strong>로 변경</li>
+              <li>[링크 복사] 후 붙여넣고 <strong>[🔍 연결 테스트]</strong>를 눌러주세요.</li>
             </ol>
             <div className="flex gap-2 pt-1">
               <input
@@ -311,9 +402,40 @@ export function ShortformPublishModal({
               />
               <button
                 type="button"
-                disabled={testingLink || !driveLinkInput.trim()}
-                onClick={() => void handleVerifyDriveLink()}
+                disabled={testingLink || !driveLinkInput.trim() || copyrightChoice !== 'YES'}
+                onClick={() => void handleVerifyExternalLink('GDRIVE')}
                 className="shrink-0 rounded-lg bg-cyan-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-cyan-500 disabled:opacity-40"
+              >
+                {testingLink ? '확인 중...' : '🔍 연결 테스트'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5 rounded-xl border border-rose-700/60 bg-slate-950 p-3.5 text-xs">
+            <div className="font-bold text-rose-300">
+              ▶️ 유튜브(일부 공개 · Unlisted) 링크 등록 안내
+            </div>
+            <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-slate-300">
+              <li>유튜브에 9:16 쇼츠 또는 일반 영상을 올릴 때 공개 상태를 <strong>[일부 공개]</strong>로 설정하세요. (검색에는 안 뜨고 300엔스 구매자만 재생)</li>
+              <li>유튜브 링크를 붙여넣고 <strong>[🔍 연결 테스트]</strong>를 눌러주세요. *(스트리밍 전용 · MP4 다운로드 미제공)*</li>
+            </ol>
+            <div className="flex gap-2 pt-1">
+              <input
+                type="text"
+                value={youtubeLinkInput}
+                onChange={(e) => {
+                  setYoutubeLinkInput(e.target.value);
+                  setVerifiedFileId('');
+                  setErrorMsg('');
+                }}
+                placeholder="https://youtube.com/shorts/... 또는 https://youtu.be/..."
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                disabled={testingLink || !youtubeLinkInput.trim() || copyrightChoice !== 'YES'}
+                onClick={() => void handleVerifyExternalLink('YOUTUBE')}
+                className="shrink-0 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-rose-500 disabled:opacity-40"
               >
                 {testingLink ? '확인 중...' : '🔍 연결 테스트'}
               </button>
@@ -321,7 +443,6 @@ export function ShortformPublishModal({
           </div>
         )}
 
-        {/* 연결 성공 + 웹 스트리밍 미리보기 */}
         {verifiedFileId && (
           <div className="space-y-2 rounded-xl border border-emerald-500/70 bg-emerald-950/25 p-3 text-xs">
             <div className="flex items-center justify-between gap-2">
@@ -332,9 +453,14 @@ export function ShortformPublishModal({
             </div>
             <div className="mx-auto w-full max-w-[200px] overflow-hidden rounded-lg border border-slate-700 bg-black">
               <iframe
-                src={`https://drive.google.com/file/d/${verifiedFileId}/preview`}
+                src={
+                  isYoutube
+                    ? `https://www.youtube.com/embed/${verifiedFileId.slice(3)}?rel=0`
+                    : `https://drive.google.com/file/d/${verifiedFileId}/preview`
+                }
                 title="연결 테스트 미리보기"
-                allow="autoplay; fullscreen"
+                allow="autoplay; fullscreen; encrypted-media"
+                allowFullScreen
                 className="aspect-[9/16] w-full border-0"
               />
             </div>
@@ -362,7 +488,7 @@ export function ShortformPublishModal({
             className="mt-0.5 h-4 w-4 accent-amber-500"
           />
           <span>
-            판매가 300엔스 고정 및 수익배분 50:50(작가 150엔스 / 운영 150엔스)에 동의하며, 구매 인증 회원에게 스트리밍·다운로드를 제공합니다.
+            판매가 300엔스 고정 및 수익배분 50:50(작가 150엔스 / 운영 150엔스)에 동의하며, 구매 인증 회원에게 영상을 제공합니다.
           </span>
         </label>
 
@@ -414,7 +540,7 @@ export function ShortformPublishModal({
           {!dupItem && (
             <button
               type="button"
-              disabled={publishing || !verifiedFileId || !agreedSplit}
+              disabled={publishing || !verifiedFileId || !agreedSplit || copyrightChoice !== 'YES'}
               onClick={() => void handlePublish()}
               className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
