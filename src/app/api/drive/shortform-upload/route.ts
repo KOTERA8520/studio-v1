@@ -6,7 +6,7 @@ export const runtime = 'edge';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
 const ROOT_APP_FOLDER_NAME = '엔스튜디오';
-const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024; // 50MB (Edge 안전 한도)
+const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 function getCloudflareContextEnv(): Record<string, unknown> {
   try {
@@ -189,7 +189,6 @@ async function uploadMp4AndMakePublic(params: {
     `${folderName}_제${params.chapterNumber}장_숏폼.mp4`,
   );
 
-  // 1) Resumable upload 세션 시작
   const initRes = await fetch(
     `${DRIVE_UPLOAD_API}?uploadType=resumable&fields=id,name`,
     {
@@ -218,12 +217,9 @@ async function uploadMp4AndMakePublic(params: {
     throw new Error('구글 드라이브 업로드 세션 URL을 받지 못했습니다.');
   }
 
-  // 2) 영상 바이너리 업로드
   const putRes = await fetch(uploadUrl, {
     method: 'PUT',
-    headers: {
-      'Content-Type': params.mimeType,
-    },
+    headers: { 'Content-Type': params.mimeType },
     body: params.fileBuffer,
   });
   if (!putRes.ok) {
@@ -237,7 +233,6 @@ async function uploadMp4AndMakePublic(params: {
   const fileId = String(uploaded?.id || '').trim();
   if (!fileId) throw new Error('업로드된 파일 ID를 받지 못했습니다.');
 
-  // 3) 구매 인증 회원이 웹 스트리밍/다운로드 가능하도록 '링크가 있는 모든 사용자(뷰어)' 공개 전환
   const permRes = await fetch(
     `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}/permissions`,
     {
@@ -261,12 +256,23 @@ async function uploadMp4AndMakePublic(params: {
 
   return {
     success: true,
+    mediaType: 'GDRIVE',
     fileId,
     fileName: uploaded?.name || safeFileName,
     folderPath: `${ROOT_APP_FOLDER_NAME} / ${folderName}`,
     previewUrl: `https://drive.google.com/file/d/${fileId}/preview`,
     downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
   };
+}
+
+function extractYouTubeVideoId(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^YT:[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed.slice(3);
+  const m = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/,
+  );
+  return m?.[1] || '';
 }
 
 function extractDriveFileId(raw: string): string {
@@ -278,6 +284,43 @@ function extractDriveFileId(raw: string): string {
   if (m2?.[1]) return m2[1];
   if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) return trimmed;
   return '';
+}
+
+async function verifyYouTubeVideoLink(rawLink: string) {
+  const ytId = extractYouTubeVideoId(rawLink);
+  if (!ytId) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        '유튜브 영상 주소 형식이 올바르지 않습니다. (예: https://youtu.be/... 또는 https://youtube.com/shorts/...)',
+    };
+  }
+
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+    `https://www.youtube.com/watch?v=${ytId}`,
+  )}&format=json`;
+  const res = await fetch(oembedUrl, { signal: AbortSignal.timeout(10000) });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status === 401 || res.status === 403 ? 403 : 404,
+      error:
+        '유튜브 영상이 [비공개(Private)]이거나 퍼가기(임베드)가 차단되어 있습니다. 유튜브 스튜디오에서 공개 상태를 [일부 공개(Unlisted)] 또는 [공개]로 설정한 뒤 다시 테스트해 주세요.',
+    };
+  }
+
+  const data = (await res.json().catch(() => null)) as { title?: string } | null;
+  return {
+    ok: true,
+    status: 200,
+    mediaType: 'YOUTUBE',
+    fileId: `YT:${ytId}`,
+    videoId: ytId,
+    title: data?.title || '',
+    previewUrl: `https://www.youtube.com/embed/${ytId}?rel=0`,
+  };
 }
 
 async function verifyPublicDriveVideoLink(rawLink: string) {
@@ -322,6 +365,7 @@ async function verifyPublicDriveVideoLink(rawLink: string) {
   return {
     ok: true,
     status: 200,
+    mediaType: 'GDRIVE',
     fileId,
     previewUrl: `https://drive.google.com/file/d/${fileId}/preview`,
     downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
@@ -332,10 +376,34 @@ export async function POST(req: NextRequest) {
   try {
     const contentType = String(req.headers.get('content-type') || '').toLowerCase();
 
-    // B안: 수동 구글 드라이브 공유 링크 연결 테스트 (서버 무인증 확인)
     if (contentType.includes('application/json')) {
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const linkType = String(body.linkType || '').trim().toUpperCase();
       const linkOrId = String(body.linkOrId || body.url || body.fileId || '').trim();
+
+      if (linkType === 'YOUTUBE' || extractYouTubeVideoId(linkOrId)) {
+        const ytVerified = await verifyYouTubeVideoLink(linkOrId);
+        if (!ytVerified.ok) {
+          return NextResponse.json(
+            { success: false, error: ytVerified.error },
+            { status: ytVerified.status, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        return NextResponse.json(
+          {
+            success: true,
+            mediaType: 'YOUTUBE',
+            fileId: ytVerified.fileId,
+            videoId: ytVerified.videoId,
+            title: ytVerified.title,
+            previewUrl: ytVerified.previewUrl,
+            message:
+              '✓ 유튜브(일부 공개/공개) 연결 테스트 성공! 이제 [출판 상점 등록]만 누르시면 됩니다.',
+          },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
       const verified = await verifyPublicDriveVideoLink(linkOrId);
       if (!verified.ok) {
         return NextResponse.json(
@@ -346,6 +414,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           success: true,
+          mediaType: 'GDRIVE',
           fileId: verified.fileId,
           previewUrl: verified.previewUrl,
           downloadUrl: verified.downloadUrl,
@@ -356,7 +425,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // C안: 내 PC MP4 원클릭 구글 드라이브 업로드 + 공개 전환
     const formData = await req.formData();
     const fileEntry = formData.get('file');
     if (
@@ -382,7 +450,7 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error:
-            '원클릭 업로드는 최대 50MB까지 지원됩니다. 50MB를 초과하는 영상은 본인 구글 드라이브에 직접 올리신 뒤 [드라이브 링크로 등록] 탭을 이용해 주세요.',
+            '원클릭 업로드는 최대 50MB까지 지원됩니다. 50MB를 초과하는 영상은 본인 구글 드라이브에 직접 올리신 뒤 [드라이브 링크] 또는 [유튜브 링크] 탭을 이용해 주세요.',
         },
         { status: 400 },
       );
