@@ -578,6 +578,8 @@ export default function PublishingShopPage() {
     groups: typeof curationSections.todayNew,
   ) => {
     if (groups.length === 0) return null;
+    const seriesGroups = groups.filter((g) => g.items.length > 1);
+    const singleGroups = groups.filter((g) => g.items.length === 1);
     return (
       <section className={`rounded-2xl border p-4 space-y-3 ${accentCls}`}>
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -590,7 +592,49 @@ export default function PublishingShopPage() {
           </div>
         </div>
         <div className="space-y-3">
-          {groups.map((g) => {
+          {singleGroups.length > 0 && (
+            <div className="flex flex-wrap gap-3">
+              {singleGroups.map((g) => {
+                const it = g.items[0];
+                const meta = CATEGORY_META[it.category] || CATEGORY_META.novel;
+                return (
+                  <button
+                    key={`cur-single-${it.id}`}
+                    type="button"
+                    onClick={() => openItemDetail(it)}
+                    className={`shrink-0 w-36 overflow-hidden rounded-xl border text-left shadow transition hover:-translate-y-0.5 ${meta.panelCls}`}
+                  >
+                    <div className="relative aspect-[4/5] w-full p-2.5 flex flex-col justify-between overflow-hidden">
+                      {it.cover_image && (
+                        <>
+                          <img src={it.cover_image} alt={it.title} className="absolute inset-0 h-full w-full object-cover" />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/45" />
+                        </>
+                      )}
+                      <div className="relative z-10 flex h-full flex-col justify-between">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${meta.badgeCls}`}>
+                            {meta.label}
+                          </span>
+                          <span className="rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            {it.is_completed ? '완결본' : `제${it.chapter_no}장`}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-bold leading-snug text-white line-clamp-2">
+                          {it.title}
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-amber-200 font-semibold">
+                          <span>{it.price_ens.toLocaleString()}엔스</span>
+                          <span className="text-slate-200">👁 {Number(it.view_count || 0).toLocaleString()}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {seriesGroups.map((g) => {
             const meta = CATEGORY_META[g.category] || CATEGORY_META.novel;
             return (
               <div key={g.key} className="space-y-1.5">
