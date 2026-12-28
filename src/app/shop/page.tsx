@@ -817,7 +817,7 @@ export default function PublishingShopPage() {
                   {(isChairman || item.author_email === loggedInEmail) && (
                     <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-white/15 bg-black/40 px-3 py-2 text-[11px]">
                       {(item.author_email === loggedInEmail || isChairman) &&
-                        (item.category === 'novel' || item.category === 'webtoon') && (
+                        (item.category === 'novel' || item.category === 'webtoon' || item.category === 'shortform') && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -899,7 +899,7 @@ export default function PublishingShopPage() {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {(selectedItem.author_email === loggedInEmail || isChairman) &&
-                  (selectedItem.category === 'novel' || selectedItem.category === 'webtoon') && (
+                  (selectedItem.category === 'novel' || selectedItem.category === 'webtoon' || selectedItem.category === 'shortform') && (
                     <button
                       type="button"
                       onClick={() => void handleOpenCoverPicker(selectedItem)}
@@ -1062,7 +1062,42 @@ export default function PublishingShopPage() {
                   }}
                   className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200"
                 >
-                  {unlocked.contentText?.startsWith('{') ? (
+                  {unlocked.category === 'shortform' && unlocked.driveFileId ? (
+                    <div className="space-y-3">
+                      <div className="mx-auto w-full max-w-[340px] overflow-hidden rounded-xl border border-amber-500/50 bg-black shadow-lg">
+                        <iframe
+                          src={`https://drive.google.com/file/d/${unlocked.driveFileId}/preview`}
+                          title={unlocked.title}
+                          allow="autoplay; fullscreen"
+                          allowFullScreen
+                          className="aspect-[9/16] w-full border-0"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <a
+                          href={`https://drive.google.com/uc?export=download&id=${unlocked.driveFileId}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+                        >
+                          ⬇️ MP4 영상 다운로드
+                        </a>
+                        <a
+                          href={`https://drive.google.com/file/d/${unlocked.driveFileId}/view`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                        >
+                          구글 드라이브에서 보기 ↗
+                        </a>
+                      </div>
+                      {unlocked.contentText && (
+                        <div className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-900/80 p-3 text-xs leading-relaxed text-slate-300">
+                          {unlocked.contentText}
+                        </div>
+                      )}
+                    </div>
+                  ) : unlocked.contentText?.startsWith('{') ? (
                     (() => {
                       try {
                         const parsed = JSON.parse(unlocked.contentText || '{}') as { cuts?: Array<{ imageUrl: string; caption?: string }> };
