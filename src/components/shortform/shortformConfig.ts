@@ -1,61 +1,36 @@
-import type { ModelTier, StoryboardItem } from '@/types/studio';
+import type { ModelTier } from '@/types/studio';
 
-export type VideoResolution = '360p' | '720p';
+export const MIN_REQUIRED_WEBTOON_CUTS = 15;
+export const SHORTFORM_CLIP_COUNT = 6;
+export const GOOGLE_FLOW_URL = 'https://flow.google.com';
 
-export interface ShortformTierSpec {
+export interface PromptTierSpec {
   tier: ModelTier;
-  apiTier: 'flash' | 'pro' | 'ultra';
-  label: string;
-  resolution: VideoResolution;
-  defaultDuration: 10 | 15;
   costEns: number;
-  maxDurationSec: 10 | 15;
-  badgeColor: string;
-  desc: string;
+  engineLabel: string;
+  badgeClass: string;
 }
 
-export const SHORTFORM_TIER_SPECS: Record<ModelTier, ShortformTierSpec> = {
+export const PROMPT_TIER_SPECS: Record<ModelTier, PromptTierSpec> = {
   FLASH: {
     tier: 'FLASH',
-    apiTier: 'flash',
-    label: 'FLASH',
-    resolution: '360p',
-    defaultDuration: 10,
-    costEns: 1000,
-    maxDurationSec: 10,
-    badgeColor: 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200',
-    desc: '360p · 3~10초 제한 (15초 차단) · 건당 1,000엔스',
+    costEns: 10,
+    engineLabel: 'Groq 고속',
+    badgeClass: 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200',
   },
   PRO: {
     tier: 'PRO',
-    apiTier: 'pro',
-    label: 'PRO',
-    resolution: '720p',
-    defaultDuration: 10,
-    costEns: 2000,
-    maxDurationSec: 15,
-    badgeColor: 'border-blue-500/70 bg-blue-950/60 text-blue-200',
-    desc: '720p · 기본 10초 · 건당 2,000엔스',
+    costEns: 50,
+    engineLabel: 'Gemini Flash',
+    badgeClass: 'border-blue-500/70 bg-blue-950/60 text-blue-200',
   },
   ULTRA: {
     tier: 'ULTRA',
-    apiTier: 'ultra',
-    label: 'ULTRA',
-    resolution: '720p',
-    defaultDuration: 15,
-    costEns: 3000,
-    maxDurationSec: 15,
-    badgeColor: 'border-amber-500/70 bg-amber-950/60 text-amber-200',
-    desc: '720p · 기본 15초 · 건당 3,000엔스',
+    costEns: 150,
+    engineLabel: 'Gemini Helium',
+    badgeClass: 'border-amber-500/70 bg-amber-950/60 text-amber-200',
   },
 };
-
-export const SHORTFORM_BATCH_COUNT = 6;
-
-export const GOOGLE_FLOW_URL = 'https://flow.google.com';
-
-export const ENGINE_UPGRADING_NOTICE =
-  '현재 더 저렴하고 가성비 높은 동영상 연동 엔진으로 교체 작업 중입니다. 엔스는 차감되지 않았으니(0원), 무료 제작 가이드를 이용해 보시기 바랍니다.';
 
 export const FREE_GUIDE_ROWS = [
   {
@@ -63,7 +38,7 @@ export const FREE_GUIDE_ROWS = [
     spec: '360p · 10초',
     cost: '10크레딧 (초당 1)',
     dailyLimit: '하루 최대 5개 (총 50초)',
-    note: '가성비 추천',
+    note: '가성비 최강',
   },
   {
     model: 'Omni 1.2 Flash',
@@ -95,25 +70,68 @@ export const FREE_GUIDE_ROWS = [
   },
 ] as const;
 
-export type ClipStatus = 'IDLE' | 'GENERATING' | 'COMPLETED' | 'REFUNDED';
+export const VIDEO_DIRECT_PAUSED_NOTICE =
+  '동영상 직접 API 생성 기능은 원가 절감을 위해 현재 보류 중입니다. 엔스는 차감되지 않았으니(0원), 생성된 6클립 프롬프트와 캐릭터 시트를 활용해 Google Flow에서 무료로 제작해 보시기 바랍니다.';
 
-export interface ShortformClipItem {
-  id: string;
-  clipNumber: number;
-  sceneLabel: string;
-  thumbnailUrl: string;
-  motionPrompt: string;
+export interface WebtoonCutFrame {
+  cutIndex: number;
+  slotIndex: number;
+  label: string;
+  imageUrl: string;
+  caption: string;
+}
+
+export interface WebtoonScenarioCut {
+  index: number;
+  visualPrompt: string;
   dialogue: string;
-  resolution: VideoResolution;
-  durationSec: number;
-  status: ClipStatus;
-  videoUrl?: string;
+  actionDesc: string;
+  expressionDesc: string;
+  cameraAngle: string;
+  sfx: string;
+  bgmMood: string;
+  subtitleText: string;
+}
+
+export type CharSheetKey = 'faceFront' | 'faceSide' | 'bodyFront' | 'bodyBack';
+
+export interface RegistryCharacterRef {
+  id: string;
+  name: string;
+  role: string;
+  sheets: Array<{
+    key: CharSheetKey;
+    label: string;
+    imageUrl: string;
+    confirmed: boolean;
+  }>;
+}
+
+export interface GeneratedClipPrompt {
+  clipNumber: number;
+  timeRange: string;
+  title: string;
+  flowPromptEn: string;
+  flowPromptKo: string;
+  dialogue: string;
+  cameraGuide: string;
+  audioNote: string;
+  refCharacterNames: string[];
+}
+
+export interface Stage2Bundle {
+  scenarioTitle: string;
+  frames: WebtoonCutFrame[];
+  completedCutCount: number;
+  scenarioCuts: WebtoonScenarioCut[];
+  characters: RegistryCharacterRef[];
+  source: 'local' | 'cloud' | 'empty';
 }
 
 const SB_IDB_NAME = 'nstudio_storyboard_snapshots_v1';
 const SB_IDB_STORE = 'snapshots';
 
-function openStoryboardIdb(): Promise<IDBDatabase | null> {
+function openSnapshotDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     try {
       if (typeof window === 'undefined' || !window.indexedDB) {
@@ -129,28 +147,33 @@ function openStoryboardIdb(): Promise<IDBDatabase | null> {
   });
 }
 
-async function readIdbSnapshots(
-  snapshotKey: string,
-): Promise<Record<string, [string, string, string]>> {
-  const db = await openStoryboardIdb();
-  if (!db) return {};
+async function idbGet<T>(key: string): Promise<T | null> {
+  const db = await openSnapshotDb();
+  if (!db) return null;
   return new Promise((resolve) => {
     try {
       if (!db.objectStoreNames.contains(SB_IDB_STORE)) {
-        resolve({});
+        resolve(null);
         return;
       }
       const tx = db.transaction(SB_IDB_STORE, 'readonly');
-      const store = tx.objectStore(SB_IDB_STORE);
-      const req = store.get(snapshotKey);
-      req.onsuccess = () =>
-        resolve((req.result as Record<string, [string, string, string]>) || {});
-      req.onerror = () => resolve({});
+      const req = tx.objectStore(SB_IDB_STORE).get(key);
+      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onerror = () => resolve(null);
     } catch {
-      resolve({});
+      resolve(null);
     }
   });
 }
+
+const SHEET_LABEL_MAP: Record<CharSheetKey, string> = {
+  faceFront: '얼굴 정면',
+  faceSide: '얼굴 측면',
+  bodyFront: '전신 앞',
+  bodyBack: '전신 뒤',
+};
+
+const SHEET_ORDER: CharSheetKey[] = ['faceFront', 'faceSide', 'bodyFront', 'bodyBack'];
 
 interface StoredCutLike {
   index?: number;
@@ -159,135 +182,235 @@ interface StoredCutLike {
   actionDesc?: string;
   expressionDesc?: string;
   cameraAngle?: string;
+  sfx?: string;
+  bgmMood?: string;
   subtitleText?: string;
+  subtitles?: Array<{ text?: string } | string>;
   imageUrl?: string;
 }
 
-interface StoredScenarioLike {
-  id?: string;
-  cuts?: StoredCutLike[];
-}
-
 interface StoredWorkspaceLike {
-  scenarios?: StoredScenarioLike[];
+  scenarios?: Array<{ id?: string; title?: string; cuts?: StoredCutLike[] }>;
   activeScenarioIdx?: number;
   slotImagesMap?: Record<string, [string, string, string]>;
   confirmedCutsMap?: Record<
     string,
-    { compositeDataUrl?: string; imageUrl?: string; slotSnapshots?: [string, string, string] }
+    { imageUrl?: string; slotSnapshots?: [string, string, string]; compositeDataUrl?: string }
   >;
 }
 
-function buildDefaultMotionPrompt(cutNum: number, parts: { camera?: string; action?: string; dialogue?: string; visual?: string }): string {
-  const pieces: string[] = [];
-  if (parts.camera) pieces.push(`Camera: ${parts.camera}`);
-  if (parts.action) pieces.push(`Action: ${parts.action}`);
-  if (parts.dialogue) pieces.push(`Dialogue: "${parts.dialogue}"`);
-  if (parts.visual) pieces.push(`Scene: ${parts.visual}`);
-  if (pieces.length === 0) {
-    return `[컷 #${cutNum}] 자연스러운 카메라 패닝과 인물의 미세한 표정 변화, 현장감 있는 기본 내장 오디오 포함`;
-  }
-  return `[컷 #${cutNum}] ${pieces.join(' | ')}`;
+interface StoredCharLike {
+  id?: string;
+  name?: string;
+  role?: string;
+  sheets?: Partial<Record<CharSheetKey, { imageUrl?: string; confirmed?: boolean }>>;
 }
 
-/**
- * 2단계(StoryboardPanel)가 저장한 localStorage / IndexedDB 컷 데이터를
- * 2영역 코드 수정 없이 읽기 전용으로 가져옵니다.
- */
-export async function loadClipsFromStage2(
+function getPromptStorageKey(projectTitle: string, chapterNumber: number): string {
+  return `nstudio_shortform_prompts_v1_${encodeURIComponent(projectTitle)}_ch${chapterNumber}`;
+}
+
+export function loadSavedShortformPrompts(
   projectTitle: string,
   chapterNumber: number,
-  tierSpec: ShortformTierSpec,
-  legacyStoryboards: StoryboardItem[] = [],
-): Promise<ShortformClipItem[]> {
-  const loaded: ShortformClipItem[] = [];
+): GeneratedClipPrompt[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(getPromptStorageKey(projectTitle, chapterNumber));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as GeneratedClipPrompt[]) : [];
+  } catch {
+    return [];
+  }
+}
 
-  if (typeof window !== 'undefined') {
-    const enc = encodeURIComponent(projectTitle);
-    const storageKey = `nstudio_storyboard_v1_${enc}_ch${chapterNumber}`;
-    const snapshotKey = `nstudio_snapshots_v1_${enc}_ch${chapterNumber}`;
+export function saveShortformPrompts(
+  projectTitle: string,
+  chapterNumber: number,
+  clips: GeneratedClipPrompt[],
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      getPromptStorageKey(projectTitle, chapterNumber),
+      JSON.stringify(clips),
+    );
+  } catch {
+    // ignore storage error
+  }
+}
+
+export async function loadStage2Bundle(
+  projectTitle: string,
+  chapterNumber: number,
+): Promise<Stage2Bundle> {
+  const empty: Stage2Bundle = {
+    scenarioTitle: '',
+    frames: [],
+    completedCutCount: 0,
+    scenarioCuts: [],
+    characters: [],
+    source: 'empty',
+  };
+  if (typeof window === 'undefined') return empty;
+
+  const enc = encodeURIComponent(projectTitle);
+  const wsKey = `nstudio_storyboard_v1_${enc}_ch${chapterNumber}`;
+  const snapKey = `nstudio_snapshots_v1_${enc}_ch${chapterNumber}`;
+  const charKey = `nstudio_characters_v1_${enc}`;
+  const charSnapKey = `nstudio_char_snapshots_v1_${enc}`;
+
+  let ws: StoredWorkspaceLike | null = null;
+  let slotSnaps: Record<string, [string, string, string]> = {};
+  let source: Stage2Bundle['source'] = 'empty';
+
+  try {
+    const rawWs = window.localStorage.getItem(wsKey);
+    if (rawWs) {
+      ws = JSON.parse(rawWs) as StoredWorkspaceLike;
+      slotSnaps = (await idbGet<Record<string, [string, string, string]>>(snapKey)) || {};
+      if (ws?.scenarios?.length) source = 'local';
+    }
+  } catch {
+    // ignore
+  }
+
+  // 로컬에 해당 장 데이터가 없으면 계정 클라우드 금고에서 읽기 전용 조회
+  if (!ws || !Array.isArray(ws.scenarios) || ws.scenarios.length === 0) {
     try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (raw) {
-        const ws = JSON.parse(raw) as StoredWorkspaceLike;
-        const scIdx = typeof ws.activeScenarioIdx === 'number' ? ws.activeScenarioIdx : 0;
-        const activeSc = Array.isArray(ws.scenarios) ? ws.scenarios[scIdx] || ws.scenarios[0] : null;
-        const snaps = await readIdbSnapshots(snapshotKey);
-        if (activeSc && Array.isArray(activeSc.cuts) && activeSc.cuts.length > 0) {
-          activeSc.cuts.forEach((cut, idx) => {
-            const cNum = typeof cut.index === 'number' ? cut.index : idx + 1;
-            const slotKey = `${scIdx}-${cNum}`;
-            const confKey = `${projectTitle}::ch${chapterNumber}::${activeSc.id || ''}::cut${cNum}`;
-            const confRec = ws.confirmedCutsMap?.[confKey];
-            const thumb =
-              snaps[slotKey]?.[0] ||
-              confRec?.slotSnapshots?.[0] ||
-              ws.slotImagesMap?.[slotKey]?.[0] ||
-              confRec?.imageUrl ||
-              cut.imageUrl ||
-              confRec?.compositeDataUrl ||
-              '';
-            const dialogue = String(cut.dialogue || cut.subtitleText || '').trim();
-            loaded.push({
-              id: `clip-ch${chapterNumber}-cut${cNum}`,
-              clipNumber: cNum,
-              sceneLabel: `컷 #${cNum}`,
-              thumbnailUrl: thumb,
-              dialogue,
-              motionPrompt: buildDefaultMotionPrompt(cNum, {
-                camera: cut.cameraAngle,
-                action: cut.actionDesc || cut.expressionDesc,
-                dialogue,
-                visual: cut.visualPrompt,
-              }),
-              resolution: tierSpec.resolution,
-              durationSec: tierSpec.defaultDuration,
-              status: 'IDLE',
-            });
-          });
+      const res = await fetch(
+        `/api/storyboard/vault?mode=CHAPTER&projectTitle=${enc}&chapterNo=${chapterNumber}`,
+        { cache: 'no-store', credentials: 'include' },
+      );
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          workspace?: StoredWorkspaceLike;
+          slotSnapshotsMap?: Record<string, [string, string, string]>;
+        } | null;
+        if (json?.success && json.workspace?.scenarios?.length) {
+          ws = json.workspace;
+          slotSnaps = json.slotSnapshotsMap || {};
+          source = 'cloud';
         }
       }
     } catch {
-      // ignore read errors
+      // ignore
     }
   }
 
-  if (loaded.length === 0 && legacyStoryboards.length > 0) {
-    legacyStoryboards.forEach((sb, idx) => {
-      const cNum = sb.sceneNumber || idx + 1;
-      loaded.push({
-        id: `clip-legacy-${cNum}`,
-        clipNumber: cNum,
-        sceneLabel: `컷 #${cNum}`,
-        thumbnailUrl: sb.referenceImageUrl || '',
-        dialogue: sb.narrationOrDialogue || '',
-        motionPrompt: buildDefaultMotionPrompt(cNum, {
-          camera: sb.cameraAngle,
-          dialogue: sb.narrationOrDialogue,
-          visual: sb.visualPrompt,
-        }),
-        resolution: tierSpec.resolution,
-        durationSec: tierSpec.defaultDuration,
-        status: 'IDLE',
+  const frames: WebtoonCutFrame[] = [];
+  const scenarioCuts: WebtoonScenarioCut[] = [];
+  let scenarioTitle = '';
+  let completedCutCount = 0;
+
+  if (ws && Array.isArray(ws.scenarios) && ws.scenarios.length > 0) {
+    const scIdx = typeof ws.activeScenarioIdx === 'number' ? ws.activeScenarioIdx : 0;
+    const sc = ws.scenarios[scIdx] || ws.scenarios[0];
+    scenarioTitle = String(sc?.title || '');
+    const cuts = Array.isArray(sc?.cuts) ? sc.cuts : [];
+
+    cuts.forEach((cut, idx) => {
+      const cNum = typeof cut.index === 'number' ? cut.index : idx + 1;
+      const slotKey = `${scIdx}-${cNum}`;
+      const confKey = `${projectTitle}::ch${chapterNumber}::${sc?.id || ''}::cut${cNum}`;
+      const confRec = ws?.confirmedCutsMap?.[confKey];
+      const subLines = Array.isArray(cut.subtitles)
+        ? cut.subtitles.map((s) => (typeof s === 'string' ? s : String(s?.text || '')).trim())
+        : String(cut.subtitleText || '').split('\n').map((s) => s.trim());
+
+      scenarioCuts.push({
+        index: cNum,
+        visualPrompt: String(cut.visualPrompt || '').trim(),
+        dialogue: String(cut.dialogue || cut.subtitleText || '').trim(),
+        actionDesc: String(cut.actionDesc || '').trim(),
+        expressionDesc: String(cut.expressionDesc || '').trim(),
+        cameraAngle: String(cut.cameraAngle || '').trim(),
+        sfx: String(cut.sfx || '').trim(),
+        bgmMood: String(cut.bgmMood || '').trim(),
+        subtitleText: String(cut.subtitleText || '').trim(),
       });
+
+      for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+        const img =
+          slotSnaps[slotKey]?.[sIdx] ||
+          confRec?.slotSnapshots?.[sIdx] ||
+          ws?.slotImagesMap?.[slotKey]?.[sIdx] ||
+          (sIdx === 0 ? cut.imageUrl || confRec?.imageUrl || '' : '') ||
+          '';
+        if (img) completedCutCount += 1;
+        frames.push({
+          cutIndex: cNum,
+          slotIndex: sIdx,
+          label: `컷 ${cNum}-${sIdx + 1}`,
+          imageUrl: img,
+          caption: subLines[sIdx] || '',
+        });
+      }
     });
   }
 
-  // 6클립 x 10초 기본 타임라인 보장
-  while (loaded.length < SHORTFORM_BATCH_COUNT) {
-    const nextNum = loaded.length + 1;
-    loaded.push({
-      id: `clip-slot-${nextNum}`,
-      clipNumber: nextNum,
-      sceneLabel: `컷 #${nextNum}`,
-      thumbnailUrl: '',
-      dialogue: '',
-      motionPrompt: buildDefaultMotionPrompt(nextNum, {}),
-      resolution: tierSpec.resolution,
-      durationSec: tierSpec.defaultDuration,
-      status: 'IDLE',
-    });
+  // 캐릭터 레지스트리(4종 시트) 읽기 전용 로드
+  let rawChars: StoredCharLike[] = [];
+  let charSnaps: Record<string, Record<string, string>> = {};
+  try {
+    const raw = window.localStorage.getItem(charKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { characters?: StoredCharLike[] };
+      if (Array.isArray(parsed.characters)) rawChars = parsed.characters;
+    }
+    charSnaps = (await idbGet<Record<string, Record<string, string>>>(charSnapKey)) || {};
+  } catch {
+    // ignore
   }
 
-  return loaded;
+  if (rawChars.length === 0) {
+    try {
+      const res = await fetch(
+        `/api/storyboard/vault?mode=CHAR&projectTitle=${enc}`,
+        { cache: 'no-store', credentials: 'include' },
+      );
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          characters?: StoredCharLike[];
+          charSnapshotsMap?: Record<string, Record<string, string>>;
+        } | null;
+        if (json?.success && Array.isArray(json.characters)) {
+          rawChars = json.characters;
+          charSnaps = json.charSnapshotsMap || {};
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const characters: RegistryCharacterRef[] = rawChars
+    .filter((ch) => Boolean(ch && ch.id))
+    .map((ch) => {
+      const cid = String(ch.id || '');
+      const sheets = SHEET_ORDER.map((k) => ({
+        key: k,
+        label: SHEET_LABEL_MAP[k],
+        imageUrl: charSnaps[cid]?.[k] || ch.sheets?.[k]?.imageUrl || '',
+        confirmed: Boolean(ch.sheets?.[k]?.confirmed),
+      })).filter((s) => Boolean(s.imageUrl));
+      return {
+        id: cid,
+        name: String(ch.name || '인물').trim(),
+        role: String(ch.role || '').trim(),
+        sheets,
+      };
+    });
+
+  return {
+    scenarioTitle,
+    frames,
+    completedCutCount,
+    scenarioCuts,
+    characters,
+    source,
+  };
 }
