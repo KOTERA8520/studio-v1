@@ -18,6 +18,10 @@ import {
   ShortformVideoPausedModal,
 } from './ShortformGuideModals';
 import { ShortformPublishModal } from './ShortformPublishModal';
+import {
+  copyCharacterMasterSheetToClipboard,
+  downloadCharacterMasterSheet,
+} from './characterSheetExport';
 
 export interface ShortformChapterPromptsRecord {
   clips: GeneratedClipPrompt[];
@@ -91,6 +95,7 @@ export function ShortformStudioPanel({
   const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
 
   const [freeGuideOpen, setFreeGuideOpen] = useState(false);
   const [videoPausedOpen, setVideoPausedOpen] = useState(false);
@@ -113,7 +118,6 @@ export function ShortformStudioPanel({
     void refreshStage2();
   }, [projectTitle, chapterNumber]);
 
-  // 프로젝트 스냅샷(구글 드라이브 복원분) 우선 동기화, 없으면 로컬 캐시 복원
   useEffect(() => {
     if (shortformPromptsEntry && Array.isArray(shortformPromptsEntry.clips) && shortformPromptsEntry.clips.length > 0) {
       setClips(shortformPromptsEntry.clips);
@@ -179,6 +183,17 @@ export function ShortformStudioPanel({
     const msg = `✓ 제${chapterNumber}장 숏폼 프롬프트(6클립)가 확정되었습니다. 구글 드라이브 저장·불러오기 시 원격지에서도 그대로 복원됩니다.`;
     setStatusMessage(msg);
     onNotice?.(msg);
+  };
+
+  const handleOpenPublishWithCopyrightCheck = () => {
+    if (copyrightChoice === 'NO') {
+      const msg =
+        "외부에서 불러온 동영상(숏폼) 저작권 책임 확인에 '아니오'를 체크하시면 서비스를 이용에 제한이 있습니다.";
+      setStatusMessage(msg);
+      onNotice?.(msg);
+      return;
+    }
+    setPublishModalOpen(true);
   };
 
   const handleGenerateSixPrompts = async () => {
@@ -310,7 +325,6 @@ export function ShortformStudioPanel({
             )}
           </div>
 
-          {/* 1~30장 이동 바 */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <button
               type="button"
@@ -398,7 +412,7 @@ export function ShortformStudioPanel({
           </button>
           <button
             type="button"
-            onClick={() => setPublishModalOpen(true)}
+            onClick={handleOpenPublishWithCopyrightCheck}
             className="rounded-lg border border-amber-400/80 bg-amber-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 shadow transition hover:bg-amber-400"
           >
             📤 숏폼 출판하기 (300엔스)
@@ -428,7 +442,7 @@ export function ShortformStudioPanel({
         </div>
       )}
 
-      {/* ② 완성 웹툰 15컷 미리보기 + 캐릭터 레지스트리 4종 참조 */}
+      {/* ② 완성 웹툰 15컷 미리보기 + 캐릭터 레지스트리 4종 통합 시트 */}
       <div className="space-y-2.5 rounded-lg border border-slate-800 bg-slate-950/90 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="font-bold text-blue-300">
@@ -475,11 +489,11 @@ export function ShortformStudioPanel({
           </div>
         )}
 
-        {/* 캐릭터 레지스트리 참조 파일 (Google Flow 첨부용) */}
+        {/* 캐릭터 레지스트리 참조 파일 (4컷 → 1장 통합 시트 저장 & 복사 지원) */}
         <div className="border-t border-slate-800 pt-2.5">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="font-bold text-indigo-300">
-              👤 캐릭터 레지스트리 참조 파일 ({bundle.characters.length}명) — Google Flow 영상 생성 시 함께 등록 필수
+              👤 캐릭터 레지스트리 참조 파일 ({bundle.characters.length}명) — [📦 4종 1장 저장]으로 인물당 1장씩만 올리세요!
             </span>
             <a
               href={GOOGLE_FLOW_URL}
@@ -502,8 +516,56 @@ export function ShortformStudioPanel({
                   key={ch.id}
                   className="shrink-0 space-y-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2 text-[10px]"
                 >
-                  <div className="font-bold text-white">
-                    {ch.name} {ch.role ? <span className="font-normal text-slate-400">({ch.role})</span> : null}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-white">
+                      {ch.name} {ch.role ? <span className="font-normal text-slate-400">({ch.role})</span> : null}
+                    </div>
+                    {ch.sheets.length > 0 && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await downloadCharacterMasterSheet(projectTitle, ch.name, ch.sheets);
+                              const msg = `[${ch.name}] 4종 통합 시트 1장 PNG 저장 완료!`;
+                              setStatusMessage(msg);
+                              onNotice?.(msg);
+                            } catch (err) {
+                              setStatusMessage(
+                                err instanceof Error ? err.message : '통합 시트 저장 실패',
+                              );
+                            }
+                          }}
+                          className="rounded border border-emerald-500/70 bg-emerald-950/70 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 hover:bg-emerald-900"
+                        >
+                          📦 4종 1장 저장
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await copyCharacterMasterSheetToClipboard(
+                                ch.name,
+                                ch.sheets,
+                              );
+                              const msg =
+                                res === 'COPIED'
+                                  ? `[${ch.name}] 4종 통합 시트 복사 완료! Google Flow에 Ctrl+V로 붙여넣으세요.`
+                                  : `[${ch.name}] 브라우저 보안 정책으로 파일로 저장되었습니다.`;
+                              setStatusMessage(msg);
+                              onNotice?.(msg);
+                            } catch (err) {
+                              setStatusMessage(
+                                err instanceof Error ? err.message : '통합 시트 복사 실패',
+                              );
+                            }
+                          }}
+                          className="rounded border border-cyan-500/70 bg-cyan-950/70 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:bg-cyan-900"
+                        >
+                          📋 1장 복사
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className="flex gap-1.5">
                     {ch.sheets.length === 0 ? (
@@ -514,7 +576,7 @@ export function ShortformStudioPanel({
                           key={`${ch.id}-${sh.key}`}
                           type="button"
                           onClick={() => handleDownloadRefSheet(ch.name, sh.label, sh.imageUrl)}
-                          title={`클릭하여 [${ch.name} ${sh.label}] 참조 이미지 다운로드`}
+                          title={`클릭하여 [${ch.name} ${sh.label}] 개별 참조 이미지 다운로드`}
                           className="group flex flex-col items-center gap-0.5"
                         >
                           <img
@@ -621,7 +683,7 @@ export function ShortformStudioPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPublishModalOpen(true)}
+                  onClick={handleOpenPublishWithCopyrightCheck}
                   className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
                 >
                   📤 완성 영상 출판하기 (300엔스)
@@ -733,11 +795,94 @@ export function ShortformStudioPanel({
                 </div>
               </div>
 
-              <div className="rounded-lg border border-emerald-700/50 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-200">
-                💡 작업 완료 후 반드시 상단의 <strong>[제{chapterNumber}장 프롬프트 확정]</strong>을 눌러 두시면 구글 드라이브에 함께 저장되어 다른 PC에서도 그대로 불러올 수 있습니다.
+              {/* 하단 대형 확정 & 출판 액션 바 */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-700/60 bg-emerald-950/30 p-3">
+                <div className="text-[11px] text-emerald-100">
+                  {isConfirmed
+                    ? `✓ 제${chapterNumber}장 6클립 프롬프트가 확정되어 구글 드라이브 저장 대상에 반영되었습니다.`
+                    : `6클립 프롬프트를 확인하셨으면 아래 [확정하기]를 눌러 원격지에서도 불러올 수 있도록 고정해 주세요.`}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleConfirmChapterPrompts}
+                    className={`rounded-lg px-4 py-2 text-xs font-extrabold shadow transition ${
+                      isConfirmed
+                        ? 'border border-emerald-400 bg-emerald-700 text-emerald-100'
+                        : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    }`}
+                  >
+                    {isConfirmed
+                      ? `✓ 제${chapterNumber}장 확정 완료`
+                      : `✓ 제${chapterNumber}장 프롬프트 확정하기`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenPublishWithCopyrightCheck}
+                    className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow hover:bg-amber-400"
+                  >
+                    📤 숏폼 출판하기 (300엔스)
+                  </button>
+                </div>
               </div>
             </>
           )}
+        </div>
+      </div>
+
+      {/* ④ 외부 동영상(숏폼) 저작권 책임 확인 (1영역과 동일 방식) */}
+      <div className="space-y-2 rounded-lg border border-amber-800/60 bg-slate-950 p-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-bold text-amber-300">
+            🛡️ 외부에서 불러온 동영상(숏폼) 저작권 책임 확인
+          </div>
+          {copyrightChoice === 'YES' && (
+            <span className="rounded border border-emerald-700 bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              ✓ 책임 확인 동의됨
+            </span>
+          )}
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-300">
+          외부에서 불러온 동영상(숏폼)의 저작권 및 법적 책임은 이용자 본인에게 있음을 확인합니다.
+        </p>
+        <div className="flex flex-wrap items-center gap-4 pt-1">
+          <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-emerald-200">
+            <input
+              type="checkbox"
+              checked={copyrightChoice === 'YES'}
+              onChange={(e) => {
+                setCopyrightChoice(e.target.checked ? 'YES' : 'UNSELECTED');
+              }}
+              className="h-4 w-4 accent-emerald-500"
+            />
+            <span>예 (책임 확인 및 동의)</span>
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-rose-200">
+            <input
+              type="checkbox"
+              checked={copyrightChoice === 'NO'}
+              onChange={(e) => {
+                if (e.target.checked) {
+                  setCopyrightChoice('NO');
+                  const msg =
+                    "외부에서 불러온 동영상(숏폼)의 저작권 책임 확인에 '아니오'를 체크하시면 서비스를 이용에 제한이 있습니다.";
+                  setStatusMessage(msg);
+                  onNotice?.(msg);
+                } else {
+                  setCopyrightChoice('UNSELECTED');
+                }
+              }}
+              className="h-4 w-4 accent-rose-500"
+            />
+            <span>아니오</span>
+          </label>
+          <button
+            type="button"
+            onClick={handleOpenPublishWithCopyrightCheck}
+            className="rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-400"
+          >
+            📤 외부 완성 영상 불러오기 · 출판 (300엔스)
+          </button>
         </div>
       </div>
 
@@ -761,6 +906,8 @@ export function ShortformStudioPanel({
         projectTitle={projectTitle}
         chapterNumber={chapterNumber}
         driveConnected={driveConnected}
+        copyrightChoice={copyrightChoice}
+        onChangeCopyrightChoice={setCopyrightChoice}
         defaultSummaryText={
           clips.length > 0
             ? clips.map((c) => `${c.clipNumber}. ${c.title} (${c.timeRange})`).join('\n')
