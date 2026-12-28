@@ -5,6 +5,7 @@ import { ModelTier, StoryboardItem, VideoClipUnit } from '@/types/studio';
 import DaChatWidget from '@/components/DaChatWidget';
 import { StoryboardPanel } from '@/components/StoryboardPanel';
 import { EnsChargeModal } from '@/components/EnsChargeModal';
+import { ShortformStudioPanel } from '@/components/shortform/ShortformStudioPanel';
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const LAST_EMAIL_KEY = 'N_STUDIO_LAST_EMAIL_V1';
 
@@ -6448,14 +6449,11 @@ const handleGenerateNovel = async (
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                handleGenerateVideoQueue();
+                handleOpenStudioFromHeader('VIDEO');
               }}
-              disabled={storyboards.length === 0 || isVideoBatchRunning}
-              className="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-semibold py-2.5 px-4 rounded text-xs transition"
+              className="w-full bg-purple-600 hover:bg-purple-500 text-white font-semibold py-2.5 px-4 rounded text-xs transition"
             >
-              {isVideoBatchRunning
-                ? `컷 #${currentSceneNumber} 숏폼 클립 생성 중...`
-                : `3단계: 컷 #${currentSceneNumber} 숏폼영상(6x10s) 생성 →`}
+              3단계: 숏폼영상 스튜디오 열기 (무료 제작 가이드 포함) →
             </button>
           </section>
         )}
@@ -6463,60 +6461,24 @@ const handleGenerateNovel = async (
         {isStageVisible('VIDEO') && (
           <section
             onClick={() => setActiveStage('VIDEO')}
-            className={`${getSectionSpanClass('VIDEO')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
+            className={`${getSectionSpanClass('VIDEO')} flex flex-col`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h2 className="font-bold text-purple-400 text-sm">
-                3단계: 숏폼영상 스튜디오 (컷 #{currentSceneNumber})
-              </h2>
-              <span className="text-[11px] bg-slate-800 px-2 py-0.5 rounded text-slate-400">
-                6클립 x 10초
-              </span>
-            </div>
-
-            {currentClips.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center p-4">
-                웹툰 컷을 선택한 뒤 [3단계: 숏폼영상(6x10s) 생성]을 눌러 주세요.
-              </div>
-            ) : (
-              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                {currentClips.map((clip) => (
-                  <div
-                    key={clip.clipIndex}
-                    className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-purple-300">
-                        클립 #{clip.clipIndex} ({(clip.clipIndex - 1) * 10}s ~ {clip.clipIndex * 10}s)
-                      </span>
-                      <span
-                        className={`text-[11px] px-2 py-0.5 rounded font-medium ${
-                          clip.status === 'COMPLETED'
-                            ? 'bg-emerald-950 text-emerald-400'
-                            : clip.status === 'GENERATING'
-                            ? 'bg-amber-950 text-amber-300'
-                            : clip.status === 'FAILED'
-                            ? 'bg-rose-950 text-rose-400'
-                            : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {clip.status}
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-slate-400 line-clamp-2">{clip.motionPrompt}</p>
-
-                    {clip.videoUrl && (
-                      <video
-                        src={clip.videoUrl}
-                        controls
-                        className="w-full h-28 rounded bg-black border border-slate-800 mt-1"
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <ShortformStudioPanel
+              projectTitle={currentProjectTitle}
+              chapterNumber={currentChapter}
+              globalTier={selectedTier}
+              balanceEns={ensBalance}
+              driveConnected={driveConnected}
+              layoutMode={viewLayout}
+              legacyStoryboards={storyboards}
+              onRefreshBalance={() => void refreshEnsWallet()}
+              onSaveToDrive={() =>
+                void handleSaveToGoogleDriveProjectFolder(
+                  `${currentProjectTitle} · 제${currentChapter}장 숏폼 설정 저장`
+                )
+              }
+              onNotice={(msg) => setDriveNotice(msg)}
+            />
           </section>
         )}
       </main>
