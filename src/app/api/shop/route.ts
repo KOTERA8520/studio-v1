@@ -195,6 +195,9 @@ async function loadShopWebtoonCutsJson(db: ShopD1, itemId: string, rawContent: s
 function extractCleanDriveFileId(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
+  if (/^YT:[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const ytMatch = trimmed.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  if (ytMatch?.[1]) return `YT:${ytMatch[1]}`;
   const m1 = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
   if (m1?.[1]) return m1[1];
   const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
