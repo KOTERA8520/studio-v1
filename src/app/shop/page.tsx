@@ -1062,7 +1062,27 @@ export default function PublishingShopPage() {
                   }}
                   className="max-h-[60vh] overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm leading-relaxed text-slate-200"
                 >
-                  {unlocked.category === 'shortform' && unlocked.driveFileId ? (
+                  {unlocked.category === 'shortform' && unlocked.driveFileId?.startsWith('YT:') ? (
+                    <div className="space-y-3">
+                      <div className="mx-auto w-full max-w-[360px] overflow-hidden rounded-xl border border-rose-500/60 bg-black shadow-lg">
+                        <iframe
+                          src={`https://www.youtube.com/embed/${unlocked.driveFileId.slice(3)}?rel=0`}
+                          title={unlocked.title}
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                          allowFullScreen
+                          className="aspect-[9/16] w-full border-0"
+                        />
+                      </div>
+                      <div className="text-center text-[11px] text-slate-400">
+                        ▶️ 유튜브(일부 공개) 스트리밍 전용 상품입니다.
+                      </div>
+                      {unlocked.contentText && (
+                        <div className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-900/80 p-3 text-xs leading-relaxed text-slate-300">
+                          {unlocked.contentText}
+                        </div>
+                      )}
+                    </div>
+                  ) : unlocked.category === 'shortform' && unlocked.driveFileId ? (
                     <div className="space-y-3">
                       <div className="mx-auto w-full max-w-[340px] overflow-hidden rounded-xl border border-amber-500/50 bg-black shadow-lg">
                         <iframe
