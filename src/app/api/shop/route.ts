@@ -192,6 +192,17 @@ async function loadShopWebtoonCutsJson(db: ShopD1, itemId: string, rawContent: s
   }
 }
 
+function extractCleanDriveFileId(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const m1 = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (m1?.[1]) return m1[1];
+  const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m2?.[1]) return m2[1];
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(trimmed)) return trimmed;
+  return '';
+}
+
 interface ShopItemRow {
   id: string;
   category: 'novel' | 'novelVoice' | 'webtoon' | 'shortform';
@@ -999,7 +1010,7 @@ export async function POST(req: NextRequest) {
       }
       const matchedItems = await db
         .prepare(
-          `SELECT id, title FROM shop_items WHERE author_email = ? AND category IN ('novel', 'webtoon') AND chapter_no = ? AND (title = ? OR title = ?)`,
+          `SELECT id, title FROM shop_items WHERE author_email = ? AND category IN ('novel', 'webtoon', 'shortform') AND chapter_no = ? AND (title = ? OR title = ?)`,
         )
         .bind(userSession.email, chapterNo, rawTitle, `${rawTitle} (제${chapterNo}장)`)
         .all<{ id: string; title: string }>();
@@ -1152,6 +1163,16 @@ export async function POST(req: NextRequest) {
       const publishMode = String(body.publishMode || '').trim().toUpperCase();
       const targetItemId = String(body.targetItemId || '').trim();
       const webtoonCuts = category === 'webtoon' ? sanitizeWebtoonCuts(body.webtoonCuts) : [];
+      const driveFileId =
+        category === 'shortform'
+          ? extractCleanDriveFileId(String(body.driveFileId || body.driveUrl || ''))
+          : '';
+      if (category === 'shortform' && !driveFileId) {
+        return NextResponse.json(
+          { success: false, error: '숏폼 드라마 출판을 위해 구글 드라이브 영상 업로드 또는 연결 테스트를 먼저 완료해 주세요.' },
+          { status: 400 },
+        );
+      }
 
       if (!title) {
         return NextResponse.json({ success: false, error: '작품 제목이 필요합니다.' }, { status: 400 });
@@ -1164,7 +1185,7 @@ export async function POST(req: NextRequest) {
       }
 
       let priceEns: number = (ENS_SHOP_PRICES as Record<string, number>)[category] || 100;
-      if (isCompleted === 1) {
+      if (isCompleted === 1 && category !== 'shortform') {
         const customPrice = Math.trunc(Number(body.customPriceEns || 0));
         if (!Number.isFinite(customPrice) || customPrice < 200 || customPrice % 100 !== 0) {
           return NextResponse.json(
@@ -1199,9 +1220,9 @@ export async function POST(req: NextRequest) {
           : existing.audio_base64;
         await db
           .prepare(
-            `UPDATE shop_items SET title = ?, is_completed = ?, chapter_no = ?, price_ens = ?, content_text = ?, audio_base64 = ?, revision = ?, status = 'APPROVED', updated_at = datetime('now') WHERE id = ?`,
+            `UPDATE shop_items SET title = ?, is_completed = ?, chapter_no = ?, price_ens = ?, content_text = ?, audio_base64 = ?, drive_file_id = COALESCE(NULLIF(?, ''), drive_file_id), revision = ?, status = 'APPROVED', updated_at = datetime('now') WHERE id = ?`,
           )
-          .bind(title, isCompleted, chapterNo, priceEns, nextContent || null, nextAudio || null, nextRev, targetItemId)
+          .bind(title, isCompleted, chapterNo, priceEns, nextContent || null, nextAudio || null, driveFileId, nextRev, targetItemId)
           .run();
         return NextResponse.json({
           success: true,
@@ -1255,7 +1276,7 @@ export async function POST(req: NextRequest) {
       try {
         await db
           .prepare(
-            `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, status, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 1)`,
+            `INSERT INTO shop_items (id, category, title, author_email, author_name, is_completed, chapter_no, price_ens, content_text, audio_base64, drive_file_id, status, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', 1)`,
           )
           .bind(
             itemId,
@@ -1268,6 +1289,7 @@ export async function POST(req: NextRequest) {
             priceEns,
             storedContent,
             storedAudio,
+            driveFileId || null,
           )
           .run();
       } catch (insErr) {
