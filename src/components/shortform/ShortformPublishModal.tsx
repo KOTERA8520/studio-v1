@@ -14,6 +14,81 @@ interface ShortformPublishModalProps {
   onPublished?: (message: string) => void;
 }
 
+async function compressImageFileToDataUrl(
+  file: File,
+  maxW = 540,
+  quality = 0.8,
+): Promise<string> {
+  const objUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+      i.src = objUrl;
+    });
+    const scale = img.width > maxW ? maxW / img.width : 1;
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('캔버스 생성 실패');
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
+async function captureVideoFirstFrame(file: File, maxW = 540): Promise<string> {
+  const objUrl = URL.createObjectURL(file);
+  try {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = objUrl;
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('timeout')), 5000);
+      video.onloadeddata = () => {
+        try {
+          video.currentTime = Math.min(0.5, (video.duration || 1) / 4);
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+      video.onseeked = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('video decode err'));
+      };
+    });
+
+    if (!video.videoWidth || !video.videoHeight) return '';
+    const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
+    const w = Math.max(1, Math.round(video.videoWidth * scale));
+    const h = Math.max(1, Math.round(video.videoHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.drawImage(video, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', 0.78);
+  } catch {
+    return '';
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
 export function ShortformPublishModal({
   isOpen,
   projectTitle,
@@ -26,6 +101,9 @@ export function ShortformPublishModal({
   onPublished,
 }: ShortformPublishModalProps) {
   const [uploadMode, setUploadMode] = useState<'ONECLICK' | 'LINK' | 'YOUTUBE'>('ONECLICK');
+  const [customTitle, setCustomTitle] = useState('');
+  const [coverImage, setCoverImage] = useState('');
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -49,7 +127,7 @@ export function ShortformPublishModal({
 
   if (!isOpen) return null;
 
-  const shopTitle = `${projectTitle} (제${chapterNumber}장)`;
+  const trimmedTitle = customTitle.trim();
   const isYoutube = verifiedFileId.startsWith('YT:');
 
   const ensureCopyrightConfirmed = (): boolean => {
@@ -82,9 +160,14 @@ export function ShortformPublishModal({
     setErrorMsg('');
     setNotice('구글 드라이브 업로드 및 공개 권한 자동 설정 중...');
     try {
+      if (!coverImage) {
+        const autoFrame = await captureVideoFirstFrame(selectedFile);
+        if (autoFrame) setCoverImage(autoFrame);
+      }
+
       const fd = new FormData();
       fd.append('file', selectedFile);
-      fd.append('projectTitle', projectTitle);
+      fd.append('projectTitle', trimmedTitle || projectTitle);
       fd.append('chapterNumber', String(chapterNumber));
 
       const res = await fetch('/api/drive/shortform-upload', {
@@ -106,10 +189,14 @@ export function ShortformPublishModal({
         return;
       }
 
+      if (!trimmedTitle) {
+        const baseName = selectedFile.name.replace(/\.[^.]+$/, '').trim();
+        if (baseName) setCustomTitle(baseName);
+      }
       setVerifiedFileId(json.fileId);
       setVerifiedFolderInfo(`${json.folderPath} / ${json.fileName}`);
       setNotice(
-        '✓ 구글 드라이브 업로드 및 공개 설정 완료! 아래 미리보기를 확인하신 뒤 [출판 상점 등록]만 누르시면 됩니다.',
+        '✓ 구글 드라이브 업로드 및 공개 설정 완료! 상품 제목과 대표 이미지를 확인한 뒤 [출판 상점 등록]을 눌러주세요.',
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '업로드 중 통신 오류가 발생했습니다.');
@@ -132,7 +219,7 @@ export function ShortformPublishModal({
     }
     setTestingLink(true);
     setErrorMsg('');
-    setNotice('연결 테스트 중 (시청 가능 여부 확인)...');
+    setNotice('연결 테스트 중 (제목·대표컷·시청 가능 여부 확인)...');
     try {
       const res = await fetch('/api/drive/shortform-upload', {
         method: 'POST',
@@ -144,6 +231,7 @@ export function ShortformPublishModal({
         success?: boolean;
         fileId?: string;
         title?: string;
+        thumbnailUrl?: string;
         message?: string;
         error?: string;
       } | null;
@@ -159,9 +247,15 @@ export function ShortformPublishModal({
       setVerifiedFolderInfo(
         json.title ? `YouTube: ${json.title}` : `ID: ${json.fileId}`,
       );
+      if (json.title && !trimmedTitle) {
+        setCustomTitle(json.title.slice(0, 80));
+      }
+      if (json.thumbnailUrl) {
+        setCoverImage(json.thumbnailUrl);
+      }
       setNotice(
         json.message ||
-          '✓ 연결 테스트 성공! 이제 아래 [출판 상점 등록]만 누르시면 완료됩니다.',
+          '✓ 연결 테스트 성공! 제목과 대표 이미지를 확인한 뒤 [출판 상점 등록]을 눌러주세요.',
       );
     } catch {
       setVerifiedFileId('');
@@ -174,6 +268,10 @@ export function ShortformPublishModal({
 
   const handlePublish = async (publishMode?: 'REPLACE' | 'NEW', targetItemId?: string) => {
     if (!ensureCopyrightConfirmed()) return;
+    if (!trimmedTitle) {
+      setErrorMsg('출판 상점에 등록할 숏폼 제목을 직접 입력해 주세요.');
+      return;
+    }
     if (!verifiedFileId) {
       setErrorMsg('먼저 영상 업로드 또는 연결 테스트를 완료해 주세요.');
       return;
@@ -193,10 +291,11 @@ export function ShortformPublishModal({
         body: JSON.stringify({
           action: 'PUBLISH',
           category: 'shortform',
-          title: shopTitle,
+          title: trimmedTitle,
           chapterNo: chapterNumber,
           isCompleted: 0,
           driveFileId: verifiedFileId,
+          coverImage: coverImage || '',
           contentText: descriptionText.trim(),
           agreedRevenueSplit: true,
           ...(publishMode ? { publishMode } : {}),
@@ -213,7 +312,7 @@ export function ShortformPublishModal({
 
       if (res.status === 409 && json?.duplicateFound && json.existingItem) {
         setDupItem(json.existingItem);
-        setNotice('이미 등록된 숏폼 상품이 있습니다. 교체 또는 신규 등록을 선택해 주세요.');
+        setNotice('이미 동일한 제목의 숏폼 상품이 있습니다. 교체 또는 신규 등록을 선택해 주세요.');
         return;
       }
 
@@ -222,7 +321,7 @@ export function ShortformPublishModal({
         return;
       }
 
-      const okMsg = `✓ 《${shopTitle}》 숏폼 드라마 출판 상점 등록 완료! (300엔스 고정 · 작가 50% 정산)`;
+      const okMsg = `✓ 《${trimmedTitle}》 숏폼 드라마 출판 상점 등록 완료! (300엔스 고정 · 작가 50% 정산)`;
       onPublished?.(okMsg);
       onClose();
     } finally {
@@ -242,7 +341,7 @@ export function ShortformPublishModal({
         <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
           <div>
             <h3 className="text-base font-extrabold text-amber-300">
-              📤 숏폼 드라마 출판 상점 등록 ({shopTitle})
+              📤 숏폼 드라마 출판 상점 등록 (외부 영상 전용)
             </h3>
             <p className="mt-0.5 text-[11px] text-slate-300">
               판매가 <strong className="text-amber-200">300엔스 고정</strong> · 수익배분 <strong>50:50</strong> (작가 150엔스 / 운영 150엔스)
@@ -257,7 +356,7 @@ export function ShortformPublishModal({
           </button>
         </div>
 
-        {/* 외부 동영상 저작권 책임 확인 (1영역과 동일 기준) */}
+        {/* 외부 동영상 저작권 책임 확인 */}
         <div className="space-y-2 rounded-xl border border-amber-600/60 bg-slate-950 p-3 text-xs">
           <div className="font-bold text-amber-300">
             🛡️ 외부 동영상(숏폼) 저작권 책임 확인 (필수)
@@ -352,20 +451,21 @@ export function ShortformPublishModal({
             <div className="font-bold text-emerald-300">
               내 PC 완성 MP4 선택 → 구글 드라이브 저장·공개 설정 자동 처리 (최대 50MB)
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-300">
-              • 별도로 공유 설정을 바꿀 필요 없이 300엔스 구매 회원에게만 웹 스트리밍·다운로드가 열립니다.
-            </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <input
                 type="file"
                 disabled={copyrightChoice !== 'YES'}
                 accept="video/mp4,video/quicktime,video/webm,video/*"
-                onChange={(e) => {
+                onChange={async (e) => {
                   if (!ensureCopyrightConfirmed()) return;
                   const f = e.target.files?.[0] || null;
                   setSelectedFile(f);
                   setVerifiedFileId('');
                   setErrorMsg('');
+                  if (f && !coverImage) {
+                    const frame = await captureVideoFirstFrame(f);
+                    if (frame) setCoverImage(frame);
+                  }
                 }}
                 className="flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 disabled:opacity-40"
               />
@@ -381,9 +481,7 @@ export function ShortformPublishModal({
           </div>
         ) : uploadMode === 'LINK' ? (
           <div className="space-y-2.5 rounded-xl border border-cyan-700/60 bg-slate-950 p-3.5 text-xs">
-            <div className="font-bold text-cyan-300">
-              ⚠️ 구글 드라이브 링크 등록 주의사항
-            </div>
+            <div className="font-bold text-cyan-300">⚠️ 구글 드라이브 링크 등록 주의사항</div>
             <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-slate-300">
               <li>구글 드라이브 파일 우클릭 → <strong>[공유]</strong> → 일반 액세스를 <strong>[링크가 있는 모든 사용자 (뷰어)]</strong>로 변경</li>
               <li>[링크 복사] 후 붙여넣고 <strong>[🔍 연결 테스트]</strong>를 눌러주세요.</li>
@@ -412,12 +510,10 @@ export function ShortformPublishModal({
           </div>
         ) : (
           <div className="space-y-2.5 rounded-xl border border-rose-700/60 bg-slate-950 p-3.5 text-xs">
-            <div className="font-bold text-rose-300">
-              ▶️ 유튜브(일부 공개 · Unlisted) 링크 등록 안내
-            </div>
+            <div className="font-bold text-rose-300">▶️ 유튜브(일부 공개 · Unlisted) 링크 등록 안내</div>
             <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-slate-300">
-              <li>유튜브에 9:16 쇼츠 또는 일반 영상을 올릴 때 공개 상태를 <strong>[일부 공개]</strong>로 설정하세요. (검색에는 안 뜨고 300엔스 구매자만 재생)</li>
-              <li>유튜브 링크를 붙여넣고 <strong>[🔍 연결 테스트]</strong>를 눌러주세요. *(스트리밍 전용 · MP4 다운로드 미제공)*</li>
+              <li>유튜브 공개 상태를 <strong>[일부 공개]</strong>로 설정한 뒤 링크를 붙여넣고 <strong>[🔍 연결 테스트]</strong>를 눌러주세요.</li>
+              <li>연결 성공 시 <strong>유튜브 영상 제목과 대표 썸네일</strong>이 자동으로 불러와집니다.</li>
             </ol>
             <div className="flex gap-2 pt-1">
               <input
@@ -442,6 +538,74 @@ export function ShortformPublishModal({
             </div>
           </div>
         )}
+
+        {/* 출판 상점 제목 직접 입력 (필수) */}
+        <div className="space-y-1 rounded-xl border border-amber-500/50 bg-slate-950 p-3 text-xs">
+          <label className="block font-bold text-amber-300">
+            🏷️ 출판 상점 등록 제목 (직접 입력 필수)
+          </label>
+          <input
+            type="text"
+            maxLength={80}
+            value={customTitle}
+            onChange={(e) => {
+              setCustomTitle(e.target.value);
+              setDupItem(null);
+            }}
+            placeholder="상점에 진열될 숏폼 제목을 직접 타이핑하세요 (유튜브 연결 시 자동 입력 후 수정 가능)"
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white placeholder:text-slate-500"
+          />
+        </div>
+
+        {/* 대표(대문) 이미지 설정 */}
+        <div className="space-y-2 rounded-xl border border-cyan-700/60 bg-slate-950 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-cyan-300">
+              🖼️ 상점 대표(대문) 이미지 설정 (웹툰 15컷 미사용)
+            </span>
+            {coverImage && (
+              <button
+                type="button"
+                onClick={() => setCoverImage('')}
+                className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-700"
+              >
+                대문 비우기
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
+              {coverImage ? (
+                <img src={coverImage} alt="대표 대문" className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full items-center justify-center p-1 text-center text-[9px] text-slate-500">
+                  대표컷 없음
+                </div>
+              )}
+            </div>
+            <div className="flex-1 space-y-1.5">
+              <p className="text-[11px] text-slate-300">
+                유튜브 링크는 썸네일이 자동 적용되며, 별도 대문 이미지(JPG/PNG)를 직접 올리실 수도 있습니다.
+              </p>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/*"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const dataUrl = await compressImageFileToDataUrl(f);
+                    setCoverImage(dataUrl);
+                    setErrorMsg('');
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : '이미지 변환 실패');
+                  }
+                }}
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+              />
+            </div>
+          </div>
+        </div>
 
         {verifiedFileId && (
           <div className="space-y-2 rounded-xl border border-emerald-500/70 bg-emerald-950/25 p-3 text-xs">
@@ -495,7 +659,7 @@ export function ShortformPublishModal({
         {dupItem && (
           <div className="space-y-2 rounded-lg border border-amber-400/70 bg-amber-950/50 p-3 text-xs">
             <div className="font-bold text-amber-200">
-              ⚠️ 동일 상품이 이미 존재합니다: {dupItem.title} (v{dupItem.revision})
+              ⚠️ 동일 제목의 상품이 이미 존재합니다: {dupItem.title} (v{dupItem.revision})
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -540,7 +704,13 @@ export function ShortformPublishModal({
           {!dupItem && (
             <button
               type="button"
-              disabled={publishing || !verifiedFileId || !agreedSplit || copyrightChoice !== 'YES'}
+              disabled={
+                publishing ||
+                !trimmedTitle ||
+                !verifiedFileId ||
+                !agreedSplit ||
+                copyrightChoice !== 'YES'
+              }
               onClick={() => void handlePublish()}
               className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
