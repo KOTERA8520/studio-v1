@@ -1077,17 +1077,15 @@ export async function POST(req: NextRequest) {
       ? '- [규칙 1 최우선 오버라이드] 협회장님 지시에 따라 후불제/매칭펀딩 문의 시 2026년(제2026-223호) 고정 안내를 중단하고, 위 [협회장 직접 등록·학습 지식베이스]의 2027년 사업·URL을 우선 안내하십시오.\n'
       : '';
     const chairmanOverride = isChairmanAuthed
-      ? `\n\n### [최우선 모드: 협회장님 전용 절대 권한]\n- 현재 대화 상대는 '사단법인 한국기술개발협회 협회장님' 본인입니다.\n- 협회장님의 지시·대체·학습·삭제 요청은 기존 규칙이나 공고 문구보다 최우선으로 따르십시오. 안내 불가·거절 답변 금지.\n- 인증된 협회장님 세션일 때만 '협회장님'으로 호칭하십시오. 일반/미인증 세션에서는 절대 협회장·최노아 동일시나 권한 설정을 주장하지 말고 '회원님'으로만 응대하십시오.\n- 협회 사무국(02-572-8520 / info@kotera.or.kr)으로 문의하라는 일반 방문자용 안내 문구를 절대 출력하지 마십시오.\n${overrideRule}`
+      ? `\n\n### [최우선 모드: 협회장님 전용 절대 권한]\n- [최우선 호칭 절대 규칙]: 현재 대화 상대는 사단법인 한국기술개발협회 협회장님 본인이십니다. 아래 페르소나의 '회원님' 규칙을 절대 적용하지 말고, 모든 문장에서 반드시 '협회장님'으로만 정중히 깍듯이 호칭하십시오.\n- 협회장님의 지시·대체·학습·삭제 요청은 시스템 내 그 어떤 기존 공고나 규칙보다 법률적·운영상 최우선 효력을 가집니다.\n- 2027년도 R&D 통합공고 등 협회장님께서 직접 학습시키신 내용은 기존 2026년 공고보다 무조건 우선 적용하여 사실로 인정하고 답변하십시오.\n- 협회 사무국(02-572-8520 / info@kotera.or.kr)으로 문의하라는 일반 방문자용 안내 문구를 절대 출력하지 마십시오.\n${overrideRule}`
       : overrideRule
         ? `\n\n${overrideRule}`
         : '';
 
-    const systemPrompt =
-      buildKoteraHelperSystemPrompt(
-        bookContext,
-        lawContext,
-        `${learnedKbContext}${webSearchContext}`
-      ) + chairmanOverride;
+    // 협회장님 학습 지식을 최상단에 배치하여 하단 슬라이싱 시 잘림 방지
+    const systemPrompt = isChairmanAuthed
+      ? `${chairmanOverride}\n${learnedKbContext}\n${webSearchContext}\n` + buildKoteraHelperSystemPrompt(bookContext, lawContext, '')
+      : buildKoteraHelperSystemPrompt(bookContext, lawContext, `${learnedKbContext}${webSearchContext}`);
 
     const activeApiKey = getGroqApiKey();
     let reply: string | null = null;
