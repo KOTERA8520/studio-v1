@@ -477,6 +477,7 @@ interface ProjectWorkspaceData {
   storyboards: StoryboardItem[];
   selectedSceneIdx: number;
   videoClipsByScene: Record<number, VideoClipUnit[]>;
+  shortformPromptsByChapter?: Record<number, { clips: any[]; confirmed?: boolean; confirmedAt?: string; updatedAt?: string }>;
 }
 
 interface DeleteConfirmModalState {
@@ -567,6 +568,7 @@ function createBlankProject(id?: string): ProjectWorkspaceData {
     storyboards: [],
     selectedSceneIdx: 0,
     videoClipsByScene: {},
+    shortformPromptsByChapter: {},
   };
 }
 
@@ -1193,6 +1195,7 @@ function normalizeProjectData(raw: any): ProjectWorkspaceData {
         : {},
   };
 
+  merged.shortformPromptsByChapter = raw.shortformPromptsByChapter && typeof raw.shortformPromptsByChapter === 'object' ? raw.shortformPromptsByChapter : {};
   merged.title = resolveProjectDisplayTitle(merged);
   return merged;
 }
@@ -1483,6 +1486,7 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [storyboards, setStoryboards] = useState<StoryboardItem[]>([]);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
+  const [shortformPromptsByChapter, setShortformPromptsByChapter] = useState<Record<number, { clips: any[]; confirmed?: boolean; confirmedAt?: string; updatedAt?: string }>>({});
 
   const activeProjectIdRef = useRef<string | null>(null);
   const driveConnectedRef = useRef(false);
@@ -1932,6 +1936,7 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     setStoryboards(norm.storyboards);
     setSelectedSceneIdx(norm.selectedSceneIdx);
     setVideoClipsByScene(norm.videoClipsByScene);
+    setShortformPromptsByChapter(norm.shortformPromptsByChapter || {});
 
     setShowBulkOutlineBox(false);
     setBulkOutlineText('');
@@ -1989,6 +1994,7 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
       storyboards,
       selectedSceneIdx,
       videoClipsByScene,
+      shortformPromptsByChapter,
     };
     candidate.title = resolveProjectDisplayTitle(candidate);
     return candidate;
@@ -2149,6 +2155,7 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     storyboards,
     selectedSceneIdx,
     videoClipsByScene,
+    shortformPromptsByChapter,
   ]);
 
   const handleOpenDriveLoadModal = async () => {
@@ -2800,6 +2807,7 @@ const handleSelectViewLayout = (mode: ViewLayoutMode) => {
     storyboards,
     selectedSceneIdx,
     videoClipsByScene,
+    shortformPromptsByChapter,
   ]);
 
   const applyGenreSelectionState = (nextGenres: string[]) => {
@@ -6472,6 +6480,20 @@ const handleGenerateNovel = async (
               layoutMode={viewLayout}
               isChairman={isChairman}
               novelContent={chapterArchive[currentChapter]?.content?.trim() || novelContent.trim() || ''}
+              shortformPromptsEntry={shortformPromptsByChapter[currentChapter] || null}
+              allChaptersPromptsMap={shortformPromptsByChapter}
+              onChangeChapter={(ch) => handleSwitchChapter(ch)}
+              onSaveChapterPrompts={(ch, nextClips, confirmed) => {
+                setShortformPromptsByChapter((prev) => ({
+                  ...prev,
+                  [ch]: {
+                    clips: nextClips,
+                    confirmed,
+                    confirmedAt: confirmed ? new Date().toISOString() : prev[ch]?.confirmedAt,
+                    updatedAt: new Date().toISOString(),
+                  },
+                }));
+              }}
               worldviewText={getActiveWorldAndCharContext().worldviewContext}
               characterText={getActiveWorldAndCharContext().characterContext}
               onEnsChange={(nextBal, nextEarn, canUltra) => { setEnsBalance(nextBal); setEnsEarned(nextEarn); setEnsCanUseUltra(canUltra); }}
