@@ -1,27 +1,43 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FREE_GUIDE_ROWS,
-  GOOGLE_FLOW_URL,
+  FREE_PLATFORM_DISCLAIMER,
+  FREE_VIDEO_PLATFORMS,
   VIDEO_DIRECT_PAUSED_NOTICE,
   type GeneratedClipPrompt,
 } from './shortformConfig';
 
 interface FreeGuideModalProps {
   isOpen: boolean;
+  initialPlatformId?: string;
   selectedClip: GeneratedClipPrompt | null;
   onClose: () => void;
 }
 
 export function ShortformFreeGuideModal({
   isOpen,
+  initialPlatformId,
   selectedClip,
   onClose,
 }: FreeGuideModalProps) {
+  const [activePlatformId, setActivePlatformId] = useState<string>(
+    initialPlatformId || FREE_VIDEO_PLATFORMS[0].id,
+  );
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (isOpen && initialPlatformId) {
+      setActivePlatformId(initialPlatformId);
+    }
+  }, [isOpen, initialPlatformId]);
+
   if (!isOpen) return null;
+
+  const activePlatform =
+    FREE_VIDEO_PLATFORMS.find((p) => p.id === activePlatformId) ||
+    FREE_VIDEO_PLATFORMS[0];
 
   const handleCopy = async () => {
     if (!selectedClip?.flowPromptEn) return;
@@ -41,15 +57,15 @@ export function ShortformFreeGuideModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col gap-4 overflow-y-auto rounded-xl border border-emerald-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col gap-3.5 overflow-y-auto rounded-xl border border-emerald-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
           <div>
             <h3 className="text-base font-extrabold text-emerald-300">
-              🎁 Google Flow 무료 제작 가이드 (매일 50크레딧 · 0원)
+              🎁 무료 숏폼 영상 제작 가이드 ({FREE_VIDEO_PLATFORMS.length}종 자유 선택)
             </h3>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              생성된 6개 프롬프트와 캐릭터 레지스트리 참조 이미지를 세트 그대로 붙여넣으세요.
+              생성된 6개 프롬프트와 캐릭터 4종 통합 시트를 원하는 무료 플랫폼에 올려 제작하세요.
             </p>
           </div>
           <button
@@ -61,47 +77,101 @@ export function ShortformFreeGuideModal({
           </button>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950">
-          <table className="w-full text-left text-[11px]">
-            <thead className="border-b border-slate-800 bg-slate-900 text-slate-300">
-              <tr>
-                <th className="px-3 py-2">모델</th>
-                <th className="px-3 py-2">해상도 · 길이</th>
-                <th className="px-3 py-2">소모 크레딧</th>
-                <th className="px-3 py-2">일일 무료 한도</th>
-                <th className="px-3 py-2">비고</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800 text-slate-200">
-              {FREE_GUIDE_ROWS.map((row, idx) => (
-                <tr key={idx}>
-                  <td className="px-3 py-2 font-semibold text-white">{row.model}</td>
-                  <td className="px-3 py-2">{row.spec}</td>
-                  <td className="px-3 py-2 text-amber-200">{row.cost}</td>
-                  <td className="px-3 py-2 font-bold text-emerald-300">{row.dailyLimit}</td>
-                  <td className="px-3 py-2 text-slate-400">{row.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {/* 고정 안내 문구 (필수) */}
+        <div className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+          ※ {FREE_PLATFORM_DISCLAIMER}
         </div>
 
-        <div className="space-y-1.5 rounded-lg border border-cyan-800/60 bg-cyan-950/30 p-3 text-[11px] leading-relaxed text-cyan-100">
-          <div className="font-bold text-cyan-300">📌 실전 제작 4단계</div>
-          <ol className="list-decimal space-y-1 pl-4">
-            <li>
-              <strong>캐릭터 이미지 첨부:</strong> 화면의 캐릭터 레지스트리 4종 시트(얼굴 정면 우선)를 다운로드해 Google Flow 참조 이미지로 함께 등록합니다.
-            </li>
-            <li>
-              <strong>프롬프트 순차 입력:</strong> 클립 <strong>#1 ~ #5</strong>(10초 × 5개 = 총 50초)를 순서대로 복사·붙여넣기합니다. <strong>6번 클립</strong>은 익일 갱신된 50크레딧으로 완성할 수 있습니다.
-            </li>
-            <li>
-              <strong>피크타임 회피:</strong> 무료 계정은 <strong>한국 시간 밤 11시~새벽 2시</strong>(UTC 오후 2시~5시)에 생성이 제한될 수 있으며, 첫 생성 시점 기준 24시간 뒤 재충전됩니다(이월 불가).
-            </li>
-            <li>
-              <strong>무료 병합 완성:</strong> 생성된 클립들을 캡컷 등 무료 편집기에서 전환 효과를 넣어 1편의 숏폼으로 완성합니다.
-            </li>
-          </ol>
+        {/* 플랫폼 선택 탭 (배열 확장 자동 반영) */}
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {FREE_VIDEO_PLATFORMS.map((p, idx) => {
+            const active = p.id === activePlatform.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setActivePlatformId(p.id)}
+                className={`shrink-0 rounded-lg border px-3 py-2 text-xs font-extrabold transition ${
+                  active
+                    ? 'border-emerald-400 bg-emerald-600/25 text-emerald-200 shadow'
+                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                }`}
+              >
+                {idx + 1}. {p.name}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 선택된 플랫폼 상세 */}
+        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-extrabold text-white">
+                  {activePlatform.name}
+                </span>
+                <span className="rounded border border-emerald-600/60 bg-emerald-950/70 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                  {activePlatform.badge}
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-amber-200">
+                무료 한도: {activePlatform.dailyLimit}
+              </div>
+            </div>
+            <a
+              href={activePlatform.url}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400"
+            >
+              {activePlatform.name} 열기 ↗
+            </a>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-[11px] text-slate-200">
+            <strong className="text-cyan-300">핵심 모델:</strong> {activePlatform.models}
+          </div>
+
+          {activePlatform.showGoogleFlowTable && (
+            <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
+              <table className="w-full text-left text-[11px]">
+                <thead className="border-b border-slate-800 bg-slate-900 text-slate-300">
+                  <tr>
+                    <th className="px-3 py-2">모델</th>
+                    <th className="px-3 py-2">해상도 · 길이</th>
+                    <th className="px-3 py-2">소모 크레딧</th>
+                    <th className="px-3 py-2">일일 무료 한도</th>
+                    <th className="px-3 py-2">비고</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800 text-slate-200">
+                  {FREE_GUIDE_ROWS.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-2 font-semibold text-white">{row.model}</td>
+                      <td className="px-3 py-2">{row.spec}</td>
+                      <td className="px-3 py-2 text-amber-200">{row.cost}</td>
+                      <td className="px-3 py-2 font-bold text-emerald-300">{row.dailyLimit}</td>
+                      <td className="px-3 py-2 text-slate-400">{row.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="space-y-1.5 rounded-lg border border-cyan-800/60 bg-cyan-950/25 p-3 text-[11px] leading-relaxed text-cyan-100">
+            <div className="font-bold text-cyan-300">📌 실전 4단계</div>
+            <ol className="list-decimal space-y-1 pl-4">
+              {activePlatform.steps.map((step, idx) => (
+                <li key={idx}>{step}</li>
+              ))}
+            </ol>
+          </div>
+
+          <div className="rounded-lg border border-rose-500/40 bg-rose-950/25 px-3 py-2 text-[11px] leading-relaxed text-rose-100">
+            <strong className="text-rose-300">⚠️ 유의사항:</strong> {activePlatform.caution}
+          </div>
         </div>
 
         {selectedClip && (
@@ -126,12 +196,12 @@ export function ShortformFreeGuideModal({
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-2">
           <a
-            href={GOOGLE_FLOW_URL}
+            href={activePlatform.url}
             target="_blank"
             rel="noreferrer"
             className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white transition hover:bg-emerald-500"
           >
-            Google Flow 열기 →
+            {activePlatform.name} 바로가기 →
           </a>
           <button
             type="button"
@@ -192,7 +262,7 @@ export function ShortformVideoPausedModal({
             onClick={onOpenFreeGuide}
             className="w-full rounded-lg bg-emerald-500 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-400"
           >
-            Google Flow 무료 제작 가이드 보기
+            무료 숏폼 제작 가이드 ({FREE_VIDEO_PLATFORMS.length}종) 보기
           </button>
           <button
             type="button"
