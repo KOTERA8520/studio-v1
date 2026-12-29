@@ -32,7 +32,15 @@ export const PROMPT_TIER_SPECS: Record<ModelTier, PromptTierSpec> = {
   },
 };
 
-export const FREE_GUIDE_ROWS = [
+export interface FreePlatformTableRow {
+  model: string;
+  spec: string;
+  cost: string;
+  dailyLimit: string;
+  note: string;
+}
+
+export const FREE_GUIDE_ROWS: FreePlatformTableRow[] = [
   {
     model: 'Omni 1.2 Flash',
     spec: '360p · 10초',
@@ -68,21 +76,22 @@ export const FREE_GUIDE_ROWS = [
     dailyLimit: '무료 활용 가능',
     note: '소스 컷 보정용',
   },
-] as const;
+];
 
 export const FREE_PLATFORM_DISCLAIMER =
-  '엔스튜디오는 프롬프트·캐릭터 등록·큐레이션·배분 이용료 체계이며, 아래 외부 플랫폼의 무료 한도·워터마크·상용화 정책은 각 사 사정에 따라 수시 변경될 수 있습니다.';
+  '엔스튜디오는 프롬프트·캐릭터 등록·큐레이션·배분 이용료 체계이며, 외부 크레딧 단가·프로모션·워터마크·상용화 정책은 지역·계정·시점에 따라 수시 변동될 수 있습니다.';
 
 export interface FreeVideoPlatformSpec {
   id: string;
   name: string;
   badge: string;
+  variableBadge?: string;
   url: string;
   dailyLimit: string;
   models: string;
+  tableRows: FreePlatformTableRow[];
   steps: string[];
   caution: string;
-  showGoogleFlowTable?: boolean;
 }
 
 /**
@@ -97,6 +106,7 @@ export const FREE_VIDEO_PLATFORMS: FreeVideoPlatformSpec[] = [
     url: GOOGLE_FLOW_URL,
     dailyLimit: '매일 50크레딧 (첫 생성 시점 기준 24시간 뒤 재충전 · 이월 불가)',
     models: 'Omni 1.2 Flash(360p/720p), Veo 3.1 Lite(720p 8초), 이미지 Nano Banana(0크레딧)',
+    tableRows: FREE_GUIDE_ROWS,
     steps: [
       '캐릭터 레지스트리 4종 통합 시트(얼굴 정면 우선)를 참조 이미지로 등록합니다.',
       '클립 #1~#5를 순차 생성(총 50크레딧 소진)하고, #6은 익일 갱신분으로 제작합니다.',
@@ -104,37 +114,107 @@ export const FREE_VIDEO_PLATFORMS: FreeVideoPlatformSpec[] = [
       '생성된 클립을 CapCut 등 무료 편집기에서 전환 효과와 함께 병합 완성합니다.',
     ],
     caution: '한국 계정 무료 생성 시 가시 워터마크 및 비가시 SynthID가 적용될 수 있습니다.',
-    showGoogleFlowTable: true,
   },
   {
     id: 'dreamina',
     name: 'Dreamina',
     badge: 'Seedance · CapCut 연계',
+    variableBadge: '계정·지역별 변동',
     url: 'https://dreamina.capcut.com/ai-tool/home',
-    dailyLimit: '일일 무료 크레딧 제공 (미국 기준 일 120크레딧, 지역·계정별 상이 — 로그인 후 잔액 확인)',
-    models: 'Seedance 2.0 (영상: Mini / Fast / Pro) · Seedream 5.0 Lite (이미지)',
-    steps: [
-      '캐릭터 레지스트리 이미지를 시작 프레임(Image-to-Video)으로 업로드합니다.',
-      '엔스튜디오 프롬프트를 1컷씩 입력해 짧은 모션 클립을 테스트합니다. (Mini/Fast 위주로 크레딧 절약)',
-      'Seedream 5.0 Lite로 부족한 소스 컷을 보정합니다.',
-      '생성 클립을 다운로드해 CapCut에서 컷 연결·자막·음악으로 마감합니다.',
+    dailyLimit: '일일 무료 크레딧 제공 (미국 기준 일 120크레딧 · 지역/계정별 상이)',
+    models: 'Seedance 2.0 (Mini / Fast / 기본), Seedance 2.5 / 2.6, Seedream (이미지)',
+    tableRows: [
+      {
+        model: 'Seedance 2.0 Mini',
+        spec: '720p · 5초',
+        cost: '25크레딧 (초당 5)',
+        dailyLimit: '무료 120크레딧/일 (미국 기준)',
+        note: '저비용 테스트용',
+      },
+      {
+        model: 'Seedance 2.0 Fast',
+        spec: '720p · 5초',
+        cost: '40크레딧 (초당 8)',
+        dailyLimit: '무료 120크레딧/일 (미국 기준)',
+        note: '빠른 모션 확인용',
+      },
+      {
+        model: 'Seedance 2.0',
+        spec: '720p · 5초',
+        cost: '85크레딧 (초당 17)',
+        dailyLimit: '무료 120크레딧/일 (미국 기준)',
+        note: '기본 품질 기준',
+      },
+      {
+        model: 'Seedance 2.5 / 2.6',
+        spec: '720p · 5초 / 10초',
+        cost: '185 / 370크레딧',
+        dailyLimit: '유료 플랜 중심 (Basic 1,575/월~)',
+        note: '480p·1080p 별도 과금',
+      },
+      {
+        model: 'Seedream (이미지)',
+        spec: 'UI 표기 기준',
+        cost: 'UI 표기 기준',
+        dailyLimit: '소스 컷 보정용',
+        note: 'CapCut 연계 편집 적합',
+      },
     ],
-    caution: '무료 다운로드는 워터마크 포함 및 상용 이용 제한이 있을 수 있으므로, 최종 공개·수익화 전 약관을 확인하세요.',
+    steps: [
+      '캐릭터 레지스트리 4종 시트(얼굴 정면 우선) 중 기준 컷을 Image-to-Video 참조로 첨부합니다.',
+      'Mini / Fast 위주로 1~2컷 모션·구도를 먼저 확인해 불량 컷 소모를 최소화합니다.',
+      'Seedance 2.0 / 2.5·2.6 또는 Seedream으로 부족한 본 컷을 생성·보완합니다.',
+      '무료 다운로드 클립(워터마크 포함 가능)을 CapCut에서 컷 연결·자막·오디오로 마감합니다.',
+    ],
+    caution:
+      '무료 크레딧은 당일 소멸(이월 불가)되며, 지역·계정에 따라 Seedance 상위 모델 제한 및 워터마크·상용 이용 제한이 적용될 수 있습니다.',
   },
   {
     id: 'pixverse',
     name: 'PixVerse',
     badge: '스토리보드·전환 대안',
+    variableBadge: '계정·지역별 변동',
     url: 'https://app.pixverse.ai/',
-    dailyLimit: '가입 60크레딧 + 매일 30크레딧 (UTC 00:00 리셋)',
-    models: 'PixVerse V6 (기본 T2V/I2V·전환) · C1 (스토리보드·액션·애니풍)',
-    steps: [
-      '캐릭터 참조 이미지를 업로드한 뒤 V6 또는 C1 모드를 선택합니다.',
-      '시작-끝 프레임 전환(Transition) 기능으로 컷 간 연결감을 확보합니다.',
-      '무료 한도 내 540p 기준으로 모션·구도를 먼저 검증합니다.',
-      '완성 클립을 무료 편집기에서 병합·후보정합니다.',
+    dailyLimit: '무료 티어 제공 (일 리셋 UI 표기 기준 · 유료 플랜 일 60 + 월 6,000~30,000)',
+    models: 'PixVerse V6 / C1, 외부 연동 (Seedance 2.5 등), 이미지 생성 (플랜별)',
+    tableRows: [
+      {
+        model: 'PixVerse V6 / C1',
+        spec: '360p~540p(무료) · 최대 15초',
+        cost: 'UI 표기 기준',
+        dailyLimit: '무료 티어 제공 (일 리셋 UI 표기 기준)',
+        note: '스토리보드·전환 강점',
+      },
+      {
+        model: '외부 연동 (Seedance 2.5 등)',
+        spec: '480p / 720p / 1080p · 5초',
+        cost: '54 / 122 / 299크레딧',
+        dailyLimit: '유료 플랜 / 크레딧 팩 기준',
+        note: '구독 티어별 할인 상이',
+      },
+      {
+        model: 'Pro / Premium / Ultra',
+        spec: '최대 4K (상위 플랜)',
+        cost: 'UI 표기 기준',
+        dailyLimit: '일 60 + 월 6,000~30,000',
+        note: 'Off-Peak 할인·워터마크 해제',
+      },
+      {
+        model: '이미지 생성 (플랜별)',
+        spec: 'UI 표기 기준',
+        cost: 'UI 표기 기준',
+        dailyLimit: 'Relax / 무제한 항목 존재',
+        note: '컷 시트·배경 보조용',
+      },
     ],
-    caution: '무료 출력은 540p 상한·워터마크가 포함되며, 상용 이용 제한 조건 확인이 필요합니다.',
+    steps: [
+      '캐릭터 레지스트리 통합 시트를 업로드하고 V6 / C1 또는 전환 모드를 선택합니다.',
+      '시작-끝 프레임 연결성 위주로 숏폼 1~3컷 전환 장면을 먼저 검증합니다.',
+      '테스트는 저해상도·오프피크를 활용하고, 최종 공개 전 상용 라이선스·워터마크를 확인합니다.',
+      '완성 클립을 외부 편집기에서 오디오·자막 싱크 후 6컷 숏폼으로 마감합니다.',
+    ],
+    caution:
+      '무료 출력은 해상도 상한 및 워터마크가 붙을 수 있으며, UI에 노출되는 실시간 크레딧 견적을 최우선으로 확인하세요.',
   },
 ];
 
