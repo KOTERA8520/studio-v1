@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelTier } from '@/types/studio';
 import {
-  GOOGLE_FLOW_URL,
+  FREE_VIDEO_PLATFORMS,
   MIN_REQUIRED_WEBTOON_CUTS,
   PROMPT_TIER_SPECS,
   SHORTFORM_CLIP_COUNT,
@@ -98,8 +98,28 @@ export function ShortformStudioPanel({
   const [copyrightChoice, setCopyrightChoice] = useState<'UNSELECTED' | 'YES' | 'NO'>('UNSELECTED');
 
   const [freeGuideOpen, setFreeGuideOpen] = useState(false);
+  const [freeGuideInitialId, setFreeGuideInitialId] = useState<string>(FREE_VIDEO_PLATFORMS[0].id);
   const [videoPausedOpen, setVideoPausedOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+
+  // 스크롤 드롭다운 메뉴 상태 (숏폼 무료제작 방법 / 무료제작 사이트 바로가기)
+  const [guideMenuOpen, setGuideMenuOpen] = useState(false);
+  const [siteMenuOpen, setSiteMenuOpen] = useState(false);
+  const guideMenuRef = useRef<HTMLDivElement | null>(null);
+  const siteMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (guideMenuRef.current && !guideMenuRef.current.contains(e.target as Node)) {
+        setGuideMenuOpen(false);
+      }
+      if (siteMenuRef.current && !siteMenuRef.current.contains(e.target as Node)) {
+        setSiteMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   const isWebtoonComplete = bundle.completedCutCount >= MIN_REQUIRED_WEBTOON_CUTS;
   const canGeneratePrompts = isWebtoonComplete && !isGeneratingPrompts;
@@ -138,12 +158,18 @@ export function ShortformStudioPanel({
     [clips, selectedClipNum],
   );
 
+  const openFreeGuideFor = (platformId: string) => {
+    setFreeGuideInitialId(platformId);
+    setGuideMenuOpen(false);
+    setFreeGuideOpen(true);
+  };
+
   const handleCopyText = async (key: string, text: string, label: string) => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      onNotice?.(`${label} 복사 완료! Google Flow에 그대로 붙여넣으세요.`);
+      onNotice?.(`${label} 복사 완료! 무료 제작 사이트에 그대로 붙여넣으세요.`);
       window.setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1600);
     } catch {
       onNotice?.('클립보드 복사에 실패했습니다. 텍스트를 선택해 복사해 주세요.');
@@ -169,7 +195,7 @@ export function ShortformStudioPanel({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    onNotice?.(`[${charName} · ${sheetLabel}] 참조 이미지를 저장했습니다. Google Flow에 함께 등록하세요.`);
+    onNotice?.(`[${charName} · ${sheetLabel}] 참조 이미지를 저장했습니다.`);
   };
 
   const handleConfirmChapterPrompts = () => {
@@ -276,7 +302,7 @@ export function ShortformStudioPanel({
       setSelectedClipNum(json.clips[0]?.clipNumber || 1);
       saveShortformPrompts(projectTitle, chapterNumber, json.clips);
       onSaveChapterPrompts?.(chapterNumber, json.clips, false);
-      const okMsg = `✓ 제${chapterNumber}장 Google Flow 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감) — 확인 후 [프롬프트 확정]을 눌러 주세요.`;
+      const okMsg = `✓ 제${chapterNumber}장 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감) — 확인 후 [프롬프트 확정]을 눌러 주세요.`;
       setStatusMessage(okMsg);
       onNotice?.(okMsg);
     } catch (err) {
@@ -376,13 +402,38 @@ export function ShortformStudioPanel({
           >
             {loadingBundle ? '불러오는 중...' : '2단계 15컷 새로고침'}
           </button>
-          <button
-            type="button"
-            onClick={() => setFreeGuideOpen(true)}
-            className="rounded-lg border border-emerald-500/70 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-900"
-          >
-            🎁 Google Flow 무료 제작법
-          </button>
+
+          {/* 숏폼 무료제작 방법 드롭다운 (스크롤 선택) */}
+          <div ref={guideMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setGuideMenuOpen((p) => !p);
+                setSiteMenuOpen(false);
+              }}
+              className="rounded-lg border border-emerald-500/70 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-900"
+            >
+              🎁 숏폼 무료제작 방법 ▾
+            </button>
+            {guideMenuOpen && (
+              <div className="absolute right-0 z-40 mt-1 max-h-60 w-56 overflow-y-auto rounded-xl border border-emerald-500/60 bg-slate-950 p-1 shadow-2xl">
+                {FREE_VIDEO_PLATFORMS.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => openFreeGuideFor(p.id)}
+                    className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition hover:bg-emerald-950/80"
+                  >
+                    <span className="text-[11px] font-extrabold text-white">
+                      {idx + 1}. {p.name}
+                    </span>
+                    <span className="text-[10px] text-emerald-300">{p.badge}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             disabled={!canGeneratePrompts}
@@ -489,20 +540,45 @@ export function ShortformStudioPanel({
           </div>
         )}
 
-        {/* 캐릭터 레지스트리 참조 파일 (4컷 → 1장 통합 시트 저장 & 복사 지원) */}
+        {/* 캐릭터 레지스트리 참조 파일 + 무료제작 사이트 바로가기 드롭다운 */}
         <div className="border-t border-slate-800 pt-2.5">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="font-bold text-indigo-300">
               👤 캐릭터 레지스트리 참조 파일 ({bundle.characters.length}명) — [📦 4종 1장 저장]으로 인물당 1장씩만 올리세요!
             </span>
-            <a
-              href={GOOGLE_FLOW_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded border border-emerald-600/70 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-900"
-            >
-              Google Flow 바로가기 ↗
-            </a>
+
+            {/* 무료제작 사이트 바로가기 드롭다운 (스크롤 선택) */}
+            <div ref={siteMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setSiteMenuOpen((p) => !p);
+                  setGuideMenuOpen(false);
+                }}
+                className="rounded border border-emerald-600/70 bg-emerald-950/70 px-2.5 py-1 text-[10px] font-extrabold text-emerald-200 hover:bg-emerald-900"
+              >
+                ↗ 무료제작 사이트 바로가기 ▾
+              </button>
+              {siteMenuOpen && (
+                <div className="absolute right-0 z-40 mt-1 max-h-60 w-56 overflow-y-auto rounded-xl border border-emerald-500/60 bg-slate-950 p-1 shadow-2xl">
+                  {FREE_VIDEO_PLATFORMS.map((p, idx) => (
+                    <a
+                      key={p.id}
+                      href={p.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => setSiteMenuOpen(false)}
+                      className="flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition hover:bg-emerald-950/80"
+                    >
+                      <span className="text-[11px] font-extrabold text-white">
+                        {idx + 1}. {p.name} ↗
+                      </span>
+                      <span className="text-[10px] text-emerald-300">{p.badge}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {bundle.characters.length === 0 ? (
@@ -550,7 +626,7 @@ export function ShortformStudioPanel({
                               );
                               const msg =
                                 res === 'COPIED'
-                                  ? `[${ch.name}] 4종 통합 시트 복사 완료! Google Flow에 Ctrl+V로 붙여넣으세요.`
+                                  ? `[${ch.name}] 4종 통합 시트 복사 완료! Ctrl+V로 붙여넣으세요.`
                                   : `[${ch.name}] 브라우저 보안 정책으로 파일로 저장되었습니다.`;
                               setStatusMessage(msg);
                               onNotice?.(msg);
@@ -666,7 +742,7 @@ export function ShortformStudioPanel({
             <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-center">
               <div className="text-3xl">🎬</div>
               <p className="max-w-md text-xs leading-relaxed text-slate-300">
-                완성된 웹툰 <strong>15컷</strong>과 <strong>웹소설 전문 · 세계관 · 캐릭터 · 시나리오 5컷</strong>을 모두 참조해 Google Flow 전용 10초 클립 프롬프트 6개를 한 번에 만듭니다.
+                완성된 웹툰 <strong>15컷</strong>과 <strong>웹소설 전문 · 세계관 · 캐릭터 · 시나리오 5컷</strong>을 모두 참조해 10초 클립 프롬프트 6개를 한 번에 만듭니다.
               </p>
               <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-[11px] text-slate-400">
                 현재 잔액: <strong className="text-emerald-300">{balanceEns.toLocaleString()}엔스</strong> ·
@@ -698,7 +774,7 @@ export function ShortformStudioPanel({
                     클립 #{selectedClip.clipNumber} ({selectedClip.timeRange}) · {selectedClip.title}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    Google Flow 첨부 권장 캐릭터:{' '}
+                    첨부 권장 캐릭터:{' '}
                     <span className="font-semibold text-amber-200">
                       {selectedClip.refCharacterNames.join(', ') || '위 레지스트리 참고'}
                     </span>
@@ -718,7 +794,7 @@ export function ShortformStudioPanel({
                   >
                     {copiedKey === `EN-${selectedClip.clipNumber}`
                       ? '✓ 영문 복사됨!'
-                      : '📋 Google Flow용 영문 복사'}
+                      : '📋 영문 프롬프트 복사'}
                   </button>
                   <button
                     type="button"
@@ -733,7 +809,7 @@ export function ShortformStudioPanel({
 
               <div className="space-y-1">
                 <div className="text-[11px] font-bold text-emerald-300">
-                  Google Flow 붙여넣기용 영문 프롬프트 (Omni 1.2 Flash · 10초)
+                  무료 영상 사이트 붙여넣기용 영문 프롬프트 (Google Flow · Dreamina · PixVerse 공용)
                 </div>
                 <textarea
                   rows={5}
@@ -830,7 +906,7 @@ export function ShortformStudioPanel({
         </div>
       </div>
 
-      {/* ④ 외부 동영상(숏폼) 저작권 책임 확인 (1영역과 동일 방식) */}
+      {/* ④ 외부 동영상(숏폼) 저작권 책임 확인 */}
       <div className="space-y-2 rounded-lg border border-amber-800/60 bg-slate-950 p-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-bold text-amber-300">
@@ -888,6 +964,7 @@ export function ShortformStudioPanel({
 
       <ShortformFreeGuideModal
         isOpen={freeGuideOpen}
+        initialPlatformId={freeGuideInitialId}
         selectedClip={selectedClip}
         onClose={() => setFreeGuideOpen(false)}
       />
@@ -895,10 +972,7 @@ export function ShortformStudioPanel({
       <ShortformVideoPausedModal
         isOpen={videoPausedOpen}
         onClose={() => setVideoPausedOpen(false)}
-        onOpenFreeGuide={() => {
-          setVideoPausedOpen(false);
-          setFreeGuideOpen(true);
-        }}
+        onOpenFreeGuide={() => openFreeGuideFor(FREE_VIDEO_PLATFORMS[0].id)}
       />
 
       <ShortformPublishModal
