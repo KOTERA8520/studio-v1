@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react';
 import {
-  FREE_GUIDE_ROWS,
   FREE_PLATFORM_DISCLAIMER,
   FREE_VIDEO_PLATFORMS,
   VIDEO_DIRECT_PAUSED_NOTICE,
@@ -55,10 +54,12 @@ export function ShortformFreeGuideModal({
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
     >
+      {/* flex-col 대신 space-y + overflow-y-auto로 변경해 탭 찌그러짐 원천 차단 */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col gap-3.5 overflow-y-auto rounded-xl border border-emerald-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+        className="max-h-[92vh] w-full max-w-3xl space-y-3.5 overflow-y-auto rounded-xl border border-emerald-500/70 bg-slate-900 p-5 text-slate-100 shadow-2xl"
       >
+        {/* 헤더 */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
           <div>
             <h3 className="text-base font-extrabold text-emerald-300">
@@ -71,19 +72,19 @@ export function ShortformFreeGuideModal({
           <button
             type="button"
             onClick={onClose}
-            className="text-sm font-bold text-slate-400 hover:text-white"
+            className="shrink-0 text-sm font-bold text-slate-400 hover:text-white"
           >
             ✕
           </button>
         </div>
 
-        {/* 고정 안내 문구 (필수) */}
+        {/* 고정 면책 안내 문구 */}
         <div className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
           ※ {FREE_PLATFORM_DISCLAIMER}
         </div>
 
-        {/* 플랫폼 선택 탭 (배열 확장 자동 반영) */}
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        {/* 플랫폼 선택 탭 (찌그러짐 방지: shrink-0 + whitespace-nowrap + flex-wrap) */}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 pt-0.5">
           {FREE_VIDEO_PLATFORMS.map((p, idx) => {
             const active = p.id === activePlatform.id;
             return (
@@ -91,10 +92,10 @@ export function ShortformFreeGuideModal({
                 key={p.id}
                 type="button"
                 onClick={() => setActivePlatformId(p.id)}
-                className={`shrink-0 rounded-lg border px-3 py-2 text-xs font-extrabold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-lg border px-4 py-2 text-xs font-extrabold transition ${
                   active
-                    ? 'border-emerald-400 bg-emerald-600/25 text-emerald-200 shadow'
-                    : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                    ? 'border-emerald-400 bg-emerald-600/25 text-emerald-100 shadow ring-1 ring-emerald-400/50'
+                    : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 hover:text-white'
                 }`}
               >
                 {idx + 1}. {p.name}
@@ -103,17 +104,22 @@ export function ShortformFreeGuideModal({
           })}
         </div>
 
-        {/* 선택된 플랫폼 상세 */}
+        {/* 선택된 플랫폼 상세 카드 */}
         <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-extrabold text-white">
+                <span className="text-base font-extrabold text-white">
                   {activePlatform.name}
                 </span>
                 <span className="rounded border border-emerald-600/60 bg-emerald-950/70 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
                   {activePlatform.badge}
                 </span>
+                {activePlatform.variableBadge && (
+                  <span className="rounded border border-amber-500/70 bg-amber-950/70 px-2 py-0.5 text-[10px] font-extrabold text-amber-200">
+                    {activePlatform.variableBadge}
+                  </span>
+                )}
               </div>
               <div className="mt-1 text-[11px] text-amber-200">
                 무료 한도: {activePlatform.dailyLimit}
@@ -123,7 +129,7 @@ export function ShortformFreeGuideModal({
               href={activePlatform.url}
               target="_blank"
               rel="noreferrer"
-              className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400"
+              className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-500 px-3.5 py-2 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400"
             >
               {activePlatform.name} 열기 ↗
             </a>
@@ -133,35 +139,37 @@ export function ShortformFreeGuideModal({
             <strong className="text-cyan-300">핵심 모델:</strong> {activePlatform.models}
           </div>
 
-          {activePlatform.showGoogleFlowTable && (
-            <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
-              <table className="w-full text-left text-[11px]">
-                <thead className="border-b border-slate-800 bg-slate-900 text-slate-300">
-                  <tr>
-                    <th className="px-3 py-2">모델</th>
-                    <th className="px-3 py-2">해상도 · 길이</th>
-                    <th className="px-3 py-2">소모 크레딧</th>
-                    <th className="px-3 py-2">일일 무료 한도</th>
-                    <th className="px-3 py-2">비고</th>
+          {/* 3종 통일 5열 표 (모델 | 해상도·길이 | 소모 크레딧 | 일일/월간 한도 | 비고) */}
+          <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/50">
+            <table className="w-full text-left text-[11px]">
+              <thead className="border-b border-slate-800 bg-slate-900 text-slate-300">
+                <tr>
+                  <th className="whitespace-nowrap px-3 py-2">모델</th>
+                  <th className="whitespace-nowrap px-3 py-2">해상도 · 길이</th>
+                  <th className="whitespace-nowrap px-3 py-2">소모 크레딧</th>
+                  <th className="whitespace-nowrap px-3 py-2">일일 무료 한도</th>
+                  <th className="whitespace-nowrap px-3 py-2">비고</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800 text-slate-200">
+                {activePlatform.tableRows.map((row, idx) => (
+                  <tr key={idx} className="hover:bg-slate-800/40">
+                    <td className="whitespace-nowrap px-3 py-2 font-bold text-white">
+                      {row.model}
+                    </td>
+                    <td className="px-3 py-2">{row.spec}</td>
+                    <td className="px-3 py-2 font-semibold text-amber-200">{row.cost}</td>
+                    <td className="px-3 py-2 font-bold text-emerald-300">{row.dailyLimit}</td>
+                    <td className="px-3 py-2 text-slate-300">{row.note}</td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800 text-slate-200">
-                  {FREE_GUIDE_ROWS.map((row, idx) => (
-                    <tr key={idx}>
-                      <td className="px-3 py-2 font-semibold text-white">{row.model}</td>
-                      <td className="px-3 py-2">{row.spec}</td>
-                      <td className="px-3 py-2 text-amber-200">{row.cost}</td>
-                      <td className="px-3 py-2 font-bold text-emerald-300">{row.dailyLimit}</td>
-                      <td className="px-3 py-2 text-slate-400">{row.note}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
 
+          {/* 실전 4단계 */}
           <div className="space-y-1.5 rounded-lg border border-cyan-800/60 bg-cyan-950/25 p-3 text-[11px] leading-relaxed text-cyan-100">
-            <div className="font-bold text-cyan-300">📌 실전 4단계</div>
+            <div className="font-bold text-cyan-300">📌 실전 제작 4단계 ({activePlatform.name})</div>
             <ol className="list-decimal space-y-1 pl-4">
               {activePlatform.steps.map((step, idx) => (
                 <li key={idx}>{step}</li>
@@ -169,11 +177,13 @@ export function ShortformFreeGuideModal({
             </ol>
           </div>
 
+          {/* 유의사항 */}
           <div className="rounded-lg border border-rose-500/40 bg-rose-950/25 px-3 py-2 text-[11px] leading-relaxed text-rose-100">
-            <strong className="text-rose-300">⚠️ 유의사항:</strong> {activePlatform.caution}
+            <strong className="text-rose-300">⚠️ 주의사항:</strong> {activePlatform.caution}
           </div>
         </div>
 
+        {/* 현재 선택 프롬프트 복사 영역 */}
         {selectedClip && (
           <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
             <div className="flex items-center justify-between gap-2">
@@ -194,6 +204,7 @@ export function ShortformFreeGuideModal({
           </div>
         )}
 
+        {/* 하단 액션 */}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800 pt-2">
           <a
             href={activePlatform.url}
