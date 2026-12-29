@@ -70,8 +70,76 @@ export const FREE_GUIDE_ROWS = [
   },
 ] as const;
 
+export const FREE_PLATFORM_DISCLAIMER =
+  '엔스튜디오는 프롬프트·캐릭터 등록·큐레이션·배분 이용료 체계이며, 아래 외부 플랫폼의 무료 한도·워터마크·상용화 정책은 각 사 사정에 따라 수시 변경될 수 있습니다.';
+
+export interface FreeVideoPlatformSpec {
+  id: string;
+  name: string;
+  badge: string;
+  url: string;
+  dailyLimit: string;
+  models: string;
+  steps: string[];
+  caution: string;
+  showGoogleFlowTable?: boolean;
+}
+
+/**
+ * 무료 숏폼 제작 외부 플랫폼 목록 (위에서 아래 순서대로 드롭다운·탭 자동 노출)
+ * 향후 신규 서비스 추가 시 이 배열에 1개 항목만 추가하면 전 화면에 자동 반영됩니다.
+ */
+export const FREE_VIDEO_PLATFORMS: FreeVideoPlatformSpec[] = [
+  {
+    id: 'google_flow',
+    name: 'Google Flow',
+    badge: '기본 추천 · 일 50크레딧',
+    url: GOOGLE_FLOW_URL,
+    dailyLimit: '매일 50크레딧 (첫 생성 시점 기준 24시간 뒤 재충전 · 이월 불가)',
+    models: 'Omni 1.2 Flash(360p/720p), Veo 3.1 Lite(720p 8초), 이미지 Nano Banana(0크레딧)',
+    steps: [
+      '캐릭터 레지스트리 4종 통합 시트(얼굴 정면 우선)를 참조 이미지로 등록합니다.',
+      '클립 #1~#5를 순차 생성(총 50크레딧 소진)하고, #6은 익일 갱신분으로 제작합니다.',
+      '피크타임(한국 시간 23:00~02:00)을 피해 생성하면 무료 제한을 줄일 수 있습니다.',
+      '생성된 클립을 CapCut 등 무료 편집기에서 전환 효과와 함께 병합 완성합니다.',
+    ],
+    caution: '한국 계정 무료 생성 시 가시 워터마크 및 비가시 SynthID가 적용될 수 있습니다.',
+    showGoogleFlowTable: true,
+  },
+  {
+    id: 'dreamina',
+    name: 'Dreamina',
+    badge: 'Seedance · CapCut 연계',
+    url: 'https://dreamina.capcut.com/ai-tool/home',
+    dailyLimit: '일일 무료 크레딧 제공 (미국 기준 일 120크레딧, 지역·계정별 상이 — 로그인 후 잔액 확인)',
+    models: 'Seedance 2.0 (영상: Mini / Fast / Pro) · Seedream 5.0 Lite (이미지)',
+    steps: [
+      '캐릭터 레지스트리 이미지를 시작 프레임(Image-to-Video)으로 업로드합니다.',
+      '엔스튜디오 프롬프트를 1컷씩 입력해 짧은 모션 클립을 테스트합니다. (Mini/Fast 위주로 크레딧 절약)',
+      'Seedream 5.0 Lite로 부족한 소스 컷을 보정합니다.',
+      '생성 클립을 다운로드해 CapCut에서 컷 연결·자막·음악으로 마감합니다.',
+    ],
+    caution: '무료 다운로드는 워터마크 포함 및 상용 이용 제한이 있을 수 있으므로, 최종 공개·수익화 전 약관을 확인하세요.',
+  },
+  {
+    id: 'pixverse',
+    name: 'PixVerse',
+    badge: '스토리보드·전환 대안',
+    url: 'https://app.pixverse.ai/',
+    dailyLimit: '가입 60크레딧 + 매일 30크레딧 (UTC 00:00 리셋)',
+    models: 'PixVerse V6 (기본 T2V/I2V·전환) · C1 (스토리보드·액션·애니풍)',
+    steps: [
+      '캐릭터 참조 이미지를 업로드한 뒤 V6 또는 C1 모드를 선택합니다.',
+      '시작-끝 프레임 전환(Transition) 기능으로 컷 간 연결감을 확보합니다.',
+      '무료 한도 내 540p 기준으로 모션·구도를 먼저 검증합니다.',
+      '완성 클립을 무료 편집기에서 병합·후보정합니다.',
+    ],
+    caution: '무료 출력은 540p 상한·워터마크가 포함되며, 상용 이용 제한 조건 확인이 필요합니다.',
+  },
+];
+
 export const VIDEO_DIRECT_PAUSED_NOTICE =
-  '동영상 직접 API 생성 기능은 원가 절감을 위해 현재 보류 중입니다. 엔스는 차감되지 않았으니(0원), 생성된 6클립 프롬프트와 캐릭터 시트를 활용해 Google Flow에서 무료로 제작해 보시기 바랍니다.';
+  '동영상 직접 API 생성 기능은 원가 절감을 위해 현재 보류 중입니다. 엔스는 차감되지 않았으니(0원), 생성된 6클립 프롬프트와 캐릭터 시트를 활용해 외부 무료 제작 사이트에서 무료로 제작해 보시기 바랍니다.';
 
 export interface WebtoonCutFrame {
   cutIndex: number;
@@ -276,7 +344,6 @@ export async function loadStage2Bundle(
     // ignore
   }
 
-  // 로컬에 해당 장 데이터가 없으면 계정 클라우드 금고에서 읽기 전용 조회
   if (!ws || !Array.isArray(ws.scenarios) || ws.scenarios.length === 0) {
     try {
       const res = await fetch(
@@ -351,7 +418,6 @@ export async function loadStage2Bundle(
     });
   }
 
-  // 캐릭터 레지스트리(4종 시트) 읽기 전용 로드
   let rawChars: StoredCharLike[] = [];
   let charSnaps: Record<string, Record<string, string>> = {};
   try {
