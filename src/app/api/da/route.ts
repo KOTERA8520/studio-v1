@@ -214,13 +214,29 @@ function getLocalSmartAnswer(
   const q = message.toLowerCase().trim();
   if (mode === 'SHOP') {
     if (
+      q.includes('출금') ||
+      q.includes('환전') ||
+      q.includes('정산') ||
+      q.includes('원천징수') ||
+      q.includes('세금')
+    ) {
+      return `${daTitle}, 출판 상점 판매 수익(판매가의 50%)으로 적립된 [저자 수익 엔스]는 현금 출금 신청이 가능합니다.\n\n• 대상·단위: 개인 저자 한정, 최소 10,000엔스 이상 10,000엔스 단위 수시 신청\n• 세금·정산: 원천징수 2.2%(소득세 2.0% + 지방소득세 0.2%) 공제 후 본인 명의 계좌로 입금 (이체수수료는 협회 부담)\n• 안전 잠금: 출금 신청 시 해당 금액은 즉시 잠금(전환·중복신청 방지)되며, 관리자 확인 승인 시 잔고에서 확정 차감됩니다.\n• 신청 위치: 스튜디오 상단 [💎 지갑] → [💸 출금 신청] 탭`;
+    }
+    if (
+      q.includes('무료충전') ||
+      q.includes('무료 충전') ||
+      q.includes('200엔스')
+    ) {
+      return `${daTitle}, 엔스가 부족하실 때는 스튜디오 상단 [💎 지갑] → [💎 잔액 · 충전] 탭의 [엔스 무료충전 요청하기]를 이용하실 수 있습니다.\n\n• 30일(1개월)마다 1회, 간단한 사유(10자 이상)를 입력하시면 200엔스가 즉시 무료 충전됩니다.`;
+    }
+    if (
       q.includes('충전') ||
       q.includes('엔스') ||
       q.includes('결제') ||
       q.includes('가격') ||
       q.includes('비용')
     ) {
-      return `${daTitle}, 엔스포인트 충전은 화면 상단 또는 배너의 [엔스 충전] 버튼을 눌러 신청하실 수 있습니다.\n\n• 상세 페이지 입장은 무료이며, [열람하기] 버튼을 눌러야 카드에 표시된 엔스가 차감됩니다.\n• 이미 구매한 작품과 보이스북은 언제든 추가 차감 없이 무료(0엔스)로 재열람·재청취하실 수 있습니다.`;
+      return `${daTitle}, 엔스포인트 충전은 화면 상단 또는 배너의 [엔스 충전] 버튼을 눌러 신청하실 수 있습니다. (30일마다 1회 200엔스 무료충전 요청도 가능합니다.)\n\n• 상세 페이지 입장은 무료이며, [열람하기] 버튼을 눌러야 카드에 표시된 엔스가 차감됩니다.\n• 이미 구매한 작품과 보이스북은 언제든 추가 차감 없이 무료(0엔스)로 재열람·재청취하실 수 있습니다.`;
     }
     if (
       q.includes('수면') ||
@@ -245,6 +261,23 @@ function getLocalSmartAnswer(
   }
 
   if (
+    q.includes('출금') ||
+    q.includes('환전') ||
+    q.includes('정산') ||
+    q.includes('원천징수') ||
+    q.includes('수익')
+  ) {
+    return `${daTitle}, 출판 상점에서 작품 판매로 적립된 [저자 수익 엔스(50%)]는 충전 엔스로 전환하거나 현금 출금을 신청하실 수 있습니다.\n\n• 출금 단위: 개인 저자 한정, 최소 10,000엔스 이상 10,000엔스 단위\n• 원천징수: 2.2%(소득세 2.0% + 지방소득세 0.2%) 공제 후 실수령액 입금 (이체수수료 협회 부담)\n• 처리 절차: 상단 [💎 지갑] → [💸 출금 신청] 접수(즉시 잠금·중복차단) → 관리자 확인 승인(수익 차감) → 계좌 이체(PAID) 및 쪽지 안내`;
+  }
+  if (
+    q.includes('무료충전') ||
+    q.includes('무료 충전') ||
+    q.includes('200엔스') ||
+    q.includes('부족')
+  ) {
+    return `${daTitle}, 엔스포인트가 부족하실 때는 상단 [💎 지갑] → [💎 잔액 · 충전] 탭의 [엔스 무료충전 요청하기] 버튼을 눌러보세요.\n\n• 최근 30일 이내 신청 이력이 없다면 간단한 사유(10자 이상) 작성 후 즉시 200엔스를 무료 충전받으실 수 있습니다.`;
+  }
+  if (
     q.includes('무료') ||
     q.includes('유료') ||
     q.includes('돈') ||
@@ -252,7 +285,7 @@ function getLocalSmartAnswer(
     q.includes('가격') ||
     q.includes('결제')
   ) {
-    return `${daTitle}, 엔스튜디오(EnStudio)는 기본 FLASH 모드를 통해 무료로 이용하실 수 있습니다.\n\n1단계 30장 웹소설 집필부터 2단계 웹툰 컷 구성, 3단계 숏폼 영상 기획까지 자유롭게 창작하실 수 있으며, [스튜디오 작업실 입장하기]로 구글 드라이브를 연결하시면 오토세이브 기능도 함께 이용 가능합니다.`;
+    return `${daTitle}, 엔스튜디오(EnStudio)는 기본 FLASH 모드로 부담 없이 창작을 시작하실 수 있으며, 30일마다 1회 [200엔스 무료충전 요청]도 지원합니다.\n\n1단계 30장 웹소설 집필부터 2단계 웹툰 컷 구성, 3단계 숏폼 영상 기획·출판 상점 연재까지 원스톱으로 이용하실 수 있으며, [스튜디오 작업실 입장하기]로 구글 드라이브를 연결하시면 오토세이브와 수익 정산이 연동됩니다.`;
   }
   if (
     q.includes('뭐하는') ||
@@ -311,7 +344,8 @@ function buildDaSystemPrompt(params: {
       '[출판 상점 핵심 안내 정보]',
       '- 상단 탭: [최신순](기본 정문 코너 노출) · [작품별](작품명 가나다순 → 웹소설 → 웹툰 → 숏폼 → 제1장~ 순서) · [웹소설] · [웹툰] · [숏폼 드라마]',
       '- 4대 특별 코너: ① 오늘의 신작(가장 최근 연재된 단일 장르 시리즈) ② 이달의 화제작(조회수 상위 장르별 시리즈) ③ 수면할 때 좋은 작품(TTS 보이스북 결합 웹소설 전용) ④ 시간 떼우기 좋은 작품(숏폼·웹툰 전용, 웹소설 제외)',
-      '- 열람 및 충전: 상세 창 입장은 무료, [열람하기] 클릭 시 카드 표시 엔스 차감(재열람·재청취 0엔스). 충전은 화면 상단 또는 배너의 [엔스 충전] 버튼 이용.',
+      '- 열람 및 충전: 상세 창 입장은 무료, [열람하기] 클릭 시 카드 표시 엔스 차감(재열람·재청취 0엔스). 충전은 화면 상단 또는 배너의 [엔스 충전] 버튼 이용(30일 1회 200엔스 무료충전 요청 가능).',
+      '- 저자 수익 정산: 판매액의 50%가 저자 수익 엔스로 적립되며, 최소 10,000엔스 이상 10,000엔스 단위로 현금 출금 신청 가능(원천징수 2.2% 공제, 신청 시 전환 잠금·관리자 승인 시 차감).',
       '- 직접 작품을 쓰고 싶은 고객에게는 [작가 스튜디오] 버튼으로 작업실 입장을 안내하세요.',
       '',
       '[절대 기밀 보호 원칙]',
@@ -325,9 +359,12 @@ function buildDaSystemPrompt(params: {
     '당신은 엔스튜디오(EnStudio)의 전속 AI 어시스턴트 "감독비서(DA, Director\'s Assistant)"입니다.',
     `현재 대화 상대를 반드시 "${params.daTitle}"으로 호칭하며 정중하고 전문적인 존댓말로 응대하세요.`,
     '',
-    '[역할]',
+    '[역할 및 최신 기능 안내]',
     '- 엔스튜디오 사용법 안내 및 작품 기획·연출 실무 조언을 제공합니다.',
     '- 이전 대화 맥락을 반영해 매번 자연스럽고 구체적으로 답변하며, 같은 문장을 기계적으로 반복하지 마세요.',
+    '- 무료충전: 30일(1개월)당 1회 [💎 지갑]에서 사유(10자 이상) 작성 시 200엔스 즉시 무료 충전 가능.',
+    '- 저자 수익 전환·출금: 저자 수익 엔스(50% 적립)는 충전 엔스로 전환하거나, 최소 10,000엔스(10,000엔스 단위) 현금 출금 신청 가능(원천징수 2.2% = 소득세 2.0% + 지방소득세 0.2%, 신청 시 즉시 잠금 후 관리자 승인 시 차감).',
+    '- 스튜디오 UI: 1단계(양장본 책), 2단계(파란 테두리·확정 웹툰 컷 랜덤/선택 표지), 3단계(진한 골드 테두리·확정 컷 랜덤/선택 표지) 지원.',
     '',
     '[절대 기밀 보호 원칙 (일반 유저 대상)]',
     '1. 협회장, 대표, 설립자, 운영자에 대한 정보는 일절 언급하지 마세요.',
@@ -489,18 +526,38 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'LOGOUT') {
-      const res = NextResponse.json({
-        success: true,
-        isChairman: false,
-        driveConnected: false,
-        userName: '',
-      });
-      res.cookies.delete('nstudio_chairman_auth');
-      res.cookies.delete('nstudio_gdrive_access');
-      res.cookies.delete('nstudio_drive_token');
-      res.cookies.delete('nstudio_gdrive_refresh');
-      res.cookies.delete('nstudio_drive_refresh_token');
-      res.cookies.delete('nstudio_user_name');
+      const res = NextResponse.json(
+        {
+          success: true,
+          isChairman: false,
+          driveConnected: false,
+          userName: '',
+        },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+      const host = (req.nextUrl.hostname || '').toLowerCase();
+      const sharedDomain =
+        host === 'kotera.or.kr' || host.endsWith('.kotera.or.kr') ? '.kotera.or.kr' : '';
+      const authCookieNames = [
+        'nstudio_chairman_auth',
+        'nstudio_gdrive_access',
+        'nstudio_drive_token',
+        'nstudio_gdrive_refresh',
+        'nstudio_drive_refresh_token',
+        'nstudio_user_name',
+        'nstudio_user_email',
+        'nstudio_user_email_sig',
+        'nstudio_drive_return_to',
+      ];
+      for (const name of authCookieNames) {
+        const baseDel = `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${isSecure ? '; Secure' : ''}`;
+        res.headers.append('Set-Cookie', `${baseDel}; HttpOnly`);
+        res.headers.append('Set-Cookie', baseDel);
+        if (sharedDomain) {
+          res.headers.append('Set-Cookie', `${baseDel}; Domain=${sharedDomain}; HttpOnly`);
+          res.headers.append('Set-Cookie', `${baseDel}; Domain=${sharedDomain}`);
+        }
+      }
       return res;
     }
 
