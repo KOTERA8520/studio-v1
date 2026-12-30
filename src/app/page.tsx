@@ -7602,7 +7602,7 @@ const handleGenerateNovel = async (
         <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-amber-400/80 bg-slate-900 p-6 text-slate-100 shadow-2xl">
             <div className="text-center space-y-1">
-              <div className="text-3xl">🎁</div>
+              <div className="text-3xl">{giftPopupNotice.ens_delta > 0 ? '🎁' : '📩'}</div>
               <h3 className="text-base font-extrabold text-amber-300">
                 {giftPopupNotice.ens_delta > 0
                   ? `협회장님께서 ${giftPopupNotice.ens_delta.toLocaleString()}엔스를 선물하셨습니다!`
@@ -7634,7 +7634,7 @@ const handleGenerateNovel = async (
               }}
               className="w-full rounded-lg bg-amber-500 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 transition"
             >
-              감사히 받기 (확인)
+              {giftPopupNotice.ens_delta > 0 ? '감사히 받기 (확인)' : '확인'}
             </button>
           </div>
         </div>
