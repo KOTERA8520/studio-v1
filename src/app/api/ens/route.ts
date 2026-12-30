@@ -336,6 +336,23 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    let lockedEarnedEns = 0;
+    try {
+      const lockedRow = await db
+        .prepare(
+          `SELECT COALESCE(SUM(amount_ens), 0) AS locked_ens
+           FROM withdrawal_requests
+           WHERE email = ? AND status = 'REQUESTED'`,
+        )
+        .bind(user.email)
+        .first<{ locked_ens: number | null }>();
+      lockedEarnedEns = Math.max(0, Math.trunc(Number(lockedRow?.locked_ens || 0)));
+    } catch {
+      // withdrawal_requests 테이블 생성 전 환경 호환
+      lockedEarnedEns = 0;
+    }
+    const availableEarnedEns = Math.max(0, user.earned_ens - lockedEarnedEns);
+
     return NextResponse.json(
       {
         success: true,
@@ -344,6 +361,8 @@ export async function GET(req: NextRequest) {
         nickname: user.nickname || userSession.nickname,
         balanceEns: user.balance_ens,
         earnedEns: user.earned_ens,
+        lockedEarnedEns,
+        availableEarnedEns,
         canUseUltra: user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
         ultraMinBalance: ENS_ULTRA_MIN_BALANCE,
         chargeFormUrl: ENS_CHARGE_FORM_URL,
