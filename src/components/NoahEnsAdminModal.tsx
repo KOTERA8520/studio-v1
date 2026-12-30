@@ -20,6 +20,26 @@ interface EnsLogItem {
   created_at: string;
 }
 
+interface EarnedEnsLogItem {
+  id: number;
+  email: string;
+  delta_ens: number;
+  earned_after: number;
+  reason: string;
+  ref_type: string;
+  actor_email: string;
+  created_at: string;
+}
+
+interface FreeChargeLogItem {
+  id: number;
+  email: string;
+  amount_ens: number;
+  reason: string;
+  year_month: string;
+  created_at: string;
+}
+
 interface NoahEnsAdminModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -36,6 +56,19 @@ export default function NoahEnsAdminModal({
   const [selectedEmail, setSelectedEmail] = useState('');
   const [selectedUser, setSelectedUser] = useState<EnsUserItem | null>(null);
   const [logs, setLogs] = useState<EnsLogItem[]>([]);
+  const [earnedLogs, setEarnedLogs] = useState<EarnedEnsLogItem[]>([]);
+  const [targetType, setTargetType] = useState<'BALANCE' | 'EARNED'>('BALANCE');
+  const [adminTab, setAdminTab] = useState<'ADJUST' | 'FREE_CHARGES'>('ADJUST');
+  const [fcLoading, setFcLoading] = useState(false);
+  const [fcSummary, setFcSummary] = useState({
+    yearMonth: '',
+    monthlyCount: 0,
+    monthlyEns: 0,
+    monthlyCapEns: 30000,
+    totalCount: 0,
+    totalEns: 0,
+  });
+  const [fcItems, setFcItems] = useState<FreeChargeLogItem[]>([]);
   const [deltaInput, setDeltaInput] = useState('');
   const [reasonInput, setReasonInput] = useState('');
   const [giftMessageInput, setGiftMessageInput] = useState('');
@@ -58,6 +91,7 @@ export default function NoahEnsAdminModal({
         success?: boolean;
         users?: EnsUserItem[];
         logs?: EnsLogItem[];
+        earnedLogs?: EarnedEnsLogItem[];
         error?: string;
       };
       if (!res.ok || !json.success) {
@@ -67,6 +101,7 @@ export default function NoahEnsAdminModal({
       setUsers(json.users || []);
       if (detailEmail) {
         setLogs(json.logs || []);
+        setEarnedLogs(json.earnedLogs || []);
         const found = (json.users || []).find((u) => u.email === detailEmail) || null;
         if (found) setSelectedUser(found);
       }
@@ -77,16 +112,61 @@ export default function NoahEnsAdminModal({
     }
   };
 
+  const fetchFreeCharges = async () => {
+    setFcLoading(true);
+    try {
+      const res = await fetch('/api/noah/ens-admin?mode=free_charges', {
+        cache: 'no-store',
+        credentials: 'include',
+        headers: { 'x-chairman-passcode': passcode },
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        yearMonth?: string;
+        monthlyCount?: number;
+        monthlyEns?: number;
+        monthlyCapEns?: number;
+        totalCount?: number;
+        totalEns?: number;
+        items?: FreeChargeLogItem[];
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        setNotice(json.error || '무료충전 내역 조회 실패');
+        return;
+      }
+      setFcSummary({
+        yearMonth: json.yearMonth || '',
+        monthlyCount: Number(json.monthlyCount || 0),
+        monthlyEns: Number(json.monthlyEns || 0),
+        monthlyCapEns: Number(json.monthlyCapEns || 30000),
+        totalCount: Number(json.totalCount || 0),
+        totalEns: Number(json.totalEns || 0),
+      });
+      setFcItems(Array.isArray(json.items) ? json.items : []);
+    } catch {
+      setNotice('무료충전 내역 통신 오류');
+    } finally {
+      setFcLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     setNotice('');
-    void fetchUsers(query, selectedEmail || undefined);
-  }, [isOpen]);
+    if (adminTab === 'FREE_CHARGES') {
+      void fetchFreeCharges();
+    } else {
+      void fetchUsers(query, selectedEmail || undefined);
+    }
+  }, [isOpen, adminTab]);
 
   if (!isOpen) return null;
 
   const parsedDelta = deltaInput.trim() ? Math.trunc(Number(deltaInput)) : 0;
-  const baseBalance = selectedUser ? selectedUser.balance_ens : 100;
+  const baseBalance = selectedUser
+    ? (targetType === 'EARNED' ? selectedUser.earned_ens : selectedUser.balance_ens)
+    : (targetType === 'EARNED' ? 0 : 100);
   const previewAfter =
     Number.isFinite(parsedDelta) && parsedDelta !== 0 ? baseBalance + parsedDelta : null;
 
@@ -118,6 +198,7 @@ export default function NoahEnsAdminModal({
         body: JSON.stringify({
           passcode,
           email: targetEmail,
+          targetType,
           deltaEns: parsedDelta,
           reason: reasonInput.trim(),
           giftMessage: giftMessageInput.trim(),
@@ -127,6 +208,7 @@ export default function NoahEnsAdminModal({
         success?: boolean;
         user?: EnsUserItem;
         logs?: EnsLogItem[];
+        earnedLogs?: EarnedEnsLogItem[];
         error?: string;
       };
       if (!res.ok || !json.success || !json.user) {
@@ -136,12 +218,16 @@ export default function NoahEnsAdminModal({
       setSelectedUser(json.user);
       setSelectedEmail(json.user.email);
       setLogs(json.logs || []);
+      setEarnedLogs(json.earnedLogs || []);
       const sentGift = Boolean(giftMessageInput.trim());
       setDeltaInput('');
       setReasonInput('');
       setGiftMessageInput('');
+      const afterText = targetType === 'EARNED'
+        ? `저자 수익 ${json.user.earned_ens.toLocaleString()}엔스`
+        : `충전 잔액 ${json.user.balance_ens.toLocaleString()}엔스`;
       setNotice(
-        `✓ ${json.user.email} 적용 완료 → 현재 잔액 ${json.user.balance_ens.toLocaleString()}엔스${sentGift ? ' (🎁 선물 쪽지 함께 발송됨)' : ''}`,
+        `✓ ${json.user.email} 적용 완료 → 현재 ${afterText}${sentGift ? ' (쪽지 함께 발송됨)' : ''}`,
       );
       void fetchUsers(query, json.user.email);
     } catch {
@@ -176,6 +262,79 @@ export default function NoahEnsAdminModal({
           </button>
         </div>
 
+        <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setAdminTab('ADJUST')}
+            className={`rounded-md py-1.5 font-bold transition ${
+              adminTab === 'ADJUST' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            💎 포인트 조정
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminTab('FREE_CHARGES')}
+            className={`rounded-md py-1.5 font-bold transition ${
+              adminTab === 'FREE_CHARGES' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            🎁 무료충전 내역 (200엔스/30일)
+          </button>
+        </div>
+
+        {adminTab === 'FREE_CHARGES' ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="rounded-lg border border-emerald-500/40 bg-slate-950 p-2.5">
+                <div className="text-[10px] text-slate-400">이번 달 ({fcSummary.yearMonth || '-'}) 건수</div>
+                <div className="text-base font-extrabold text-emerald-300">{fcSummary.monthlyCount}건</div>
+              </div>
+              <div className="rounded-lg border border-amber-500/40 bg-slate-950 p-2.5">
+                <div className="text-[10px] text-slate-400">이번 달 지급 / 상한</div>
+                <div className="text-sm font-extrabold text-amber-300">
+                  {fcSummary.monthlyEns.toLocaleString()} / {fcSummary.monthlyCapEns.toLocaleString()}엔스
+                </div>
+              </div>
+              <div className="rounded-lg border border-cyan-500/40 bg-slate-950 p-2.5">
+                <div className="text-[10px] text-slate-400">누적 지급 합계</div>
+                <div className="text-sm font-extrabold text-cyan-300">
+                  {fcSummary.totalCount}건 · {fcSummary.totalEns.toLocaleString()}엔스
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={fcLoading}
+                onClick={() => void fetchFreeCharges()}
+                className="rounded border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+              >
+                {fcLoading ? '조회 중...' : '↻ 새로고침'}
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2 space-y-1.5 text-xs">
+              {fcItems.length === 0 ? (
+                <div className="py-10 text-center text-slate-500">아직 무료충전 요청 내역이 없습니다.</div>
+              ) : (
+                fcItems.map((it) => (
+                  <div key={it.id} className="rounded-lg border border-slate-800 bg-slate-900 p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white truncate">{it.email}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-extrabold text-emerald-300">+{it.amount_ens.toLocaleString()}엔스</span>
+                        <span className="font-mono text-[10px] text-slate-400">{String(it.created_at || '').slice(0, 16)}</span>
+                      </div>
+                    </div>
+                    <p className="whitespace-pre-wrap text-[11px] text-amber-100 leading-relaxed">
+                      사유: {it.reason}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto md:grid-cols-2">
           <div className="flex flex-col gap-2">
             <div className="flex gap-2">
@@ -246,16 +405,49 @@ export default function NoahEnsAdminModal({
                 placeholder="example@gmail.com"
                 className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white"
               />
+              <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTargetType('BALANCE')}
+                  className={`rounded-md border py-1.5 font-bold transition ${
+                    targetType === 'BALANCE'
+                      ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  💎 충전 엔스
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetType('EARNED')}
+                  className={`rounded-md border py-1.5 font-bold transition ${
+                    targetType === 'EARNED'
+                      ? 'border-cyan-400 bg-cyan-950/60 text-cyan-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  💸 저자 수익 엔스
+                </button>
+              </div>
+              {targetType === 'EARNED' && (
+                <div className="rounded border border-amber-500/50 bg-amber-950/30 px-2 py-1 text-[10px] text-amber-200">
+                  ⚠️ 현금 출금 대상 수익 엔스입니다. 사유 입력 필수 (원장 <code>earned_ens_logs</code> 기록)
+                </div>
+              )}
               {selectedUser ? (
                 <div className="flex items-center justify-between pt-1 text-xs">
-                  <span className="text-slate-300">현재 잔액</span>
-                  <span className="font-extrabold text-emerald-300">
-                    {selectedUser.balance_ens.toLocaleString()}엔스
+                  <span className="text-slate-300">
+                    현재 {targetType === 'EARNED' ? '저자 수익 엔스' : '충전 엔스'}
+                  </span>
+                  <span className={`font-extrabold ${targetType === 'EARNED' ? 'text-cyan-300' : 'text-emerald-300'}`}>
+                    {(targetType === 'EARNED' ? selectedUser.earned_ens : selectedUser.balance_ens).toLocaleString()}엔스
                   </span>
                 </div>
               ) : (
                 <div className="pt-1 text-[10px] text-amber-300">
-                  신규 이메일인 경우 기본 100엔스 + 입력액으로 적립됩니다.
+                  {targetType === 'EARNED'
+                    ? '신규 이메일인 경우 저자 수익 엔스 0 + 입력액으로 적립됩니다.'
+                    : '신규 이메일인 경우 기본 100엔스 + 입력액으로 적립됩니다.'}
                 </div>
               )}
             </div>
@@ -340,9 +532,17 @@ export default function NoahEnsAdminModal({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleApplyDelta()}
-                className="w-full rounded-lg bg-amber-500 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                className={`w-full rounded-lg py-2 text-xs font-extrabold disabled:opacity-50 ${
+                  targetType === 'EARNED'
+                    ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                }`}
               >
-                {submitting ? '적용 중...' : '엔스포인트 반영하기'}
+                {submitting
+                  ? '적용 중...'
+                  : targetType === 'EARNED'
+                    ? '저자 수익 엔스 반영하기'
+                    : '충전 엔스 반영하기'}
               </button>
             </div>
 
@@ -353,9 +553,31 @@ export default function NoahEnsAdminModal({
             )}
 
             <div className="space-y-1 border-t border-slate-800 pt-2">
-              <div className="text-[11px] font-bold text-slate-300">최근 변동 이력</div>
+              <div className="text-[11px] font-bold text-slate-300">
+                최근 {targetType === 'EARNED' ? '저자 수익 엔스' : '충전 엔스'} 변동 이력
+              </div>
               <div className="max-h-36 space-y-1 overflow-y-auto text-[10px]">
-                {logs.length === 0 ? (
+                {targetType === 'EARNED' ? (
+                  earnedLogs.length === 0 ? (
+                    <div className="text-slate-500">수익 엔스 이력이 없습니다.</div>
+                  ) : (
+                    earnedLogs.map((l) => (
+                      <div
+                        key={l.id}
+                        className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2 py-1"
+                      >
+                        <span className="truncate text-slate-300">{l.reason}</span>
+                        <span
+                          className={`shrink-0 font-bold ${
+                            l.delta_ens >= 0 ? 'text-cyan-300' : 'text-rose-300'
+                          }`}
+                        >
+                          {l.delta_ens >= 0 ? `+${l.delta_ens.toLocaleString()}` : l.delta_ens.toLocaleString()} (수익 {l.earned_after.toLocaleString()})
+                        </span>
+                      </div>
+                    ))
+                  )
+                ) : logs.length === 0 ? (
                   <div className="text-slate-500">이력이 없습니다.</div>
                 ) : (
                   logs.map((l) => (
@@ -378,6 +600,7 @@ export default function NoahEnsAdminModal({
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );
