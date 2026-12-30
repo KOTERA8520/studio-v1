@@ -2431,27 +2431,25 @@ export function StoryboardPanel({
                 const msgPrefix = `[상점역가져오기 · 제${selectedChapterNum}장]`;
                 setStatusNote(`${msgPrefix} 조회 중...`);
                 try {
-                  const dRes = await fetch(`/api/shop?id=${encodeURIComponent(shopImportableItem.id)}`, { cache: 'no-store', credentials: 'include' });
-                  if (!dRes.ok) {
-                    setStatusNote(`${msgPrefix} HTTP ${dRes.status}`);
+                  const dRes = await fetch('/api/shop', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({
+                      action: 'AUTHOR_RESTORE_WEBTOON',
+                      itemId: shopImportableItem.id,
+                    }),
+                  });
+                  const dJson = (await dRes.json().catch(() => null)) as {
+                    success?: boolean;
+                    cuts?: Array<{ imageUrl?: string; caption?: string }>;
+                    error?: string;
+                  } | null;
+                  if (!dRes.ok || !dJson?.success) {
+                    setStatusNote(`${msgPrefix} ${dJson?.error || `HTTP ${dRes.status}`}`);
                     return;
                   }
-                  const dJson = (await dRes.json().catch(() => null)) as Record<string, unknown> | null;
-                  const detailObj = (dJson?.item as Record<string, unknown> | undefined) || dJson;
-                  const parseCuts = (val: unknown): Array<{ imageUrl?: string; caption?: string }> => {
-                    if (Array.isArray(val)) return val as Array<{ imageUrl?: string; caption?: string }>;
-                    if (typeof val === 'string' && val.trim()) {
-                      try { const p = JSON.parse(val); return Array.isArray(p) ? p : []; } catch { return []; }
-                    }
-                    return [];
-                  };
-                  const rawCuts = (() => {
-                    const a = parseCuts(detailObj?.webtoonCuts);
-                    if (a.length > 0) return a;
-                    const b = parseCuts(detailObj?.cuts);
-                    if (b.length > 0) return b;
-                    return parseCuts(detailObj?.webtoonCutsJson);
-                  })();
+                  const rawCuts = Array.isArray(dJson.cuts) ? dJson.cuts : [];
                   if (rawCuts.length === 0) {
                     setStatusNote(`${msgPrefix} 상점 상세에 컷 배열이 없습니다.`);
                     return;
@@ -2490,13 +2488,40 @@ export function StoryboardPanel({
                       status: tupleImgs.some(Boolean) ? 'DONE' : 'IDLE',
                     } as StoryboardCut;
                   });
+                  const nextConfirmedSlots: Record<string, [boolean, boolean, boolean]> = {};
+                  const nextConfirmedCuts: Record<string, ConfirmedCutRecord> = {};
+                  cuts.forEach((cut) => {
+                    const slotKey = `0-${cut.index}`;
+                    const tupleImgs = nextSlotImages[slotKey] || ['', '', ''];
+                    const tupleSnaps = nextSlotSnapshots[slotKey] || ['', '', ''];
+                    const slotFlags: [boolean, boolean, boolean] = [
+                      Boolean(tupleImgs[0]),
+                      Boolean(tupleImgs[1]),
+                      Boolean(tupleImgs[2]),
+                    ];
+                    const confKey = makeCutKey(projectTitle, selectedChapterNum, scId, cut.index);
+                    nextConfirmedSlots[confKey] = slotFlags;
+                    if (slotFlags.some(Boolean)) {
+                      nextConfirmedCuts[confKey] = {
+                        confirmedAt: new Date().toISOString(),
+                        imageUrl: tupleImgs[0] || tupleImgs.find(Boolean) || '',
+                        slotImages: tupleImgs,
+                        slotSnapshots: tupleSnaps,
+                        subtitleText: cut.subtitleText,
+                        subtitles: (cut as StoryboardCut & ExtendedCutFields).subtitles,
+                        subtitleStyle: cut.subtitleStyle,
+                      };
+                    }
+                  });
                   setScenarios([{ id: scId, title: `상점 복구 · 제${selectedChapterNum}장`, summary: `출판상점 상품에서 ${rawCuts.length}컷 역가져오기`, cuts }]);
                   setActiveScenarioIdx(0);
                   setActiveCutIdx(0);
                   setSlotImagesMap(nextSlotImages);
                   setSlotSnapshotsMap(nextSlotSnapshots);
+                  setConfirmedSlotsMap(nextConfirmedSlots);
+                  setConfirmedCutsMap(nextConfirmedCuts);
                   setBrokenSlotMap({});
-                  setStatusNote(`✓ ${msgPrefix} ${rawCuts.length}컷 복원 완료!`);
+                  setStatusNote(`✓ ${msgPrefix} ${rawCuts.length}컷 복원 및 확정 완료!`);
                 } catch (err) {
                   setStatusNote(`${msgPrefix} 오류: ${err instanceof Error ? err.message : String(err)}`);
                 } finally {
