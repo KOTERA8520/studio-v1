@@ -34,6 +34,7 @@ interface WithdrawalAdminItem {
   rejectReason: string | null;
   canceledAt: string | null;
   adminMemo: string | null;
+  piiPurged?: boolean;
   updatedAt: string;
 }
 
@@ -124,6 +125,9 @@ export default function NoahWithdrawalAdminModal({
   const [reauthPasscode, setReauthPasscode] = useState('');
   const [reauthReason, setReauthReason] = useState('계좌 이체 및 원천징수 확인');
   const [showReauthBox, setShowReauthBox] = useState(false);
+  const [showPurgeBox, setShowPurgeBox] = useState(false);
+  const [purgePasscode, setPurgePasscode] = useState('');
+  const [purgeReason, setPurgeReason] = useState('세무신고 완료 후 민감 원문 파기');
 
   // 처리 입력값
   const [adminMemo, setAdminMemo] = useState('');
@@ -151,6 +155,8 @@ export default function NoahWithdrawalAdminModal({
     setRevealedPii(null);
     setReauthPasscode('');
     setShowReauthBox(false);
+    setShowPurgeBox(false);
+    setPurgePasscode('');
     setExpReauthCode('');
   };
 
@@ -221,6 +227,8 @@ export default function NoahWithdrawalAdminModal({
     setRevealedPii(null);
     setReauthPasscode('');
     setShowReauthBox(false);
+    setShowPurgeBox(false);
+    setPurgePasscode('');
     setAdminMemo(item.adminMemo || '');
     setRejectReason('');
     setTransferRef(item.transferRef || '');
@@ -388,6 +396,61 @@ export default function NoahWithdrawalAdminModal({
       void fetchList({ detailId: selectedItem.id });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '원문 열람 오류');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePurgePii = async (mode: 'SINGLE' | 'ALL_PAID') => {
+    const targetCode = mode === 'ALL_PAID' ? expReauthCode.trim() : purgePasscode.trim();
+    const targetReason = mode === 'ALL_PAID' ? expReason.trim() : purgeReason.trim();
+    if (!targetCode) {
+      setErrorMsg('원문 파기를 위해 협회장 인증번호를 재입력해 주세요.');
+      return;
+    }
+    if (targetReason.length < 2) {
+      setErrorMsg('파기 사유를 2자 이상 입력해 주세요.');
+      return;
+    }
+    const confirmMsg =
+      mode === 'ALL_PAID'
+        ? '지급 완료(PAID) 상태인 모든 건의 원문(주민번호·계좌·연락처·성명)을 영구 파기하시겠습니까?\n(세무 CSV 제출을 먼저 완료한 뒤 실행해 주세요. 되돌릴 수 없습니다.)'
+        : `[${selectedItem?.requestNo || ''}] 건의 원문(주민번호·계좌·연락처·성명)을 영구 파기하시겠습니까? (되돌릴 수 없습니다.)`;
+    if (typeof window !== 'undefined' && !window.confirm(confirmMsg)) return;
+
+    setSubmitting(true);
+    setNotice('');
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/noah/withdrawal-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-chairman-passcode': passcode },
+        credentials: 'include',
+        body: JSON.stringify({
+          passcode,
+          action: 'PURGE_PII',
+          mode,
+          requestId: mode === 'SINGLE' ? selectedItem?.id : undefined,
+          reauthPasscode: targetCode,
+          reason: targetReason,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '민감 원문 파기 실패');
+      }
+      setRevealedPii(null);
+      setShowPurgeBox(false);
+      setPurgePasscode('');
+      setExpReauthCode('');
+      setNotice(`✓ ${json.message || '민감 원문 파기 완료'}`);
+      await fetchList({ detailId: selectedItem?.id ?? null });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '민감 원문 파기 오류');
     } finally {
       setSubmitting(false);
     }
@@ -702,26 +765,32 @@ export default function NoahWithdrawalAdminModal({
                   </div>
 
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
                       <span className="font-bold text-slate-200">
-                        {revealedPii ? '🔓 개인정보 원문 (임시 표시)' : '🔒 개인정보 (마스킹)'}
+                        {selectedItem.piiPurged
+                          ? '🛡️ 개인정보 원문 파기됨 (마스킹만 보존)'
+                          : revealedPii
+                            ? '🔓 개인정보 원문 (임시 표시)'
+                            : '🔒 개인정보 (마스킹)'}
                       </span>
-                      {revealedPii ? (
-                        <button
-                          type="button"
-                          onClick={() => setRevealedPii(null)}
-                          className="rounded border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
-                        >
-                          다시 가리기
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setShowReauthBox((prev) => !prev)}
-                          className="rounded border border-amber-500/70 bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-900"
-                        >
-                          재인증 후 원문 열람
-                        </button>
+                      {!selectedItem.piiPurged && (
+                        revealedPii ? (
+                          <button
+                            type="button"
+                            onClick={() => setRevealedPii(null)}
+                            className="rounded border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+                          >
+                            다시 가리기
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowReauthBox((prev) => !prev)}
+                            className="rounded border border-amber-500/70 bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-900"
+                          >
+                            재인증 후 원문 열람
+                          </button>
+                        )
                       )}
                     </div>
 
@@ -925,7 +994,7 @@ export default function NoahWithdrawalAdminModal({
                   )}
 
                   {selectedItem.status === 'PAID' && (
-                    <div className="rounded border border-emerald-700/60 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200 space-y-0.5">
+                    <div className="rounded border border-emerald-700/60 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200 space-y-1.5">
                       <div>
                         지급 완료일: <b>{String(selectedItem.paidAt || '').slice(0, 10)}</b> · 참조번호:{' '}
                         <b>{selectedItem.transferRef || '-'}</b>
@@ -934,6 +1003,49 @@ export default function NoahWithdrawalAdminModal({
                         실지급액: <b>{(selectedItem.netPayoutKrw ?? selectedItem.amountEns).toLocaleString()}원</b>{' '}
                         (세전 {(selectedItem.grossKrw ?? selectedItem.amountEns).toLocaleString()}원 / 원천세 -{((selectedItem.incomeTaxKrw || 0) + (selectedItem.localTaxKrw || 0)).toLocaleString()}원)
                       </div>
+                      <div className="border-t border-emerald-800/60 pt-1.5 flex items-center justify-between gap-2">
+                        {selectedItem.piiPurged ? (
+                          <span className="text-[10px] font-bold text-cyan-300">
+                            ✓ 민감 개인정보 원문(주민번호·계좌·연락처·성명) 영구 파기 완료
+                          </span>
+                        ) : (
+                          <>
+                            <span className="text-[10px] text-slate-300">세무사 제출 완료 후 원문 삭제 가능</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowPurgeBox((prev) => !prev)}
+                              className="rounded border border-rose-500/70 bg-rose-950/70 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-900"
+                            >
+                              🗑️ 민감 원문 파기
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {showPurgeBox && !selectedItem.piiPurged && (
+                        <div className="space-y-1.5 rounded border border-rose-600/60 bg-slate-950 p-2">
+                          <input
+                            type="password"
+                            value={purgePasscode}
+                            onChange={(e) => setPurgePasscode(e.target.value)}
+                            placeholder="협회장 인증번호 재입력"
+                            className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                          />
+                          <input
+                            value={purgeReason}
+                            onChange={(e) => setPurgeReason(e.target.value)}
+                            placeholder="파기 사유 (예: 기장세무사 제출 및 신고 완료)"
+                            className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200"
+                          />
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handlePurgePii('SINGLE')}
+                            className="w-full rounded bg-rose-600 py-1.5 text-[11px] font-extrabold text-white hover:bg-rose-500 disabled:opacity-50"
+                          >
+                            재인증 확인 및 이 건 민감 원문 영구 파기
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1044,14 +1156,27 @@ export default function NoahWithdrawalAdminModal({
                   className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
                 />
               </div>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleExportCsv(true)}
-                className="w-full rounded-lg bg-amber-500 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-              >
-                재인증 후 원문 포함 CSV 다운로드
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleExportCsv(true)}
+                  className="w-full rounded-lg bg-amber-500 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  재인증 후 원문 포함 CSV 다운로드
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handlePurgePii('ALL_PAID')}
+                  className="w-full rounded-lg bg-rose-700 py-2 text-xs font-extrabold text-white hover:bg-rose-600 disabled:opacity-50"
+                >
+                  🗑️ 지급완료(PAID) 전체 원문 일괄 파기
+                </button>
+              </div>
+              <div className="text-[10px] text-rose-200/80">
+                ※ 반드시 기장세무사 제출용 원문 CSV를 먼저 내려받은 뒤 &apos;일괄 파기&apos;를 실행하세요. 정산 원장·마스킹 기록은 영구 보존됩니다.
+              </div>
             </div>
           </div>
         )}
