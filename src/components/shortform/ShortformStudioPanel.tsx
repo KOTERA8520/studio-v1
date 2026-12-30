@@ -59,6 +59,7 @@ interface ShortformStudioPanelProps {
   onNeedEnsCharge?: (msg?: string) => void;
   onSaveToDrive?: () => void;
   onNotice?: (msg: string) => void;
+  onCoverImagesChange?: (images: string[]) => void;
 }
 
 export function ShortformStudioPanel({
@@ -81,6 +82,7 @@ export function ShortformStudioPanel({
   onNeedEnsCharge,
   onSaveToDrive,
   onNotice,
+  onCoverImagesChange,
 }: ShortformStudioPanelProps) {
   const tierSpec = PROMPT_TIER_SPECS[globalTier];
 
@@ -148,6 +150,16 @@ export function ShortformStudioPanel({
     void refreshStage2();
     setSelectedVideoStyleId(loadSavedVideoStyleId(projectTitle, chapterNumber));
   }, [projectTitle, chapterNumber]);
+
+  useEffect(() => {
+    const imgs: string[] = [];
+    for (const f of bundle.frames) {
+      if (f?.imageUrl && !imgs.includes(f.imageUrl)) {
+        imgs.push(f.imageUrl);
+      }
+    }
+    onCoverImagesChange?.(imgs.slice(0, 15));
+  }, [bundle.frames]);
 
   useEffect(() => {
     if (shortformPromptsEntry && Array.isArray(shortformPromptsEntry.clips) && shortformPromptsEntry.clips.length > 0) {
