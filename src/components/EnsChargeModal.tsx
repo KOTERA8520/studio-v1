@@ -105,6 +105,7 @@ export function EnsChargeModal({
   const [wdActiveItem, setWdActiveItem] = useState<WithdrawalItem | null>(null);
   const [wdIncomeRateBps, setWdIncomeRateBps] = useState(200);
   const [wdLocalRateBps, setWdLocalRateBps] = useState(20);
+  const [wdLockedEarnedEns, setWdLockedEarnedEns] = useState(0);
   const [wdLoading, setWdLoading] = useState(false);
   const [wdSubmitting, setWdSubmitting] = useState(false);
   const [wdNotice, setWdNotice] = useState('');
@@ -214,6 +215,7 @@ export function EnsChargeModal({
         activeItem?: WithdrawalItem | null;
         balanceEns?: number;
         earnedEns?: number;
+        lockedEarnedEns?: number;
         taxSettings?: {
           incomeTaxRateBps?: number;
           localTaxRateBps?: number;
@@ -225,6 +227,9 @@ export function EnsChargeModal({
       }
       setWdItems(Array.isArray(json.items) ? json.items : []);
       setWdActiveItem(json.activeItem || null);
+      if (typeof json.lockedEarnedEns === 'number') {
+        setWdLockedEarnedEns(Math.max(0, json.lockedEarnedEns));
+      }
       if (json.taxSettings) {
         if (typeof json.taxSettings.incomeTaxRateBps === 'number') {
           setWdIncomeRateBps(json.taxSettings.incomeTaxRateBps);
@@ -337,17 +342,16 @@ export function EnsChargeModal({
   useEffect(() => {
     if (!isOpen || !email) return;
     void fetchNotices();
+    void fetchWithdrawals();
     if (activeTab === 'LOGS') {
       void fetchLogs();
-    }
-    if (activeTab === 'WITHDRAW') {
-      void fetchWithdrawals();
     }
   }, [isOpen, email, activeTab]);
 
   if (!isOpen) return null;
 
   const shortfall = Math.max(0, ultraMinBalance - balanceEns);
+  const availableEarnedEns = Math.max(0, earnedEns - wdLockedEarnedEns);
 
   const filteredLogs = logs.filter((item) => {
     if (logFilter === 'SPENT') return item.delta_ens < 0;
@@ -361,9 +365,17 @@ export function EnsChargeModal({
   });
 
   const handleConvert = async () => {
-    const amount = Math.trunc(Number(convertAmount || earnedEns));
+    if (availableEarnedEns <= 0) {
+      setNotice('출금 승인 대기 중인 금액이 잠겨 있어 현재 전환 가능한 수익 엔스가 없습니다.');
+      return;
+    }
+    const amount = Math.trunc(Number(convertAmount || availableEarnedEns));
     if (!Number.isFinite(amount) || amount <= 0) {
       setNotice('전환할 수익 엔스 정수를 입력해 주세요.');
+      return;
+    }
+    if (amount > availableEarnedEns) {
+      setNotice(`출금 대기(잠김) 금액을 제외한 최대 ${availableEarnedEns.toLocaleString()}엔스까지만 전환할 수 있습니다.`);
       return;
     }
     setConverting(true);
@@ -484,11 +496,15 @@ export function EnsChargeModal({
                 <div className="text-[10px] text-slate-400">1원 = 1엔스 (부가세 포함)</div>
               </div>
               <div className="rounded-lg border border-cyan-500/40 bg-slate-950 p-3">
-                <div className="text-[11px] text-slate-400">저자 수익 엔스 (50% 적립)</div>
-                <div className="mt-1 text-lg font-extrabold text-cyan-300">
-                  {earnedEns.toLocaleString()} <span className="text-xs font-semibold">엔스</span>
+                <div className="text-[11px] text-slate-400">저자 수익 엔스 (사용·출금 가능)</div>
+                <div className={`mt-1 text-lg font-extrabold ${availableEarnedEns > 0 ? 'text-cyan-300' : 'text-slate-400'}`}>
+                  {availableEarnedEns.toLocaleString()} <span className="text-xs font-semibold">엔스</span>
                 </div>
-                <div className="text-[10px] text-slate-400">제작비 전환 또는 정산용</div>
+                <div className="text-[10px] text-slate-400">
+                  {wdLockedEarnedEns > 0
+                    ? `보유 ${earnedEns.toLocaleString()} · 출금대기 잠김 -${wdLockedEarnedEns.toLocaleString()}`
+                    : '제작비 전환 또는 정산용'}
+                </div>
               </div>
             </div>
 
@@ -532,26 +548,39 @@ export function EnsChargeModal({
 
             {earnedEns > 0 && (
               <div className="space-y-2 border-t border-slate-800 pt-3">
-                <div className="text-xs font-semibold text-cyan-300">저자 수익 → 충전 엔스 전환</div>
-                <div className="flex gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    max={earnedEns}
-                    value={convertAmount}
-                    onChange={(e) => setConvertAmount(e.target.value)}
-                    placeholder={`최대 ${earnedEns.toLocaleString()}엔스`}
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    disabled={converting}
-                    onClick={() => void handleConvert()}
-                    className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
-                  >
-                    {converting ? '전환 중...' : '전환하기'}
-                  </button>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-cyan-300">저자 수익 → 충전 엔스 전환</span>
+                  {wdLockedEarnedEns > 0 && (
+                    <span className="rounded border border-amber-500/60 bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                      🔒 출금대기 -{wdLockedEarnedEns.toLocaleString()}엔스 잠김
+                    </span>
+                  )}
                 </div>
+                {availableEarnedEns <= 0 ? (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-[11px] font-semibold text-amber-200">
+                    출금 승인 대기 중인 신청이 있어 현재 전환할 수 있는 수익 엔스가 0엔스입니다. (반려·취소 시 자동 해제)
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={availableEarnedEns}
+                      value={convertAmount}
+                      onChange={(e) => setConvertAmount(e.target.value)}
+                      placeholder={`최대 ${availableEarnedEns.toLocaleString()}엔스`}
+                      className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={converting}
+                      onClick={() => void handleConvert()}
+                      className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-cyan-500 disabled:opacity-50"
+                    >
+                      {converting ? '전환 중...' : '전환하기'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -567,16 +596,24 @@ export function EnsChargeModal({
               </div>
             ) : (
               <>
-                <div className="rounded-lg border border-cyan-500/40 bg-slate-950 p-3 flex items-center justify-between gap-2 flex-wrap">
+                <div className="rounded-lg border border-cyan-500/40 bg-slate-950 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <div className="text-[11px] text-slate-400">출금 가능 저자 수익 엔스 (50% 적립분)</div>
+                    <div className="text-[11px] text-slate-400">보유 저자 수익 엔스 (50% 적립분)</div>
                     <div className="mt-0.5 text-lg font-extrabold text-cyan-300">
                       {earnedEns.toLocaleString()} <span className="text-xs font-semibold">엔스</span>
                     </div>
+                    {wdLockedEarnedEns > 0 && (
+                      <div className="text-[10px] font-semibold text-amber-300">
+                        🔒 출금 승인 대기(잠김): -{wdLockedEarnedEns.toLocaleString()}엔스
+                      </div>
+                    )}
                   </div>
-                  <div className="text-right text-[10px] text-slate-400 leading-relaxed">
-                    <div>최소 10,000엔스 · 10,000엔스 단위</div>
-                    <div>신청 시 차감 없음 · 관리자 승인 시 차감</div>
+                  <div className="sm:border-l sm:border-slate-800 sm:pl-3">
+                    <div className="text-[11px] text-slate-400">지금 출금 신청 가능액 (1만 단위)</div>
+                    <div className={`mt-0.5 text-lg font-extrabold ${availableEarnedEns >= 10000 ? 'text-emerald-300' : 'text-slate-500'}`}>
+                      {(Math.floor(availableEarnedEns / 10000) * 10000).toLocaleString()} <span className="text-xs font-semibold">엔스</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">신청 시 즉시 잠금 · 관리자 승인 시 확정 차감</div>
                   </div>
                 </div>
 
