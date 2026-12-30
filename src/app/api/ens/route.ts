@@ -226,6 +226,109 @@ async function synthesizeChunk(
   };
 }
 
+const FREE_CHARGE_AMOUNT_ENS = 200;
+const FREE_CHARGE_COOLDOWN_DAYS = 30;
+const FREE_CHARGE_MONTHLY_CAP_ENS = 30_000;
+const FREE_CHARGE_MIN_REASON_LEN = 10;
+
+function getKstYearMonth(date = new Date()): string {
+  const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
+  return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatKstDateOnly(ms: number): string {
+  const kst = new Date(ms + 9 * 60 * 60 * 1000);
+  return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
+}
+
+async function ensureFreeChargeRequestsTable(db: NonNullable<ReturnType<typeof getD1Database>>) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS free_charge_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL,
+        amount_ens INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        year_month TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_free_charge_email_created ON free_charge_requests(email, created_at DESC)`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_free_charge_ym ON free_charge_requests(year_month)`,
+    )
+    .run();
+}
+
+async function getFreeChargeStatus(
+  db: NonNullable<ReturnType<typeof getD1Database>>,
+  email: string,
+): Promise<{
+  amountEns: number;
+  cooldownDays: number;
+  eligible: boolean;
+  daysLeft: number;
+  nextAvailableDate: string | null;
+  lastRequestedAt: string | null;
+  monthlyCapReached: boolean;
+}> {
+  await ensureFreeChargeRequestsTable(db);
+  const ym = getKstYearMonth();
+  const [lastRow, capRow] = await Promise.all([
+    db
+      .prepare(
+        `SELECT created_at FROM free_charge_requests WHERE email = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .bind(email)
+      .first<{ created_at: string }>(),
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(amount_ens), 0) AS used_ens FROM free_charge_requests WHERE year_month = ?`,
+      )
+      .bind(ym)
+      .first<{ used_ens: number | null }>(),
+  ]);
+
+  const usedThisMonth = Math.max(0, Math.trunc(Number(capRow?.used_ens || 0)));
+  const monthlyCapReached = usedThisMonth + FREE_CHARGE_AMOUNT_ENS > FREE_CHARGE_MONTHLY_CAP_ENS;
+
+  if (!lastRow?.created_at) {
+    return {
+      amountEns: FREE_CHARGE_AMOUNT_ENS,
+      cooldownDays: FREE_CHARGE_COOLDOWN_DAYS,
+      eligible: !monthlyCapReached,
+      daysLeft: 0,
+      nextAvailableDate: null,
+      lastRequestedAt: null,
+      monthlyCapReached,
+    };
+  }
+
+  const isoUtc = `${String(lastRow.created_at).replace(' ', 'T')}Z`;
+  const lastMs = Date.parse(isoUtc);
+  const cooldownMs = FREE_CHARGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+  const nextMs = Number.isFinite(lastMs) ? lastMs + cooldownMs : 0;
+  const nowMs = Date.now();
+  const inCooldown = Number.isFinite(lastMs) && nowMs < nextMs;
+  const daysLeft = inCooldown ? Math.ceil((nextMs - nowMs) / 86_400_000) : 0;
+
+  return {
+    amountEns: FREE_CHARGE_AMOUNT_ENS,
+    cooldownDays: FREE_CHARGE_COOLDOWN_DAYS,
+    eligible: !inCooldown && !monthlyCapReached,
+    daysLeft,
+    nextAvailableDate: inCooldown ? formatKstDateOnly(nextMs) : null,
+    lastRequestedAt: lastRow.created_at,
+    monthlyCapReached,
+  };
+}
+
 async function ensureUserNoticesTable(db: NonNullable<ReturnType<typeof getD1Database>>) {
   await db
     .prepare(
@@ -353,6 +456,21 @@ export async function GET(req: NextRequest) {
     }
     const availableEarnedEns = Math.max(0, user.earned_ens - lockedEarnedEns);
 
+    let freeCharge = {
+      amountEns: FREE_CHARGE_AMOUNT_ENS,
+      cooldownDays: FREE_CHARGE_COOLDOWN_DAYS,
+      eligible: true,
+      daysLeft: 0,
+      nextAvailableDate: null as string | null,
+      lastRequestedAt: null as string | null,
+      monthlyCapReached: false,
+    };
+    try {
+      freeCharge = await getFreeChargeStatus(db, user.email);
+    } catch {
+      // ignore
+    }
+
     return NextResponse.json(
       {
         success: true,
@@ -363,6 +481,7 @@ export async function GET(req: NextRequest) {
         earnedEns: user.earned_ens,
         lockedEarnedEns,
         availableEarnedEns,
+        freeCharge,
         canUseUltra: user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
         ultraMinBalance: ENS_ULTRA_MIN_BALANCE,
         chargeFormUrl: ENS_CHARGE_FORM_URL,
@@ -674,6 +793,119 @@ export async function POST(req: NextRequest) {
           balanceEns: refundRes.user.balance_ens,
           earnedEns: refundRes.user.earned_ens,
           canUseUltra: refundRes.user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'FREE_CHARGE_REQUEST') {
+      const reason = String(body.reason || '').trim().replace(/\s+/g, ' ').slice(0, 300);
+      if (reason.length < FREE_CHARGE_MIN_REASON_LEN) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `무료충전 사유를 ${FREE_CHARGE_MIN_REASON_LEN}자 이상 간단히 입력해 주세요.`,
+          },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      await ensureEnsUser(db, userSession.email, userSession.nickname);
+      const status = await getFreeChargeStatus(db, userSession.email);
+      if (status.monthlyCapReached) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'MONTHLY_CAP_REACHED',
+            error: '이번 달 무료충전 자동 지원 한도가 모두 소진되었습니다. 다음 달에 다시 이용해 주세요.',
+            freeCharge: status,
+          },
+          { status: 429, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      if (status.daysLeft > 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'FREE_CHARGE_COOLDOWN',
+            error: `최근 30일 이내에 이미 무료충전을 받으셨습니다. (다음 가능일: ${status.nextAvailableDate} / ${status.daysLeft}일 남음)`,
+            freeCharge: status,
+          },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const ym = getKstYearMonth();
+      // 동시 광클·중복 요청을 DB 단일 문장으로 원자적 차단 (30일 롤링)
+      const insRes = await db
+        .prepare(
+          `INSERT INTO free_charge_requests (email, amount_ens, reason, year_month)
+           SELECT ?, ?, ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM free_charge_requests
+             WHERE email = ? AND created_at > datetime('now', '-30 days')
+           )`,
+        )
+        .bind(userSession.email, FREE_CHARGE_AMOUNT_ENS, reason, ym, userSession.email)
+        .run();
+
+      if ((insRes.meta?.changes ?? 0) === 0) {
+        const freshStatus = await getFreeChargeStatus(db, userSession.email);
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'FREE_CHARGE_COOLDOWN',
+            error: `최근 30일 이내에 이미 무료충전을 받으셨습니다.${freshStatus.nextAvailableDate ? ` (다음 가능일: ${freshStatus.nextAvailableDate})` : ''}`,
+            freeCharge: freshStatus,
+          },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const chargeRes = await adjustEnsBalance(
+        db,
+        userSession.email,
+        FREE_CHARGE_AMOUNT_ENS,
+        `월간 무료충전(${FREE_CHARGE_AMOUNT_ENS}엔스): ${reason.slice(0, 60)}`,
+        'SYSTEM',
+        userSession.nickname,
+      );
+
+      if (!chargeRes.ok || !chargeRes.user) {
+        // 충전 실패 시 방금 삽입한 신청 기록 롤백
+        await db
+          .prepare(
+            `DELETE FROM free_charge_requests WHERE id = (SELECT MAX(id) FROM free_charge_requests WHERE email = ? AND year_month = ?)`,
+          )
+          .bind(userSession.email, ym)
+          .run();
+        return NextResponse.json(
+          { success: false, error: chargeRes.error || '무료충전 반영에 실패했습니다.' },
+          { status: 500, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      await ensureUserNoticesTable(db);
+      await db
+        .prepare(
+          `INSERT INTO user_notices (email, ens_delta, message, is_read, actor_email) VALUES (?, ?, ?, 0, 'SYSTEM')`,
+        )
+        .bind(
+          userSession.email,
+          FREE_CHARGE_AMOUNT_ENS,
+          `[무료충전 완료] 요청하신 ${FREE_CHARGE_AMOUNT_ENS.toLocaleString()}엔스가 즉시 충전되었습니다. 다음 무료충전은 30일 뒤부터 다시 신청하실 수 있습니다.`,
+        )
+        .run();
+
+      const nextStatus = await getFreeChargeStatus(db, userSession.email);
+      return NextResponse.json(
+        {
+          success: true,
+          chargedEns: FREE_CHARGE_AMOUNT_ENS,
+          balanceEns: chargeRes.user.balance_ens,
+          earnedEns: chargeRes.user.earned_ens,
+          freeCharge: nextStatus,
+          message: `${FREE_CHARGE_AMOUNT_ENS.toLocaleString()}엔스가 즉시 무료 충전되었습니다.`,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
