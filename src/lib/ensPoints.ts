@@ -51,8 +51,15 @@ export interface D1PreparedLike {
   run(): Promise<{ success: boolean; meta?: D1ResultMeta }>;
 }
 
+export interface D1BatchResult<T = Record<string, unknown>> {
+  success: boolean;
+  results?: T[];
+  meta?: D1ResultMeta;
+}
+
 export interface D1DatabaseLike {
   prepare(query: string): D1PreparedLike;
+  batch?<T = Record<string, unknown>>(statements: D1PreparedLike[]): Promise<D1BatchResult<T>[]>;
 }
 
 export interface EnsUserRow {
@@ -109,7 +116,7 @@ export function getD1Database(req: NextRequest): D1DatabaseLike | null {
   return null;
 }
 
-function readEnvString(req: NextRequest, keys: string[]): string {
+export function readEnvString(req: NextRequest, keys: string[]): string {
   for (const key of keys) {
     const raw = readBindingOrEnv(req, key);
     if (typeof raw === 'string' && raw.trim()) return raw.trim();
@@ -193,6 +200,24 @@ export async function verifyChairmanRequest(
 
   const expectedHex = await hmacSha256Hex(secret, `CHAIRMAN:${issuedAt}`);
   return timingSafeEqual(`${issuedAt}.${expectedHex}`, token);
+}
+
+export async function verifyChairmanReauthPasscode(
+  req: NextRequest,
+  passcode: string,
+): Promise<boolean> {
+  const cleanCode = String(passcode || '').trim();
+  if (!cleanCode) return false;
+
+  const envPasscode = readEnvString(req, ['CHAIRMAN_PASSCODE']);
+  if (envPasscode) {
+    return timingSafeEqual(cleanCode, envPasscode);
+  }
+
+  return (
+    timingSafeEqual(cleanCode, '1q2w3e4r**') ||
+    timingSafeEqual(cleanCode, '1ㅂ2ㅈ3ㄷ4ㄱ**')
+  );
 }
 
 export async function ensureEnsUser(
