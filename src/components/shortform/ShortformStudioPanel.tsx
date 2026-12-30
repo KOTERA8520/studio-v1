@@ -3,13 +3,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelTier } from '@/types/studio';
 import {
+  DEFAULT_VIDEO_STYLE_ID,
   FREE_VIDEO_PLATFORMS,
   MIN_REQUIRED_WEBTOON_CUTS,
   PROMPT_TIER_SPECS,
   SHORTFORM_CLIP_COUNT,
+  VIDEO_STYLE_GROUPS,
+  getVideoStyleById,
   loadSavedShortformPrompts,
+  loadSavedVideoStyleId,
   loadStage2Bundle,
   saveShortformPrompts,
+  saveVideoStyleId,
   type GeneratedClipPrompt,
   type Stage2Bundle,
 } from './shortformConfig';
@@ -89,6 +94,12 @@ export function ShortformStudioPanel({
   });
   const [loadingBundle, setLoadingBundle] = useState(false);
 
+  const [selectedVideoStyleId, setSelectedVideoStyleId] = useState<string>(DEFAULT_VIDEO_STYLE_ID);
+  const selectedVideoStyle = useMemo(
+    () => getVideoStyleById(selectedVideoStyleId),
+    [selectedVideoStyleId],
+  );
+
   const [clips, setClips] = useState<GeneratedClipPrompt[]>([]);
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [selectedClipNum, setSelectedClipNum] = useState<number>(1);
@@ -102,7 +113,6 @@ export function ShortformStudioPanel({
   const [videoPausedOpen, setVideoPausedOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
 
-  // 스크롤 드롭다운 메뉴 상태 (숏폼 무료제작 방법 / 무료제작 사이트 바로가기)
   const [guideMenuOpen, setGuideMenuOpen] = useState(false);
   const [siteMenuOpen, setSiteMenuOpen] = useState(false);
   const guideMenuRef = useRef<HTMLDivElement | null>(null);
@@ -136,6 +146,7 @@ export function ShortformStudioPanel({
 
   useEffect(() => {
     void refreshStage2();
+    setSelectedVideoStyleId(loadSavedVideoStyleId(projectTitle, chapterNumber));
   }, [projectTitle, chapterNumber]);
 
   useEffect(() => {
@@ -164,6 +175,11 @@ export function ShortformStudioPanel({
     setFreeGuideOpen(true);
   };
 
+  const handleVideoStyleChange = (nextStyleId: string) => {
+    setSelectedVideoStyleId(nextStyleId);
+    saveVideoStyleId(projectTitle, chapterNumber, nextStyleId);
+  };
+
   const handleCopyText = async (key: string, text: string, label: string) => {
     if (!text) return;
     try {
@@ -181,7 +197,7 @@ export function ShortformStudioPanel({
     const text = clips
       .map(
         (c) =>
-          `=== 클립 #${c.clipNumber} (${c.timeRange}) · ${c.title} ===\n[참조 캐릭터] ${c.refCharacterNames.join(', ') || '없음'}\n[영문 프롬프트]\n${c.flowPromptEn}\n[한글 연출]\n${c.flowPromptKo}\n[대사] ${c.dialogue || '-'}\n[오디오] ${c.audioNote}`,
+          `=== 클립 #${c.clipNumber} (${c.timeRange}) · ${c.title} ===\n[동영상 모드] ${c.videoStyleLabel || selectedVideoStyle.label}\n[참조 캐릭터] ${c.refCharacterNames.join(', ') || '없음'}\n[영문 프롬프트]\n${c.flowPromptEn}\n[한글 연출]\n${c.flowPromptKo}\n[대사] ${c.dialogue || '-'}\n[오디오] ${c.audioNote}`,
       )
       .join('\n\n');
     void handleCopyText('ALL', text, '6클립 전체 프롬프트');
@@ -239,14 +255,14 @@ export function ShortformStudioPanel({
 
     if (typeof window !== 'undefined') {
       const ok = window.confirm(
-        `제${chapterNumber}장 숏폼 6클립 프롬프트를 생성하시겠습니까?\n\n• 적용 티어: ${tierSpec.tier} (${tierSpec.engineLabel})\n• 차감 엔스: ${tierSpec.costEns}엔스 (시나리오 생성 단가 동일)\n• 현재 잔액: ${balanceEns.toLocaleString()}엔스 → 예상 잔액: ${(balanceEns - tierSpec.costEns).toLocaleString()}엔스\n• 참조 순서: ① 웹소설 전문 → ② 세계관·캐릭터 → ③ 시나리오 5컷`,
+        `제${chapterNumber}장 숏폼 6클립 프롬프트를 생성하시겠습니까?\n\n• 동영상 모드(전 클립 통일): ${selectedVideoStyle.label}\n• 적용 티어: ${tierSpec.tier} (${tierSpec.engineLabel})\n• 차감 엔스: ${tierSpec.costEns}엔스 (시나리오 생성 단가 동일)\n• 현재 잔액: ${balanceEns.toLocaleString()}엔스 → 예상 잔액: ${(balanceEns - tierSpec.costEns).toLocaleString()}엔스\n• 참조 순서: ① 웹소설 전문 → ② 세계관·캐릭터 → ③ 시나리오 5컷`,
       );
       if (!ok) return;
     }
 
     setIsGeneratingPrompts(true);
     setStatusMessage(
-      `${tierSpec.tier} 엔진으로 1~3순위 참조 기반 6클립 프롬프트 생성 중... (${tierSpec.costEns}엔스)`,
+      `[${selectedVideoStyle.label}] 모드로 6클립 프롬프트 생성 중... (${tierSpec.tier} · ${tierSpec.costEns}엔스)`,
     );
 
     try {
@@ -259,6 +275,11 @@ export function ShortformStudioPanel({
           projectTitle,
           chapterNumber,
           completedCutCount: bundle.completedCutCount,
+          videoStyleId: selectedVideoStyle.id,
+          videoStyleLabel: selectedVideoStyle.label,
+          videoStyleDesc: selectedVideoStyle.descKo,
+          videoStylePromptEn: selectedVideoStyle.promptEn,
+          videoStyleAntiDriftEn: selectedVideoStyle.antiDriftEn,
           novelContent,
           worldviewText,
           characterText,
@@ -302,7 +323,7 @@ export function ShortformStudioPanel({
       setSelectedClipNum(json.clips[0]?.clipNumber || 1);
       saveShortformPrompts(projectTitle, chapterNumber, json.clips);
       onSaveChapterPrompts?.(chapterNumber, json.clips, false);
-      const okMsg = `✓ 제${chapterNumber}장 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감) — 확인 후 [프롬프트 확정]을 눌러 주세요.`;
+      const okMsg = `✓ 제${chapterNumber}장 [${selectedVideoStyle.label}] 6클립 프롬프트 생성 완료! (${json.modelUsed || tierSpec.engineLabel} · ${json.chargedEns ?? 0}엔스 차감)`;
       setStatusMessage(okMsg);
       onNotice?.(okMsg);
     } catch (err) {
@@ -403,7 +424,6 @@ export function ShortformStudioPanel({
             {loadingBundle ? '불러오는 중...' : '2단계 15컷 새로고침'}
           </button>
 
-          {/* 숏폼 무료제작 방법 드롭다운 (스크롤 선택) */}
           <div ref={guideMenuRef} className="relative">
             <button
               type="button"
@@ -479,6 +499,36 @@ export function ShortformStudioPanel({
         </div>
       </div>
 
+      {/* ★ 동영상 시각 모드 선택 바 (4대 계열 · 15종 · 2단계 웹툰 화풍과 독립 통일) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-purple-500/60 bg-purple-950/25 px-3 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          <span className="shrink-0 font-extrabold text-purple-300">
+            🎨 동영상 모드 선택 (전 클립 통일):
+          </span>
+          <select
+            value={selectedVideoStyleId}
+            onChange={(e) => handleVideoStyleChange(e.target.value)}
+            className="min-w-[240px] max-w-full rounded-lg border border-purple-400/70 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
+          >
+            {VIDEO_STYLE_GROUPS.map((group) => (
+              <optgroup key={group.category} label={group.category}>
+                {group.items.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        <div className="text-[11px] text-purple-100 leading-snug">
+          <span className="rounded bg-purple-900/70 px-1.5 py-0.5 text-[10px] font-bold text-purple-200 mr-1.5">
+            {selectedVideoStyle.category}
+          </span>
+          {selectedVideoStyle.descKo}
+        </div>
+      </div>
+
       {/* 미완성 잠금 안내 배너 */}
       {!isWebtoonComplete && (
         <div className="rounded-lg border border-amber-500/60 bg-amber-950/35 px-3 py-2 text-xs text-amber-100">
@@ -540,14 +590,12 @@ export function ShortformStudioPanel({
           </div>
         )}
 
-        {/* 캐릭터 레지스트리 참조 파일 + 무료제작 사이트 바로가기 드롭다운 */}
         <div className="border-t border-slate-800 pt-2.5">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span className="font-bold text-indigo-300">
               👤 캐릭터 레지스트리 참조 파일 ({bundle.characters.length}명) — [📦 4종 1장 저장]으로 인물당 1장씩만 올리세요!
             </span>
 
-            {/* 무료제작 사이트 바로가기 드롭다운 (스크롤 선택) */}
             <div ref={siteMenuRef} className="relative">
               <button
                 type="button"
@@ -694,7 +742,7 @@ export function ShortformStudioPanel({
 
           {clips.length === 0 ? (
             <div className="py-8 text-center text-[11px] text-slate-500">
-              [6클립 프롬프트 생성] 버튼을 누르면 0초~60초 구간 6개 프롬프트가 생성됩니다.
+              위에서 <strong>동영상 모드</strong>를 고른 뒤 [6클립 프롬프트 생성] 버튼을 누르세요.
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -742,7 +790,9 @@ export function ShortformStudioPanel({
             <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-center">
               <div className="text-3xl">🎬</div>
               <p className="max-w-md text-xs leading-relaxed text-slate-300">
-                완성된 웹툰 <strong>15컷</strong>과 <strong>웹소설 전문 · 세계관 · 캐릭터 · 시나리오 5컷</strong>을 모두 참조해 10초 클립 프롬프트 6개를 한 번에 만듭니다.
+                현재 선택 모드: <strong className="text-purple-300">{selectedVideoStyle.label}</strong>
+                <br />
+                웹툰 화풍과 무관하게 6개 전 클립을 선택한 동영상 모드로 통일해 생성합니다.
               </p>
               <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-[11px] text-slate-400">
                 현재 잔액: <strong className="text-emerald-300">{balanceEns.toLocaleString()}엔스</strong> ·
@@ -770,9 +820,16 @@ export function ShortformStudioPanel({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
                 <div>
-                  <h3 className="text-sm font-extrabold text-purple-300">
-                    클립 #{selectedClip.clipNumber} ({selectedClip.timeRange}) · {selectedClip.title}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3 className="text-sm font-extrabold text-purple-300">
+                      클립 #{selectedClip.clipNumber} ({selectedClip.timeRange}) · {selectedClip.title}
+                    </h3>
+                    {selectedClip.videoStyleLabel && (
+                      <span className="rounded border border-purple-500/60 bg-purple-950/70 px-2 py-0.5 text-[10px] font-bold text-purple-200">
+                        {selectedClip.videoStyleLabel}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-slate-400">
                     첨부 권장 캐릭터:{' '}
                     <span className="font-semibold text-amber-200">
@@ -809,7 +866,7 @@ export function ShortformStudioPanel({
 
               <div className="space-y-1">
                 <div className="text-[11px] font-bold text-emerald-300">
-                  무료 영상 사이트 붙여넣기용 영문 프롬프트 (Google Flow · Dreamina · PixVerse 공용)
+                  무료 영상 사이트 붙여넣기용 영문 프롬프트 (선택 동영상 모드 통일 반영됨)
                 </div>
                 <textarea
                   rows={5}
@@ -851,7 +908,7 @@ export function ShortformStudioPanel({
                     {copiedKey === `KO-${selectedClip.clipNumber}` ? '✓ 복사됨' : '한글 복사'}
                   </button>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5 text-[11px] leading-relaxed text-slate-200">
+                <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5 text-[11px] leading-relaxed text-slate-200 whitespace-pre-wrap">
                   {selectedClip.flowPromptKo}
                 </div>
               </div>
@@ -871,7 +928,6 @@ export function ShortformStudioPanel({
                 </div>
               </div>
 
-              {/* 하단 대형 확정 & 출판 액션 바 */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-700/60 bg-emerald-950/30 p-3">
                 <div className="text-[11px] text-emerald-100">
                   {isConfirmed
