@@ -140,9 +140,9 @@ export default function NoahWithdrawalAdminModal({
   const [expReason, setExpReason] = useState('기장세무사 저자 수익 정산 신고자료 제출');
 
   // 세율 설정 입력 상태
-  const [taxVersionInput, setTaxVersionInput] = useState('2026-INIT-ZERO');
-  const [taxIncomePctInput, setTaxIncomePctInput] = useState('0');
-  const [taxLocalPctInput, setTaxLocalPctInput] = useState('0');
+  const [taxVersionInput, setTaxVersionInput] = useState('2027-FIXED-2.2');
+  const [taxIncomePctInput, setTaxIncomePctInput] = useState('2');
+  const [taxLocalPctInput, setTaxLocalPctInput] = useState('0.2');
   const [taxFeeInput, setTaxFeeInput] = useState('500');
   const [taxEffectiveDateInput, setTaxEffectiveDateInput] = useState('2027-01-01');
   const [taxNoteInput, setTaxNoteInput] = useState('');
@@ -805,6 +805,32 @@ export default function NoahWithdrawalAdminModal({
 
                   {selectedItem.status === 'REQUESTED' && (
                     <div className="space-y-2 rounded-lg border border-indigo-700/60 bg-indigo-950/20 p-2.5">
+                      {(() => {
+                        const incomeBps = taxSettings?.incomeTaxRateBps ?? 200;
+                        const localBps = taxSettings?.localTaxRateBps ?? 20;
+                        const gross = selectedItem.amountEns;
+                        const incTax = Math.floor((gross * incomeBps) / 10000);
+                        const locTax = Math.floor((gross * localBps) / 10000);
+                        const totalTax = incTax + locTax;
+                        const net = Math.max(0, gross - totalTax);
+                        const totalPct = ((incomeBps + localBps) / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+                        return (
+                          <div className="rounded-lg border border-emerald-500/50 bg-slate-950 p-2.5 text-[11px] space-y-1">
+                            <div className="flex items-center justify-between text-slate-300">
+                              <span>세전 신청금액</span>
+                              <span className="font-mono font-bold text-white">{gross.toLocaleString()}원</span>
+                            </div>
+                            <div className="flex items-center justify-between text-rose-300">
+                              <span>원천징수 예정 ({totalPct}%)</span>
+                              <span className="font-mono font-bold">-{totalTax.toLocaleString()}원 (소득 {incTax.toLocaleString()} + 지방 {locTax.toLocaleString()})</span>
+                            </div>
+                            <div className="flex items-center justify-between border-t border-slate-800 pt-1 text-xs font-extrabold text-emerald-300">
+                              <span>승인 후 실제 송금 예정액</span>
+                              <span className="font-mono text-sm">{net.toLocaleString()}원</span>
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <input
                         value={adminMemo}
                         onChange={(e) => setAdminMemo(e.target.value)}
@@ -843,6 +869,30 @@ export default function NoahWithdrawalAdminModal({
                       <div className="text-[11px] font-bold text-emerald-300">
                         계좌 이체 완료 후 PAID 전환
                       </div>
+                      {(() => {
+                        const gross = selectedItem.grossKrw ?? selectedItem.amountEns;
+                        const incTax = selectedItem.incomeTaxKrw ?? 0;
+                        const locTax = selectedItem.localTaxKrw ?? 0;
+                        const totalTax = incTax + locTax;
+                        const net = selectedItem.netPayoutKrw ?? Math.max(0, gross - totalTax);
+                        const totalPct = (((selectedItem.incomeTaxRateBps ?? 0) + (selectedItem.localTaxRateBps ?? 0)) / 100)
+                          .toFixed(2)
+                          .replace(/\.00$/, '')
+                          .replace(/(\.\d)0$/, '$1');
+                        return (
+                          <div className="rounded-lg border-2 border-emerald-400/80 bg-slate-950 p-3 text-center space-y-1">
+                            <div className="text-[11px] font-bold text-emerald-300">
+                              🏦 실제 협회 계좌에서 송금할 금액 (원천징수 {totalPct}% 공제 후)
+                            </div>
+                            <div className="font-mono text-xl font-extrabold text-emerald-200">
+                              {net.toLocaleString()}원
+                            </div>
+                            <div className="text-[10px] text-slate-300">
+                              세전 {gross.toLocaleString()}원 − 원천세 {totalTax.toLocaleString()}원 (소득세 {incTax.toLocaleString()}원 + 지방소득세 {locTax.toLocaleString()}원) · 협회 이체수수료 {selectedItem.transferFeeKrw.toLocaleString()}원 별도
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           type="date"
@@ -875,9 +925,15 @@ export default function NoahWithdrawalAdminModal({
                   )}
 
                   {selectedItem.status === 'PAID' && (
-                    <div className="rounded border border-emerald-700/60 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200">
-                      지급 완료일: <b>{String(selectedItem.paidAt || '').slice(0, 10)}</b> · 참조번호:{' '}
-                      <b>{selectedItem.transferRef || '-'}</b>
+                    <div className="rounded border border-emerald-700/60 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200 space-y-0.5">
+                      <div>
+                        지급 완료일: <b>{String(selectedItem.paidAt || '').slice(0, 10)}</b> · 참조번호:{' '}
+                        <b>{selectedItem.transferRef || '-'}</b>
+                      </div>
+                      <div>
+                        실지급액: <b>{(selectedItem.netPayoutKrw ?? selectedItem.amountEns).toLocaleString()}원</b>{' '}
+                        (세전 {(selectedItem.grossKrw ?? selectedItem.amountEns).toLocaleString()}원 / 원천세 -{((selectedItem.incomeTaxKrw || 0) + (selectedItem.localTaxKrw || 0)).toLocaleString()}원)
+                      </div>
                     </div>
                   )}
 
