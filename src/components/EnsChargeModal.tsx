@@ -103,6 +103,8 @@ export function EnsChargeModal({
 
   const [wdItems, setWdItems] = useState<WithdrawalItem[]>([]);
   const [wdActiveItem, setWdActiveItem] = useState<WithdrawalItem | null>(null);
+  const [wdIncomeRateBps, setWdIncomeRateBps] = useState(200);
+  const [wdLocalRateBps, setWdLocalRateBps] = useState(20);
   const [wdLoading, setWdLoading] = useState(false);
   const [wdSubmitting, setWdSubmitting] = useState(false);
   const [wdNotice, setWdNotice] = useState('');
@@ -212,6 +214,10 @@ export function EnsChargeModal({
         activeItem?: WithdrawalItem | null;
         balanceEns?: number;
         earnedEns?: number;
+        taxSettings?: {
+          incomeTaxRateBps?: number;
+          localTaxRateBps?: number;
+        };
         error?: string;
       };
       if (!res.ok || !json.success) {
@@ -219,6 +225,14 @@ export function EnsChargeModal({
       }
       setWdItems(Array.isArray(json.items) ? json.items : []);
       setWdActiveItem(json.activeItem || null);
+      if (json.taxSettings) {
+        if (typeof json.taxSettings.incomeTaxRateBps === 'number') {
+          setWdIncomeRateBps(json.taxSettings.incomeTaxRateBps);
+        }
+        if (typeof json.taxSettings.localTaxRateBps === 'number') {
+          setWdLocalRateBps(json.taxSettings.localTaxRateBps);
+        }
+      }
       if (typeof json.balanceEns === 'number' && typeof json.earnedEns === 'number') {
         onConverted(json.balanceEns, json.earnedEns);
       }
@@ -716,6 +730,34 @@ export function EnsChargeModal({
                       </label>
                     </div>
 
+                    {(() => {
+                      const previewGross = Math.max(0, Math.trunc(Number(wdAmount) || 0));
+                      const previewIncomeTax = Math.floor((previewGross * wdIncomeRateBps) / 10000);
+                      const previewLocalTax = Math.floor((previewGross * wdLocalRateBps) / 10000);
+                      const previewTotalTax = previewIncomeTax + previewLocalTax;
+                      const previewNet = Math.max(0, previewGross - previewTotalTax);
+                      const totalRatePct = ((wdIncomeRateBps + wdLocalRateBps) / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+                      const incomeRatePct = (wdIncomeRateBps / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+                      const localRatePct = (wdLocalRateBps / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+                      if (previewGross < 10000) return null;
+                      return (
+                        <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/20 p-2.5 text-[11px] space-y-1">
+                          <div className="flex items-center justify-between text-slate-300">
+                            <span>신청 금액 (세전)</span>
+                            <span className="font-mono font-semibold">{previewGross.toLocaleString()}원</span>
+                          </div>
+                          <div className="flex items-center justify-between text-rose-300">
+                            <span>원천징수 ({totalRatePct}%: 소득세 {incomeRatePct}% + 지방소득세 {localRatePct}%)</span>
+                            <span className="font-mono font-semibold">-{previewTotalTax.toLocaleString()}원</span>
+                          </div>
+                          <div className="flex items-center justify-between border-t border-emerald-500/30 pt-1 text-xs font-extrabold text-emerald-300">
+                            <span>실수령 예정액</span>
+                            <span className="font-mono">{previewNet.toLocaleString()}원</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <button
                       type="button"
                       disabled={wdSubmitting || earnedEns < 10000}
@@ -792,10 +834,12 @@ export function EnsChargeModal({
                               </button>
                             )}
                           </div>
-                          {item.status === 'PAID' && item.paidAt && (
+                          {(item.status === 'APPROVED_DEDUCTED' || item.status === 'PAID') && (
                             <div className="text-[10px] text-emerald-300">
-                              지급 완료: {String(item.paidAt).slice(0, 16)}
-                              {item.transferRef ? ` · 참조번호: ${item.transferRef}` : ''}
+                              실입금{item.status === 'PAID' ? ' 완료' : ' 예정'}: <b>{(item.netPayoutKrw ?? item.amountEns).toLocaleString()}원</b>
+                              {' '}(원천세 -{((item.incomeTaxKrw || 0) + (item.localTaxKrw || 0)).toLocaleString()}원)
+                              {item.status === 'PAID' && item.paidAt ? ` · 지급일 ${String(item.paidAt).slice(0, 10)}` : ''}
+                              {item.status === 'PAID' && item.transferRef ? ` · 참조번호: ${item.transferRef}` : ''}
                             </div>
                           )}
                           {item.status === 'REJECTED' && item.rejectReason && (
