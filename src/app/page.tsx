@@ -4718,82 +4718,156 @@ const handleGenerateNovel = async (
         </div>
       </header>
 
+      {viewLayout !== 'SINGLE' && (
+        <div className="mx-3 sm:mx-4 mt-3 sm:mt-4 bg-slate-900 border border-slate-800 rounded-lg p-3 sm:p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="relative shrink-0 w-14 h-20 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-1.5 flex flex-col justify-between overflow-hidden">
+              <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
+              <div className="ml-1 h-full border border-amber-400/45 rounded-[3px] p-1 flex flex-col justify-between min-w-0">
+                <div className="text-[7px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
+                  {genre || '미선택'}
+                </div>
+                <div className="text-[9px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words">
+                  {currentProjectTitle}
+                </div>
+                <div className="text-[7px] text-amber-300/75 border-t border-amber-400/25 pt-0.5 truncate">
+                  {currentChapter}/{TOTAL_CHAPTERS}장
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-bold text-emerald-300 text-sm truncate">
+                  현재 프로젝트: 《{currentProjectTitle}》
+                </span>
+                <span className="text-[11px] bg-slate-800 text-slate-200 px-2 py-0.5 rounded font-semibold">
+                  제{currentChapter}장 / 총 {TOTAL_CHAPTERS}장
+                </span>
+                {isSeriesTitleConfirmed && (
+                  <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded">
+                    ✓ 제목 확정됨
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 truncate">
+                장르: {genre || '미선택'} · 분할 작업 모드 ({viewLayout === 'SPLIT_2' ? '2분할' : '3분할'})
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenStudioFromHeader('NOVEL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                activeStage === 'NOVEL'
+                  ? 'bg-emerald-600 text-white border-emerald-300'
+                  : 'bg-slate-950 hover:bg-slate-800 text-emerald-300 border-emerald-700/70'
+              }`}
+            >
+              1단계 · 웹소설
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenStudioFromHeader('STORYBOARD')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                activeStage === 'STORYBOARD'
+                  ? 'bg-blue-600 text-white border-blue-300'
+                  : 'bg-slate-950 hover:bg-slate-800 text-blue-300 border-blue-700/70'
+              }`}
+            >
+              2단계 · 웹툰
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenStudioFromHeader('VIDEO')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                activeStage === 'VIDEO'
+                  ? 'bg-purple-600 text-white border-purple-300'
+                  : 'bg-slate-950 hover:bg-slate-800 text-purple-300 border-purple-700/70'
+              }`}
+            >
+              3단계 · 숏폼영상
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className={`flex-1 grid ${gridColsClass} gap-4 p-3 sm:p-4`}>
         {isStageVisible('NOVEL') && (
           <section
             onClick={() => setActiveStage('NOVEL')}
             className={`${getSectionSpanClass('NOVEL')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
           >
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-800 pb-3">
-              <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                <div className="relative shrink-0 w-16 h-24 sm:w-24 sm:h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2 sm:p-2.5 flex flex-col justify-between overflow-hidden">
-                  <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
-                  <div className="ml-1.5 sm:ml-2 h-full border border-amber-400/45 rounded-[3px] p-1 sm:p-1.5 flex flex-col justify-between min-w-0">
-                    <div className="text-[7px] sm:text-[8px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
-                      {genre || '미선택'}
+            {viewLayout === 'SINGLE' ? (
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-800 pb-3">
+                <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                  <div className="relative shrink-0 w-16 h-24 sm:w-24 sm:h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2 sm:p-2.5 flex flex-col justify-between overflow-hidden">
+                    <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
+                    <div className="ml-1.5 sm:ml-2 h-full border border-amber-400/45 rounded-[3px] p-1 sm:p-1.5 flex flex-col justify-between min-w-0">
+                      <div className="text-[7px] sm:text-[8px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
+                        {genre || '미선택'}
+                      </div>
+                      <div className="text-[10px] sm:text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words drop-shadow">
+                        {currentProjectTitle}
+                      </div>
+                      <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-0.5">
+                        <span className="truncate">HARDCOVER</span>
+                        <span className="shrink-0">{TOTAL_CHAPTERS}장</span>
+                      </div>
                     </div>
-                    <div className="text-[10px] sm:text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words drop-shadow">
-                      {currentProjectTitle}
+                  </div>
+
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h2 className="font-bold text-emerald-400 text-xs sm:text-base break-keep">
+                        1단계: 웹소설 텍스트 스튜디오 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+                      </h2>
+                      {isSeriesTitleConfirmed && (
+                        <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded max-w-full truncate">
+                          ✓ 제목 확정: 《{currentProjectTitle}》
+                        </span>
+                      )}
                     </div>
-                    <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-0.5">
-                      <span className="truncate">HARDCOVER</span>
-                      <span className="shrink-0">{TOTAL_CHAPTERS}장</span>
-                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed break-keep">
+                      ① 세계관·캐릭터 통합 세트 확정 → ② 30장 인덱스(목차) 확정 → ③ 제목 확정 및 회차별 본문 완성
+                    </p>
                   </div>
                 </div>
 
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <h2 className="font-bold text-emerald-400 text-xs sm:text-base break-keep">
-                      1단계: 웹소설 텍스트 스튜디오 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
-                    </h2>
-                    {isSeriesTitleConfirmed && (
-                      <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded max-w-full truncate">
-                        ✓ 제목 확정: 《{currentProjectTitle}》
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed break-keep">
-                    ① 세계관·캐릭터 통합 세트 확정 → ② 30장 인덱스(목차) 확정 → ③ 제목 확정 및 회차별 본문 완성
-                  </p>
+                <div className="grid grid-cols-2 md:flex items-center gap-2 shrink-0 w-full md:w-auto">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenStudioFromHeader('STORYBOARD');
+                    }}
+                    className="h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition bg-slate-950 hover:bg-slate-900 text-blue-300 border-blue-700/70"
+                  >
+                    <span className="text-[10px] opacity-80">2단계</span>
+                    <span className="text-xs md:text-sm font-extrabold leading-snug">
+                      웹툰 스튜디오
+                    </span>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenStudioFromHeader('VIDEO');
+                    }}
+                    className="h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition bg-slate-950 hover:bg-slate-900 text-purple-300 border-purple-700/70"
+                  >
+                    <span className="text-[10px] opacity-80">3단계</span>
+                    <span className="text-xs md:text-sm font-extrabold leading-snug">
+                      숏폼영상 스튜디오
+                    </span>
+                  </button>
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 md:flex items-center gap-2 shrink-0 w-full md:w-auto">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenStudioFromHeader('STORYBOARD');
-                  }}
-                  className={`h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition ${
-                    activeStage === 'STORYBOARD'
-                      ? 'bg-blue-600 text-white border-blue-300'
-                      : 'bg-slate-950 hover:bg-slate-900 text-blue-300 border-blue-700/70'
-                  }`}
-                >
-                  <span className="text-[10px] opacity-80">2단계</span>
-                  <span className="text-xs md:text-sm font-extrabold leading-snug">
-                    웹툰 스튜디오
-                  </span>
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenStudioFromHeader('VIDEO');
-                  }}
-                  className={`h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition ${
-                    activeStage === 'VIDEO'
-                      ? 'bg-purple-600 text-white border-purple-300'
-                      : 'bg-slate-950 hover:bg-slate-900 text-purple-300 border-purple-700/70'
-                  }`}
-                >
-                  <span className="text-[10px] opacity-80">3단계</span>
-                  <span className="text-xs md:text-sm font-extrabold leading-snug">
-                    숏폼영상 스튜디오
-                  </span>
-                </button>
+            ) : (
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h2 className="font-bold text-emerald-400 text-sm">
+                  1단계: 웹소설 텍스트 스튜디오 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+                </h2>
               </div>
-            </div>
+            )}
 
             <div className="bg-slate-950/90 border border-slate-800 rounded px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2 flex-wrap">
               <span>
@@ -6423,14 +6497,82 @@ const handleGenerateNovel = async (
             onClick={() => setActiveStage('STORYBOARD')}
             className={`${getSectionSpanClass('STORYBOARD')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h2 className="font-bold text-blue-400 text-sm">
-                2단계: 웹툰 스튜디오 (제{currentChapter}장)
-              </h2>
-              <span className="text-[11px] bg-slate-800 px-2 py-0.5 rounded text-slate-400">
-                {storyboards.length}컷
-              </span>
-            </div>
+            {viewLayout === 'SINGLE' ? (
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-800 pb-3">
+                <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                  <div className="relative shrink-0 w-16 h-24 sm:w-24 sm:h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2 sm:p-2.5 flex flex-col justify-between overflow-hidden">
+                    <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
+                    <div className="ml-1.5 sm:ml-2 h-full border border-amber-400/45 rounded-[3px] p-1 sm:p-1.5 flex flex-col justify-between min-w-0">
+                      <div className="text-[7px] sm:text-[8px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
+                        {genre || '미선택'}
+                      </div>
+                      <div className="text-[10px] sm:text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words drop-shadow">
+                        {currentProjectTitle}
+                      </div>
+                      <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-0.5">
+                        <span className="truncate">HARDCOVER</span>
+                        <span className="shrink-0">{TOTAL_CHAPTERS}장</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h2 className="font-bold text-blue-400 text-xs sm:text-base break-keep">
+                        2단계: 웹툰 스튜디오 (제{currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+                      </h2>
+                      {isSeriesTitleConfirmed && (
+                        <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded max-w-full truncate">
+                          ✓ 제목 확정: 《{currentProjectTitle}》
+                        </span>
+                      )}
+                      <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-slate-300">
+                        {storyboards.length}컷
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed break-keep">
+                      장면 컷 분할 · 일관된 캐릭터 구도 연출 · 웹툰 이미지 생성 및 상점 출판
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:flex items-center gap-2 shrink-0 w-full md:w-auto">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenStudioFromHeader('NOVEL');
+                    }}
+                    className="h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition bg-slate-950 hover:bg-slate-900 text-emerald-300 border-emerald-700/70"
+                  >
+                    <span className="text-[10px] opacity-80">1단계</span>
+                    <span className="text-xs md:text-sm font-extrabold leading-snug">
+                      웹소설 스튜디오
+                    </span>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenStudioFromHeader('VIDEO');
+                    }}
+                    className="h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition bg-slate-950 hover:bg-slate-900 text-purple-300 border-purple-700/70"
+                  >
+                    <span className="text-[10px] opacity-80">3단계</span>
+                    <span className="text-xs md:text-sm font-extrabold leading-snug">
+                      숏폼영상 스튜디오
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h2 className="font-bold text-blue-400 text-sm">
+                  2단계: 웹툰 스튜디오 (제{currentChapter}장)
+                </h2>
+                <span className="text-[11px] bg-slate-800 px-2 py-0.5 rounded text-slate-400">
+                  {storyboards.length}컷
+                </span>
+              </div>
+            )}
 
             <StoryboardPanel
               projectTitle={currentProjectTitle}
@@ -6469,8 +6611,72 @@ const handleGenerateNovel = async (
         {isStageVisible('VIDEO') && (
           <section
             onClick={() => setActiveStage('VIDEO')}
-            className={`${getSectionSpanClass('VIDEO')} flex flex-col`}
+            className={`${getSectionSpanClass('VIDEO')} flex flex-col space-y-3`}
           >
+            {viewLayout === 'SINGLE' && (
+              <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                  <div className="relative shrink-0 w-16 h-24 sm:w-24 sm:h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2 sm:p-2.5 flex flex-col justify-between overflow-hidden">
+                    <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
+                    <div className="ml-1.5 sm:ml-2 h-full border border-amber-400/45 rounded-[3px] p-1 sm:p-1.5 flex flex-col justify-between min-w-0">
+                      <div className="text-[7px] sm:text-[8px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
+                        {genre || '미선택'}
+                      </div>
+                      <div className="text-[10px] sm:text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words drop-shadow">
+                        {currentProjectTitle}
+                      </div>
+                      <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-0.5">
+                        <span className="truncate">HARDCOVER</span>
+                        <span className="shrink-0">{TOTAL_CHAPTERS}장</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h2 className="font-bold text-purple-400 text-xs sm:text-base break-keep">
+                        3단계: 숏폼영상 스튜디오 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+                      </h2>
+                      {isSeriesTitleConfirmed && (
+                        <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded max-w-full truncate">
+                          ✓ 제목 확정: 《{currentProjectTitle}》
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed break-keep">
+                      10초 단위 영상 프롬프트 구성 · 장면별 모션 연출 및 숏폼 제작
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:flex items-center gap-2 shrink-0 w-full md:w-auto">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenStudioFromHeader('NOVEL');
+                    }}
+                    className="h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition bg-slate-950 hover:bg-slate-900 text-emerald-300 border-emerald-700/70"
+                  >
+                    <span className="text-[10px] opacity-80">1단계</span>
+                    <span className="text-xs md:text-sm font-extrabold leading-snug">
+                      웹소설 스튜디오
+                    </span>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenStudioFromHeader('STORYBOARD');
+                    }}
+                    className="h-14 md:h-28 w-full md:w-28 px-2.5 rounded-xl text-xs font-bold border flex flex-row md:flex-col items-center justify-center text-center gap-1.5 shadow-lg transition bg-slate-950 hover:bg-slate-900 text-blue-300 border-blue-700/70"
+                  >
+                    <span className="text-[10px] opacity-80">2단계</span>
+                    <span className="text-xs md:text-sm font-extrabold leading-snug">
+                      웹툰 스튜디오
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
             <ShortformStudioPanel
               projectTitle={currentProjectTitle}
               chapterNumber={currentChapter}
