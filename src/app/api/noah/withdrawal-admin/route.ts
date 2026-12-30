@@ -487,6 +487,12 @@ export async function POST(req: NextRequest) {
           { status: 404, headers: NO_STORE_HEADERS },
         );
       }
+      if (row.rrn_enc === '__PURGED__') {
+        return NextResponse.json(
+          { success: false, error: '세무 신고 완료 후 민감 개인정보 원문이 이미 영구 파기된 건입니다.' },
+          { status: 410, headers: NO_STORE_HEADERS },
+        );
+      }
 
       let holderName = '';
       let rrnDigits = '';
@@ -711,16 +717,23 @@ export async function POST(req: NextRequest) {
         let accountNumber = r.account_number_masked;
 
         if (includeUnmasked) {
-          const [decName, decRrn, decPhone, decAcc] = await Promise.all([
-            decryptWithdrawalPii(req, r.holder_name_enc),
-            decryptWithdrawalPii(req, r.rrn_enc),
-            decryptWithdrawalPii(req, r.phone_enc),
-            decryptWithdrawalPii(req, r.account_number_enc),
-          ]);
-          holderName = decName;
-          rrn = formatRrnWithHyphen(decRrn);
-          phone = decPhone;
-          accountNumber = decAcc;
+          if (r.rrn_enc === '__PURGED__') {
+            holderName = `${r.holder_name_masked}(파기됨)`;
+            rrn = `${r.rrn_masked}(파기됨)`;
+            phone = `${r.phone_masked}(파기됨)`;
+            accountNumber = `${r.account_number_masked}(파기됨)`;
+          } else {
+            const [decName, decRrn, decPhone, decAcc] = await Promise.all([
+              decryptWithdrawalPii(req, r.holder_name_enc),
+              decryptWithdrawalPii(req, r.rrn_enc),
+              decryptWithdrawalPii(req, r.phone_enc),
+              decryptWithdrawalPii(req, r.account_number_enc),
+            ]);
+            holderName = decName;
+            rrn = formatRrnWithHyphen(decRrn);
+            phone = decPhone;
+            accountNumber = decAcc;
+          }
         }
 
         csvLines.push(
@@ -788,6 +801,131 @@ export async function POST(req: NextRequest) {
           'Content-Disposition': `attachment; filename="${fileName}"`,
         },
       });
+    }
+
+    if (action === 'PURGE_PII') {
+      const mode = String(body.mode || 'SINGLE').trim().toUpperCase();
+      const reauthPasscode = String(body.reauthPasscode || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 200);
+
+      if (reason.length < 2) {
+        return NextResponse.json(
+          { success: false, error: '민감 개인정보 파기 사유를 2자 이상 입력해 주세요.' },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+      const reauthOk = await verifyChairmanReauthPasscode(req, reauthPasscode);
+      if (!reauthOk) {
+        await recordWithdrawalAuditLog(db, {
+          requestId: mode === 'SINGLE' ? Math.trunc(Number(body.requestId)) || null : null,
+          action: 'PURGE_PII_DENIED',
+          ctx,
+          reason: `재인증 실패: ${reason}`,
+        });
+        return NextResponse.json(
+          { success: false, error: '재인증 비밀번호가 일치하지 않습니다.' },
+          { status: 403, headers: NO_STORE_HEADERS },
+        );
+      }
+
+      if (mode === 'ALL_PAID') {
+        const updAll = await db
+          .prepare(
+            `UPDATE withdrawal_requests
+             SET holder_name_enc = '__PURGED__',
+                 rrn_enc = '__PURGED__',
+                 phone_enc = '__PURGED__',
+                 account_number_enc = '__PURGED__',
+                 updated_at = datetime('now')
+             WHERE status = 'PAID' AND rrn_enc != '__PURGED__'`,
+          )
+          .run();
+        const purgedCount = updAll.meta?.changes ?? 0;
+        await recordWithdrawalAuditLog(db, {
+          requestId: null,
+          requestNo: null,
+          action: 'PURGE_PII_ALL_PAID',
+          ctx,
+          reason,
+          meta: { purgedCount },
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            purgedCount,
+            message: `지급 완료(PAID) ${purgedCount}건의 민감 개인정보 원문을 영구 파기했습니다. (정산 원장·마스킹 기록은 보존됨)`,
+          },
+          { status: 200, headers: NO_STORE_HEADERS },
+        );
+      }
+
+      const requestId = Math.trunc(Number(body.requestId));
+      if (!Number.isFinite(requestId) || requestId <= 0) {
+        return NextResponse.json(
+          { success: false, error: '유효한 출금 신청 ID가 필요합니다.' },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+
+      const upd = await db
+        .prepare(
+          `UPDATE withdrawal_requests
+           SET holder_name_enc = '__PURGED__',
+               rrn_enc = '__PURGED__',
+               phone_enc = '__PURGED__',
+               account_number_enc = '__PURGED__',
+               updated_at = datetime('now')
+           WHERE id = ? AND status = 'PAID' AND rrn_enc != '__PURGED__'`,
+        )
+        .bind(requestId)
+        .run();
+
+      if ((upd.meta?.changes ?? 0) === 0) {
+        const existing = await db
+          .prepare(`SELECT status, rrn_enc FROM withdrawal_requests WHERE id = ? LIMIT 1`)
+          .bind(requestId)
+          .first<{ status: string; rrn_enc: string }>();
+        if (!existing) {
+          return NextResponse.json(
+            { success: false, error: '해당 출금 신청건을 찾을 수 없습니다.' },
+            { status: 404, headers: NO_STORE_HEADERS },
+          );
+        }
+        if (existing.rrn_enc === '__PURGED__') {
+          return NextResponse.json(
+            { success: false, error: '이미 원문이 파기된 건입니다.' },
+            { status: 409, headers: NO_STORE_HEADERS },
+          );
+        }
+        return NextResponse.json(
+          { success: false, error: '지급 완료(PAID) 상태인 건만 민감 개인정보를 파기할 수 있습니다.' },
+          { status: 409, headers: NO_STORE_HEADERS },
+        );
+      }
+
+      const updatedRow = await db
+        .prepare(`SELECT * FROM withdrawal_requests WHERE id = ? LIMIT 1`)
+        .bind(requestId)
+        .first<WithdrawalRequestRow>();
+
+      if (updatedRow) {
+        await recordWithdrawalAuditLog(db, {
+          requestId: updatedRow.id,
+          requestNo: updatedRow.request_no,
+          action: 'PURGE_PII',
+          ctx,
+          reason,
+        });
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          item: updatedRow ? toWithdrawalPublicItem(updatedRow) : null,
+          message: `${updatedRow?.request_no || ''} 민감 개인정보 원문이 영구 파기되었습니다.`,
+        },
+        { status: 200, headers: NO_STORE_HEADERS },
+      );
     }
 
     return NextResponse.json(
