@@ -85,6 +85,12 @@ export async function GET(req: NextRequest) {
         minEns: WITHDRAWAL_MIN_ENS,
         unitEns: WITHDRAWAL_UNIT_ENS,
         transferFeeKrw: settings.transfer_fee_krw,
+        taxSettings: {
+          ruleVersion: settings.rule_version,
+          incomeTaxRateBps: settings.income_tax_rate_bps,
+          localTaxRateBps: settings.local_tax_rate_bps,
+          effectiveFromPaidDate: settings.effective_from_paid_date,
+        },
         activeItem,
         items,
       },
