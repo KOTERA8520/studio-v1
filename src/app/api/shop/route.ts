@@ -1119,6 +1119,142 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === 'AUTHOR_RESTORE_WEBTOON') {
+      const itemId = String(body.itemId || '').trim();
+      if (!itemId) {
+        return NextResponse.json({ success: false, error: 'itemId가 필요합니다.' }, { status: 400 });
+      }
+      const item = await db
+        .prepare(`SELECT id, category, title, author_email, chapter_no, content_text FROM shop_items WHERE id = ?`)
+        .bind(itemId)
+        .first<{ id: string; category: string; title: string; author_email: string; chapter_no: number; content_text: string | null }>();
+      if (!item || item.category !== 'webtoon') {
+        return NextResponse.json({ success: false, error: '해당 웹툰 상품을 찾을 수 없습니다.' }, { status: 404 });
+      }
+      const isChairmanUser = await verifyChairmanRequest(req, String(body.passcode || ''));
+      if (item.author_email !== userSession.email && !isChairmanUser) {
+        const maskedAuthor = item.author_email.replace(/^(.{2}).*(@.*)$/, '$1***$2');
+        return NextResponse.json(
+          {
+            success: false,
+            error: `이 웹툰은 다른 계정(${maskedAuthor})으로 출판되었습니다. 출판하신 계정으로 로그인하거나 협회장 집무실 인증 상태에서 역가져오기를 실행해 주세요.`,
+          },
+          { status: 403 },
+        );
+      }
+      const cutsJson = await loadShopWebtoonCutsJson(db, item.id, item.content_text);
+      let cuts: Array<{ imageUrl: string; caption?: string }> = [];
+      if (cutsJson) {
+        try {
+          const parsed = JSON.parse(cutsJson) as { cuts?: Array<{ imageUrl: string; caption?: string }> } | Array<{ imageUrl: string; caption?: string }>;
+          cuts = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.cuts) ? parsed.cuts : [];
+        } catch {
+          cuts = [];
+        }
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          itemId: item.id,
+          title: item.title,
+          chapterNo: item.chapter_no,
+          cuts,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'GET_PROJECT_WEBTOON_COVERS') {
+      const rawTitle = normalizeBaseProjectTitle(String(body.projectTitle || body.title || ''));
+      if (!rawTitle) {
+        return NextResponse.json({ success: true, items: [] });
+      }
+      await ensureCoverTables(db);
+      await ensureWebtoonCutsTable(db);
+      const isChairmanUser = await verifyChairmanRequest(req, String(body.passcode || ''));
+      const titleLike = `${rawTitle} (제%장)`;
+
+      const webtoonCutRes = isChairmanUser
+        ? await db
+            .prepare(
+              `SELECT s.chapter_no, c.cut_idx, c.image_data
+               FROM shop_items s
+               JOIN shop_webtoon_cuts c ON c.item_id = s.id
+               WHERE s.category = 'webtoon'
+                 AND s.status IN ('APPROVED', 'CANCEL_REQUESTED')
+                 AND (s.title = ? OR s.title LIKE ?)
+               ORDER BY s.chapter_no ASC, c.cut_idx ASC
+               LIMIT 90`,
+            )
+            .bind(rawTitle, titleLike)
+            .all<{ chapter_no: number; cut_idx: number; image_data: string }>()
+        : await db
+            .prepare(
+              `SELECT s.chapter_no, c.cut_idx, c.image_data
+               FROM shop_items s
+               JOIN shop_webtoon_cuts c ON c.item_id = s.id
+               WHERE s.category = 'webtoon'
+                 AND s.author_email = ?
+                 AND s.status IN ('APPROVED', 'CANCEL_REQUESTED')
+                 AND (s.title = ? OR s.title LIKE ?)
+               ORDER BY s.chapter_no ASC, c.cut_idx ASC
+               LIMIT 90`,
+            )
+            .bind(userSession.email, rawTitle, titleLike)
+            .all<{ chapter_no: number; cut_idx: number; image_data: string }>();
+
+      const items: Array<{ chapterNo: number; label: string; src: string }> = [];
+      const seen = new Set<string>();
+      for (const r of webtoonCutRes.results || []) {
+        const src = String(r.image_data || '').trim();
+        if (!src || seen.has(src)) continue;
+        seen.add(src);
+        items.push({
+          chapterNo: Number(r.chapter_no || 1),
+          label: `제${Number(r.chapter_no || 1)}장 #${Number(r.cut_idx || 0) + 1}`,
+          src,
+        });
+      }
+
+      const candRes = isChairmanUser
+        ? await db
+            .prepare(
+              `SELECT chapter_no, slot_idx, image_data
+               FROM shop_cover_candidates
+               WHERE project_title = ? OR project_title LIKE ?
+               ORDER BY chapter_no ASC, slot_idx ASC
+               LIMIT 90`,
+            )
+            .bind(rawTitle, titleLike)
+            .all<{ chapter_no: number; slot_idx: number; image_data: string }>()
+        : await db
+            .prepare(
+              `SELECT chapter_no, slot_idx, image_data
+               FROM shop_cover_candidates
+               WHERE author_email = ? AND (project_title = ? OR project_title LIKE ?)
+               ORDER BY chapter_no ASC, slot_idx ASC
+               LIMIT 90`,
+            )
+            .bind(userSession.email, rawTitle, titleLike)
+            .all<{ chapter_no: number; slot_idx: number; image_data: string }>();
+
+      for (const r of candRes.results || []) {
+        const src = String(r.image_data || '').trim();
+        if (!src || seen.has(src)) continue;
+        seen.add(src);
+        items.push({
+          chapterNo: Number(r.chapter_no || 1),
+          label: `제${Number(r.chapter_no || 1)}장 표지#${Number(r.slot_idx || 0) + 1}`,
+          src,
+        });
+      }
+
+      return NextResponse.json(
+        { success: true, items },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     if (action === 'CHECK_DUPLICATE') {
       const rawCat = String(body.category || '').trim();
       const category = rawCat === 'novelVoice' || rawCat === 'webtoon' || rawCat === 'shortform' ? rawCat : 'novel';
