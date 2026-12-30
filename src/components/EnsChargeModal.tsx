@@ -106,6 +106,19 @@ export function EnsChargeModal({
   const [wdIncomeRateBps, setWdIncomeRateBps] = useState(200);
   const [wdLocalRateBps, setWdLocalRateBps] = useState(20);
   const [wdLockedEarnedEns, setWdLockedEarnedEns] = useState(0);
+
+  const [fcOpen, setFcOpen] = useState(false);
+  const [fcReason, setFcReason] = useState('');
+  const [fcSubmitting, setFcSubmitting] = useState(false);
+  const [fcError, setFcError] = useState('');
+  const [fcStatus, setFcStatus] = useState<{
+    amountEns: number;
+    cooldownDays: number;
+    eligible: boolean;
+    daysLeft: number;
+    nextAvailableDate: string | null;
+    monthlyCapReached: boolean;
+  } | null>(null);
   const [wdLoading, setWdLoading] = useState(false);
   const [wdSubmitting, setWdSubmitting] = useState(false);
   const [wdNotice, setWdNotice] = useState('');
@@ -339,10 +352,84 @@ export function EnsChargeModal({
     }
   };
 
+  const fetchFreeChargeStatus = async () => {
+    if (!email) return;
+    try {
+      const res = await fetch('/api/ens', {
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        freeCharge?: {
+          amountEns: number;
+          cooldownDays: number;
+          eligible: boolean;
+          daysLeft: number;
+          nextAvailableDate: string | null;
+          monthlyCapReached: boolean;
+        };
+      };
+      if (res.ok && json.success && json.freeCharge) {
+        setFcStatus(json.freeCharge);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSubmitFreeCharge = async () => {
+    const cleaned = fcReason.trim();
+    if (cleaned.length < 10) {
+      setFcError('무료충전 사유를 10자 이상 간단히 입력해 주세요.');
+      return;
+    }
+    setFcSubmitting(true);
+    setFcError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/ens', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'FREE_CHARGE_REQUEST', reason: cleaned }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        balanceEns?: number;
+        earnedEns?: number;
+        freeCharge?: {
+          amountEns: number;
+          cooldownDays: number;
+          eligible: boolean;
+          daysLeft: number;
+          nextAvailableDate: string | null;
+          monthlyCapReached: boolean;
+        };
+        message?: string;
+        error?: string;
+      };
+      if (json.freeCharge) setFcStatus(json.freeCharge);
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '무료충전 요청에 실패했습니다.');
+      }
+      onConverted(json.balanceEns ?? balanceEns, json.earnedEns ?? earnedEns);
+      setFcReason('');
+      setFcOpen(false);
+      setNotice(`✓ ${json.message || '200엔스가 즉시 충전되었습니다.'}`);
+      void fetchNotices();
+    } catch (err) {
+      setFcError(err instanceof Error ? err.message : '무료충전 요청 오류');
+    } finally {
+      setFcSubmitting(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen || !email) return;
     void fetchNotices();
     void fetchWithdrawals();
+    void fetchFreeChargeStatus();
     if (activeTab === 'LOGS') {
       void fetchLogs();
     }
@@ -519,6 +606,78 @@ export function EnsChargeModal({
                 </span>
               )}
             </div>
+
+            {email && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/20 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs font-bold text-emerald-300">
+                    🎁 매월 200엔스 무료충전 (30일 1회)
+                  </div>
+                  {fcStatus && !fcStatus.eligible ? (
+                    <span className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[10px] font-semibold text-slate-300">
+                      {fcStatus.monthlyCapReached
+                        ? '이번 달 지원 한도 소진'
+                        : `다음 가능일: ${fcStatus.nextAvailableDate || ''} (${fcStatus.daysLeft}일 남음)`}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFcError('');
+                        setFcOpen((prev) => !prev);
+                      }}
+                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-emerald-500"
+                    >
+                      {fcOpen ? '닫기' : '엔스 무료충전 요청하기'}
+                    </button>
+                  )}
+                </div>
+
+                {fcOpen && (!fcStatus || fcStatus.eligible) && (
+                  <div className="space-y-2 border-t border-emerald-500/30 pt-2">
+                    <p className="text-[11px] text-emerald-100 leading-relaxed">
+                      매월(30일당 1회) <b>200엔스</b>까지 무료 충전을 요청하실 수 있습니다. 간단한 사유를 적어주시면 즉시 충전됩니다.
+                    </p>
+                    <textarea
+                      rows={2}
+                      maxLength={300}
+                      value={fcReason}
+                      onChange={(e) => setFcReason(e.target.value)}
+                      placeholder="무료충전 사유를 10자 이상 입력해 주세요 (예: 3장 집필 마무리 테스트 중 엔스가 조금 부족합니다)"
+                      className="w-full resize-none rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-slate-400">
+                        {fcReason.trim().length} / 10자 이상
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFcOpen(false);
+                            setFcError('');
+                          }}
+                          className="rounded-lg bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
+                        >
+                          취소
+                        </button>
+                        <button
+                          type="button"
+                          disabled={fcSubmitting}
+                          onClick={() => void handleSubmitFreeCharge()}
+                          className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          {fcSubmitting ? '충전 중...' : '확인 (200엔스 충전)'}
+                        </button>
+                      </div>
+                    </div>
+                    {fcError && (
+                      <div className="text-[11px] font-semibold text-rose-400">{fcError}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-200">
