@@ -33,7 +33,31 @@ interface UserNoticeItem {
   created_at: string;
 }
 
-type ModalTab = 'WALLET' | 'LOGS' | 'NOTICES';
+interface WithdrawalItem {
+  id: number;
+  requestNo: string;
+  email: string;
+  amountEns: number;
+  status: 'REQUESTED' | 'APPROVED_DEDUCTED' | 'PAID' | 'REJECTED' | 'CANCELED';
+  statusLabel: string;
+  holderNameMasked: string;
+  rrnMasked: string;
+  phoneMasked: string;
+  bankName: string;
+  accountNumberMasked: string;
+  grossKrw: number | null;
+  incomeTaxKrw: number | null;
+  localTaxKrw: number | null;
+  netPayoutKrw: number | null;
+  requestedAt: string;
+  approvedAt: string | null;
+  paidAt: string | null;
+  transferRef: string | null;
+  rejectReason: string | null;
+  canceledAt: string | null;
+}
+
+type ModalTab = 'WALLET' | 'WITHDRAW' | 'LOGS' | 'NOTICES';
 type LogFilter = 'ALL' | 'SPENT' | 'ADDED' | 'REFUND';
 
 const CHARGE_PRESETS = [
@@ -76,6 +100,23 @@ export function EnsChargeModal({
   const [notices, setNotices] = useState<UserNoticeItem[]>([]);
   const [noticesLoading, setNoticesLoading] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  const [wdItems, setWdItems] = useState<WithdrawalItem[]>([]);
+  const [wdActiveItem, setWdActiveItem] = useState<WithdrawalItem | null>(null);
+  const [wdLoading, setWdLoading] = useState(false);
+  const [wdSubmitting, setWdSubmitting] = useState(false);
+  const [wdNotice, setWdNotice] = useState('');
+  const [wdError, setWdError] = useState('');
+  const [wdAmount, setWdAmount] = useState('10000');
+  const [wdHolderName, setWdHolderName] = useState('');
+  const [wdRrn, setWdRrn] = useState('');
+  const [wdShowRrn, setWdShowRrn] = useState(false);
+  const [wdPhone, setWdPhone] = useState('');
+  const [wdBankName, setWdBankName] = useState('');
+  const [wdAccountNumber, setWdAccountNumber] = useState('');
+  const [wdHolderMatch, setWdHolderMatch] = useState(false);
+  const [wdPrivacyConsent, setWdPrivacyConsent] = useState(false);
+  const [wdIdempKey, setWdIdempKey] = useState(() => `wd_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
 
   const fetchLogs = async () => {
     if (!email) return;
@@ -156,11 +197,137 @@ export function EnsChargeModal({
     }
   };
 
+  const fetchWithdrawals = async () => {
+    if (!email) return;
+    setWdLoading(true);
+    setWdError('');
+    try {
+      const res = await fetch('/api/withdrawals', {
+        cache: 'no-store',
+        credentials: 'include',
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        items?: WithdrawalItem[];
+        activeItem?: WithdrawalItem | null;
+        balanceEns?: number;
+        earnedEns?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '출금 내역을 불러오지 못했습니다.');
+      }
+      setWdItems(Array.isArray(json.items) ? json.items : []);
+      setWdActiveItem(json.activeItem || null);
+      if (typeof json.balanceEns === 'number' && typeof json.earnedEns === 'number') {
+        onConverted(json.balanceEns, json.earnedEns);
+      }
+    } catch (err) {
+      setWdError(err instanceof Error ? err.message : '출금 내역 조회 오류');
+    } finally {
+      setWdLoading(false);
+    }
+  };
+
+  const handleSubmitWithdrawal = async () => {
+    const amt = Math.trunc(Number(wdAmount));
+    if (!Number.isFinite(amt) || amt < 10000 || amt % 10000 !== 0) {
+      setWdError('최소 10,000엔스 이상, 10,000엔스 단위로 입력해 주세요.');
+      return;
+    }
+    if (amt > earnedEns) {
+      setWdError(`출금 가능한 저자 수익 엔스(${earnedEns.toLocaleString()}엔스)를 초과했습니다.`);
+      return;
+    }
+    if (!wdHolderMatch || !wdPrivacyConsent) {
+      setWdError('본인 명의 계좌 확인과 개인정보 수집·이용 동의에 모두 체크해 주세요.');
+      return;
+    }
+
+    setWdSubmitting(true);
+    setWdError('');
+    setWdNotice('');
+    try {
+      const res = await fetch('/api/withdrawals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'CREATE',
+          idempotencyKey: wdIdempKey,
+          amountEns: amt,
+          holderName: wdHolderName.trim(),
+          rrn: wdRrn.replace(/\D/g, ''),
+          phone: wdPhone.replace(/\D/g, ''),
+          bankName: wdBankName.trim(),
+          accountNumber: wdAccountNumber.replace(/\D/g, ''),
+          accountHolderMatch: wdHolderMatch,
+          privacyConsent: wdPrivacyConsent,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        item?: WithdrawalItem;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '출금 신청에 실패했습니다.');
+      }
+      setWdNotice(`✓ ${json.message || '출금 신청이 접수되었습니다.'}`);
+      // 민감 입력값 즉시 초기화
+      setWdRrn('');
+      setWdAccountNumber('');
+      setWdShowRrn(false);
+      setWdHolderMatch(false);
+      setWdPrivacyConsent(false);
+      setWdIdempKey(`wd_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+      await fetchWithdrawals();
+      void fetchNotices();
+    } catch (err) {
+      setWdError(err instanceof Error ? err.message : '출금 신청 오류');
+    } finally {
+      setWdSubmitting(false);
+    }
+  };
+
+  const handleCancelWithdrawal = async (requestId: number, requestNo: string) => {
+    if (typeof window !== 'undefined' && !window.confirm(`출금 신청(${requestNo})을 취소하시겠습니까?`)) {
+      return;
+    }
+    setWdError('');
+    setWdNotice('');
+    try {
+      const res = await fetch('/api/withdrawals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ action: 'CANCEL', requestId }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '출금 신청 취소에 실패했습니다.');
+      }
+      setWdNotice(`✓ ${json.message || '신청이 취소되었습니다.'}`);
+      await fetchWithdrawals();
+      void fetchNotices();
+    } catch (err) {
+      setWdError(err instanceof Error ? err.message : '취소 처리 오류');
+    }
+  };
+
   useEffect(() => {
     if (!isOpen || !email) return;
     void fetchNotices();
     if (activeTab === 'LOGS') {
       void fetchLogs();
+    }
+    if (activeTab === 'WITHDRAW') {
+      void fetchWithdrawals();
     }
   }, [isOpen, email, activeTab]);
 
@@ -240,7 +407,7 @@ export function EnsChargeModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-lg border border-slate-800 bg-slate-950 p-1 text-xs">
           <button
             type="button"
             onClick={() => setActiveTab('WALLET')}
@@ -254,6 +421,17 @@ export function EnsChargeModal({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('WITHDRAW')}
+            className={`rounded-md py-2 font-bold transition ${
+              activeTab === 'WITHDRAW'
+                ? 'bg-indigo-500 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            💸 출금 신청
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('LOGS')}
             className={`rounded-md py-2 font-bold transition ${
               activeTab === 'LOGS'
@@ -261,7 +439,7 @@ export function EnsChargeModal({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            📜 사용·충전 내역서
+            📜 사용·충전 내역
           </button>
           <button
             type="button"
@@ -272,7 +450,7 @@ export function EnsChargeModal({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            🎁 받은 선물 쪽지
+            🎁 선물 · 정산 쪽지
             {unreadCount > 0 && (
               <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
                 {unreadCount}
@@ -364,6 +542,272 @@ export function EnsChargeModal({
             )}
 
             {notice && <div className="text-[11px] font-semibold text-emerald-300">{notice}</div>}
+          </div>
+        )}
+
+        {activeTab === 'WITHDRAW' && (
+          <div className="flex min-h-0 flex-1 flex-col space-y-3 overflow-y-auto pr-1 text-xs">
+            {!email ? (
+              <div className="rounded-lg border border-dashed border-slate-700 py-10 text-center text-xs text-slate-400">
+                구글 드라이브 로그인 후 저자 수익 엔스 출금을 신청할 수 있습니다.
+              </div>
+            ) : (
+              <>
+                <div className="rounded-lg border border-cyan-500/40 bg-slate-950 p-3 flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <div className="text-[11px] text-slate-400">출금 가능 저자 수익 엔스 (50% 적립분)</div>
+                    <div className="mt-0.5 text-lg font-extrabold text-cyan-300">
+                      {earnedEns.toLocaleString()} <span className="text-xs font-semibold">엔스</span>
+                    </div>
+                  </div>
+                  <div className="text-right text-[10px] text-slate-400 leading-relaxed">
+                    <div>최소 10,000엔스 · 10,000엔스 단위</div>
+                    <div>신청 시 차감 없음 · 관리자 승인 시 차감</div>
+                  </div>
+                </div>
+
+                {wdActiveItem ? (
+                  <div className="rounded-lg border border-amber-500/60 bg-amber-950/30 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-200">
+                        진행 중인 출금 신청: {wdActiveItem.requestNo}
+                      </span>
+                      <span className="rounded bg-amber-500/20 border border-amber-400/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                        {wdActiveItem.statusLabel}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-200">
+                      신청 금액: <b>{wdActiveItem.amountEns.toLocaleString()}엔스</b> · 입금은행: {wdActiveItem.bankName} ({wdActiveItem.accountNumberMasked})
+                    </div>
+                    <div className="text-[10px] text-amber-200/80">
+                      처리 중(대기/승인)인 건이 완료·반려·취소된 뒤 추가 신청할 수 있습니다.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 space-y-2.5">
+                    <div className="text-xs font-bold text-indigo-300">개인 저자 현금 출금 신청서</div>
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <label className="text-[11px] text-slate-300">신청 금액 (10,000엔스 단위)</label>
+                        <div className="flex gap-1">
+                          {[10000, 30000, 50000].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setWdAmount(String(preset))}
+                              className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-slate-800"
+                            >
+                              {(preset / 10000).toLocaleString()}만
+                            </button>
+                          ))}
+                          {earnedEns >= 10000 && (
+                            <button
+                              type="button"
+                              onClick={() => setWdAmount(String(Math.floor(earnedEns / 10000) * 10000))}
+                              className="rounded border border-indigo-600/60 bg-indigo-950/60 px-2 py-0.5 text-[10px] font-semibold text-indigo-200 hover:bg-indigo-900"
+                            >
+                              전액(1만단위)
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="number"
+                        min={10000}
+                        step={10000}
+                        value={wdAmount}
+                        onChange={(e) => setWdAmount(e.target.value)}
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs font-bold text-cyan-200"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">성명 (예금주 본인)</label>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          value={wdHolderName}
+                          onChange={(e) => setWdHolderName(e.target.value)}
+                          placeholder="홍길동"
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">연락처 (휴대폰)</label>
+                        <input
+                          type="tel"
+                          autoComplete="off"
+                          value={wdPhone}
+                          onChange={(e) => setWdPhone(e.target.value)}
+                          placeholder="01012345678"
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] text-slate-300">주민등록번호 (13자리 · DB 암호화 보관)</label>
+                        <button
+                          type="button"
+                          onClick={() => setWdShowRrn((prev) => !prev)}
+                          className="text-[10px] text-slate-400 hover:text-cyan-300"
+                        >
+                          {wdShowRrn ? '숨기기' : '입력값 보기'}
+                        </button>
+                      </div>
+                      <input
+                        type={wdShowRrn ? 'text' : 'password'}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={14}
+                        value={wdRrn}
+                        onChange={(e) => setWdRrn(e.target.value.replace(/[^\d-]/g, ''))}
+                        placeholder="숫자 13자리 (하이픈 없이 입력 가능)"
+                        className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">은행명</label>
+                        <input
+                          type="text"
+                          autoComplete="off"
+                          value={wdBankName}
+                          onChange={(e) => setWdBankName(e.target.value)}
+                          placeholder="국민 / 신한 / 카카오뱅크"
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-[11px] text-slate-300">본인 명의 계좌번호</label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={wdAccountNumber}
+                          onChange={(e) => setWdAccountNumber(e.target.value.replace(/[^\d-]/g, ''))}
+                          placeholder="숫자만 입력 (하이픈 자동 제거)"
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 rounded border border-slate-800 bg-slate-900/60 p-2.5 text-[11px] text-slate-300">
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={wdHolderMatch}
+                          onChange={(e) => setWdHolderMatch(e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 accent-indigo-500"
+                        />
+                        <span>신청인 본인의 개인 저자 수익이며, 본인 명의 계좌임을 확인합니다.</span>
+                      </label>
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={wdPrivacyConsent}
+                          onChange={(e) => setWdPrivacyConsent(e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 accent-indigo-500"
+                        />
+                        <span>원천징수 신고 및 계좌이체 정산을 위한 개인정보(성명·주민번호·연락처·계좌번호) 암호화 수집·이용에 동의합니다.</span>
+                      </label>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={wdSubmitting || earnedEns < 10000}
+                      onClick={() => void handleSubmitWithdrawal()}
+                      className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-extrabold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                    >
+                      {wdSubmitting
+                        ? '신청 접수 중...'
+                        : earnedEns < 10000
+                          ? '최소 10,000엔스부터 신청 가능'
+                          : `${(Math.trunc(Number(wdAmount) || 0)).toLocaleString()}엔스 출금 신청하기`}
+                    </button>
+                  </div>
+                )}
+
+                {wdError && <div className="text-[11px] font-semibold text-rose-400">{wdError}</div>}
+                {wdNotice && <div className="text-[11px] font-semibold text-emerald-300">{wdNotice}</div>}
+
+                <div className="space-y-2 border-t border-slate-800 pt-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-200">내 출금 신청 내역</span>
+                    <button
+                      type="button"
+                      disabled={wdLoading}
+                      onClick={() => void fetchWithdrawals()}
+                      className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                    >
+                      {wdLoading ? '조회 중...' : '↻ 새로고침'}
+                    </button>
+                  </div>
+                  {wdLoading && wdItems.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-slate-400">내역을 불러오는 중...</div>
+                  ) : wdItems.length === 0 ? (
+                    <div className="rounded border border-dashed border-slate-800 py-5 text-center text-[11px] text-slate-500">
+                      아직 출금 신청 내역이 없습니다.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {wdItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[11px] space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono font-bold text-cyan-300">{item.requestNo}</span>
+                              <span className="font-bold text-white">{item.amountEns.toLocaleString()}엔스</span>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                item.status === 'PAID'
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/70'
+                                  : item.status === 'APPROVED_DEDUCTED'
+                                    ? 'bg-indigo-950 text-indigo-200 border border-indigo-700/70'
+                                    : item.status === 'REQUESTED'
+                                      ? 'bg-amber-950 text-amber-200 border border-amber-700/70'
+                                      : 'bg-slate-900 text-slate-400 border border-slate-700'
+                              }`}
+                            >
+                              {item.statusLabel}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                            <span>
+                              {item.bankName} ({item.accountNumberMasked}) · 신청 {String(item.requestedAt || '').slice(0, 16)}
+                            </span>
+                            {item.status === 'REQUESTED' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCancelWithdrawal(item.id, item.requestNo)}
+                                className="rounded border border-rose-700/70 bg-rose-950/70 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-900"
+                              >
+                                신청 취소
+                              </button>
+                            )}
+                          </div>
+                          {item.status === 'PAID' && item.paidAt && (
+                            <div className="text-[10px] text-emerald-300">
+                              지급 완료: {String(item.paidAt).slice(0, 16)}
+                              {item.transferRef ? ` · 참조번호: ${item.transferRef}` : ''}
+                            </div>
+                          )}
+                          {item.status === 'REJECTED' && item.rejectReason && (
+                            <div className="text-[10px] text-rose-300">반려 사유: {item.rejectReason}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
 
