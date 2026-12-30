@@ -424,10 +424,13 @@ export async function POST(req: NextRequest) {
           },
         });
 
+        const paidGross = updatedRow.gross_krw ?? updatedRow.amount_ens;
+        const paidTax = (updatedRow.income_tax_krw ?? 0) + (updatedRow.local_tax_krw ?? 0);
+        const paidNet = updatedRow.net_payout_krw ?? Math.max(0, paidGross - paidTax);
         await sendWithdrawalNotice(
           db,
           updatedRow.email,
-          `[지급 완료] 신청번호 ${updatedRow.request_no} (${updatedRow.amount_ens.toLocaleString()}엔스)의 계좌 이체가 완료되었습니다. (지급일: ${paidAtValue.slice(0, 10)}, 참조번호: ${transferRef})`,
+          `[지급 완료] 신청번호 ${updatedRow.request_no} 계좌 이체가 완료되었습니다. (세전 ${paidGross.toLocaleString()}원 / 원천징수 -${paidTax.toLocaleString()}원 / 실입금액 ${paidNet.toLocaleString()}원 / 지급일: ${paidAtValue.slice(0, 10)} / 참조번호: ${transferRef})`,
           ctx.actorEmail,
         );
       }
