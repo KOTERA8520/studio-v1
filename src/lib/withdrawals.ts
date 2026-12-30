@@ -392,7 +392,7 @@ export async function ensureWithdrawalSchema(db: D1DatabaseLike): Promise<void> 
       `INSERT OR IGNORE INTO withdrawal_tax_settings
         (id, rule_version, income_tax_rate_bps, local_tax_rate_bps, transfer_fee_krw, effective_from_paid_date, tax_note, updated_by)
        VALUES
-        (1, '2026-INIT-ZERO', 0, 0, ?, '2027-01-01', '기장세무사 확정 전 기본값(0%)', 'SYSTEM')`,
+        (1, '2027-FIXED-2.2', 200, 20, ?, '2027-01-01', '확정 원천징수율 (소득세 2.0% + 지방소득세 0.2% = 2.2%)', 'SYSTEM')`,
     )
     .bind(WITHDRAWAL_DEFAULT_TRANSFER_FEE_KRW)
     .run();
@@ -428,12 +428,12 @@ export async function getWithdrawalTaxSettings(
 
   return {
     id: 1,
-    rule_version: '2026-INIT-ZERO',
-    income_tax_rate_bps: 0,
-    local_tax_rate_bps: 0,
+    rule_version: '2027-FIXED-2.2',
+    income_tax_rate_bps: 200,
+    local_tax_rate_bps: 20,
     transfer_fee_krw: WITHDRAWAL_DEFAULT_TRANSFER_FEE_KRW,
     effective_from_paid_date: '2027-01-01',
-    tax_note: '기장세무사 확정 전 기본값(0%)',
+    tax_note: '확정 원천징수율 (소득세 2.0% + 지방소득세 0.2% = 2.2%)',
     updated_by: 'SYSTEM',
     updated_at: new Date().toISOString(),
   };
@@ -966,10 +966,12 @@ export async function approveAndDeductWithdrawal(
     return { ok: false, status: 500, error: '승인 후 신청건 재조회에 실패했습니다.' };
   }
 
+  const totalTaxKrw = calc.incomeTaxKrw + calc.localTaxKrw;
+  const totalRatePct = ((calc.incomeTaxRateBps + calc.localTaxRateBps) / 100).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
   await sendWithdrawalNotice(
     db,
     target.email,
-    `[정산 승인] 신청번호 ${target.request_no} (${target.amount_ens.toLocaleString()}엔스) 승인 및 수익 엔스 차감이 완료되었습니다. 계좌 이체 완료 후 다시 안내드리겠습니다.`,
+    `[정산 승인] 신청번호 ${target.request_no} 승인 및 수익 엔스 차감이 완료되었습니다. (세전 ${calc.grossKrw.toLocaleString()}원 / 원천징수 ${totalRatePct}%: -${totalTaxKrw.toLocaleString()}원 / 실입금 예정액: ${calc.netPayoutKrw.toLocaleString()}원) 계좌 이체 완료 후 다시 안내드리겠습니다.`,
     ctx.actorEmail,
   );
 
