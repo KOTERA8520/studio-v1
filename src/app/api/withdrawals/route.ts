@@ -76,12 +76,26 @@ export async function GET(req: NextRequest) {
       items.find((item) => item.status === 'REQUESTED' || item.status === 'APPROVED_DEDUCTED') ||
       null;
 
+    // APPROVED_DEDUCTED는 이미 earned_ens에서 차감 완료되었으므로 REQUESTED만 잠금(홀드) 집계
+    const lockedRow = await db
+      .prepare(
+        `SELECT COALESCE(SUM(amount_ens), 0) AS locked_ens
+         FROM withdrawal_requests
+         WHERE email = ? AND status = 'REQUESTED'`,
+      )
+      .bind(user.email)
+      .first<{ locked_ens: number | null }>();
+    const lockedEarnedEns = Math.max(0, Math.trunc(Number(lockedRow?.locked_ens || 0)));
+    const availableEarnedEns = Math.max(0, user.earned_ens - lockedEarnedEns);
+
     return NextResponse.json(
       {
         success: true,
         email: user.email,
         balanceEns: user.balance_ens,
         earnedEns: user.earned_ens,
+        lockedEarnedEns,
+        availableEarnedEns,
         minEns: WITHDRAWAL_MIN_ENS,
         unitEns: WITHDRAWAL_UNIT_ENS,
         transferFeeKrw: settings.transfer_fee_krw,
