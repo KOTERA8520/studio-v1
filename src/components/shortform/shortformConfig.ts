@@ -32,6 +32,218 @@ export const PROMPT_TIER_SPECS: Record<ModelTier, PromptTierSpec> = {
   },
 };
 
+// ===== 동영상 시각 모드 (4대 계열 · 15종) =====
+export interface VideoStyleOption {
+  id: string;
+  category: string;
+  label: string;
+  descKo: string;
+  promptEn: string;
+  antiDriftEn: string;
+}
+
+export interface VideoStyleGroup {
+  category: string;
+  items: VideoStyleOption[];
+}
+
+export const VIDEO_STYLE_GROUPS: VideoStyleGroup[] = [
+  {
+    category: '1. 실사 & 영화 계열 (Realistic & Cinematic)',
+    items: [
+      {
+        id: 'cinematic_film',
+        category: '1. 실사 & 영화 계열',
+        label: '시네마틱 / 영화 모드 (Cinematic / Film)',
+        descKo: '영화 같은 조명, 색감, 피사계 심도(아웃포커싱)가 적용된 고품질 실사 스타일입니다.',
+        promptEn:
+          'Cinematic live-action film mode, dramatic movie lighting, rich filmic color grading, shallow depth of field bokeh, 35mm cinema lens aesthetics, smooth theatrical camera movement',
+        antiDriftEn: 'strictly live-action cinema footage, not 2D cartoon, not flat painting',
+      },
+      {
+        id: 'photorealistic',
+        category: '1. 실사 & 영화 계열',
+        label: '포토리얼리스틱 (Photorealistic)',
+        descKo: '꾸밈없는 실제 카메라 촬영본처럼 자연스러운 질감과 빛을 구현합니다.',
+        promptEn:
+          'Photorealistic raw real-world camera footage, natural unpolished ambient lighting, authentic skin and fabric micro-textures, lifelike physics, documentary realism',
+        antiDriftEn: 'strictly photorealistic live-action video, not stylized illustration or CGI',
+      },
+      {
+        id: 'vintage_film',
+        category: '1. 실사 & 영화 계열',
+        label: '빈티지 / 레트로 필름 (Vintage / VHS / Analog Film)',
+        descKo: '80~90년대 캠코더, 필름 카메라 특유의 노이즈와 바랜 색감을 재현합니다.',
+        promptEn:
+          'Vintage 1980s-1990s analog VHS and retro film camcorder style, faded warm nostalgic color palette, subtle analog film grain and scanline texture, soft halation glow',
+        antiDriftEn: 'strictly retro analog film video look, not crisp sterile modern digital',
+      },
+      {
+        id: 'film_noir',
+        category: '1. 실사 & 영화 계열',
+        label: '필름 누아르 (Film Noir)',
+        descKo: '강한 명암 대비와 흑백 톤을 강조한 고전 스릴러 영화 스타일입니다.',
+        promptEn:
+          'Classic Film Noir thriller cinematography, stark high-contrast black and white monochrome tone, dramatic chiaroscuro shadows, Venetian blind rim light, moody rain-slick tension',
+        antiDriftEn: 'strictly monochrome high-contrast film noir, not bright saturated color',
+      },
+    ],
+  },
+  {
+    category: '2. 애니메이션 & 그래픽 계열 (Animation & Graphic)',
+    items: [
+      {
+        id: 'anime_2d',
+        category: '2. 애니메이션 & 그래픽 계열',
+        label: '2D 애니메이션 / 재패니메이션 (2D Anime)',
+        descKo: '일본 애니메이션 스타일의 선명한 외곽선과 셀 셰이딩(명암 구분)이 특징입니다.',
+        promptEn:
+          'High-end Japanese 2D anime style, crisp clean ink lineart, sharp cel shading, luminous anime eyes and hair highlights, painted theatrical background, fluid 2D animation motion',
+        antiDriftEn: 'strictly 2D hand-drawn Japanese anime, not live-action photo or 3D CGI',
+      },
+      {
+        id: 'animation_3d',
+        category: '2. 애니메이션 & 그래픽 계열',
+        label: '3D 애니메이션 (3D Cartoon / Pixar Style)',
+        descKo: '디즈니나 픽사 영화처럼 입체적이고 부드러운 질감의 3D 캐릭터/배경 스타일입니다.',
+        promptEn:
+          'Polished 3D animated feature film style (Pixar and Disney inspired), expressive stylized 3D characters, soft subsurface skin shading, lush volumetric global illumination, smooth cinematic 3D motion',
+        antiDriftEn: 'strictly stylized 3D CGI animated movie look, not flat 2D drawing or live-action',
+      },
+      {
+        id: 'comic_webtoon',
+        category: '2. 애니메이션 & 그래픽 계열',
+        label: '코믹북 / 웹툰 (Comic Book / Graphic Novel)',
+        descKo: '만화책 특유의 잉크 선, 말풍선 느낌, 하프톤(망점) 효과가 들어간 스타일입니다.',
+        promptEn:
+          'Dynamic comic book and Korean webtoon graphic novel style, bold tapered ink outlines, subtle halftone dot shading texture, high-impact graphic action lines, vivid stylized motion panels',
+        antiDriftEn: 'strictly stylized 2D comic/webtoon art motion, not live-action photography',
+      },
+      {
+        id: 'pixel_art',
+        category: '2. 애니메이션 & 그래픽 계열',
+        label: '픽셀 아트 (Pixel Art)',
+        descKo: '고전 8비트·16비트 게임처럼 도트 그래픽으로 표현되는 모드입니다.',
+        promptEn:
+          'Retro 8-bit and 16-bit pixel art video game style, crisp chunky sprite dots, limited nostalgic arcade color palette, parallax pixel backgrounds, frame-stepped pixel animation motion',
+        antiDriftEn: 'strictly low-resolution crisp pixel art dots, not smooth HD painting or photo',
+      },
+    ],
+  },
+  {
+    category: '3. 회화 & 순수 미술 계열 (Painting & Fine Art)',
+    items: [
+      {
+        id: 'oil_painting',
+        category: '3. 회화 & 순수 미술 계열',
+        label: '유화 (Oil Painting)',
+        descKo: '캔버스 위에 두꺼운 붓터치와 풍부한 유화 물감 질감이 살아있는 클래식한 스타일입니다.',
+        promptEn:
+          'Living classical oil painting animation style on woven canvas, thick sculpted impasto brushstrokes, rich layered oil pigment textures, painterly chiaroscuro lighting, brush-strokes subtly rippling in motion',
+        antiDriftEn: 'strictly thick textured canvas oil painting motion, not flat digital or photography',
+      },
+      {
+        id: 'watercolor',
+        category: '3. 회화 & 순수 미술 계열',
+        label: '수채화 (Watercolor)',
+        descKo: '종이에 물감이 번지는 듯한 투명하고 부드러운 색감의 스타일입니다.',
+        promptEn:
+          'Animated hand-painted watercolor style on textured cotton paper, luminous translucent pigment washes, soft wet-on-wet bleeding edges, delicate storybook ink linework, flowing dreamy color motion',
+        antiDriftEn: 'strictly soft translucent watercolor painting, not harsh neon or live-action',
+      },
+      {
+        id: 'pencil_charcoal',
+        category: '3. 회화 & 순수 미술 계열',
+        label: '스케치 / 목탄화 (Pencil Sketch / Charcoal)',
+        descKo: '연필이나 목탄으로 그린 듯한 흑백의 거친 선화 스타일입니다.',
+        promptEn:
+          'Animated monochrome pencil sketch and rough charcoal drawing on textured paper, raw expressive hatching lines, smudged charcoal shadows, flickering hand-drawn line boiling animation motion',
+        antiDriftEn: 'strictly black-and-white hand-drawn charcoal/pencil sketch, not colored photo',
+      },
+      {
+        id: 'impressionism_concept',
+        category: '3. 회화 & 순수 미술 계열',
+        label: '인상주의 / 판타지 아트 (Impressionism / Concept Art)',
+        descKo: '모네, 반 고흐풍의 붓터치나 게임 원화 같은 몽환적 일러스트 스타일입니다.',
+        promptEn:
+          'Impressionist fine-art and fantasy game concept art animation style, swirling expressive Monet and Van Gogh inspired brushwork, luminous dreamlike color atmosphere, painterly depth and ethereal motion',
+        antiDriftEn: 'strictly dreamy impressionist/fantasy concept illustration, not raw documentary photo',
+      },
+    ],
+  },
+  {
+    category: '4. 조형 & 특수 질감 계열 (Sculpture & Special FX)',
+    items: [
+      {
+        id: 'claymation',
+        category: '4. 조형 & 특수 질감 계열',
+        label: '클레이메이션 / 스톱모션 (Claymation / Stop-motion)',
+        descKo: '점토 인형을 한 프레임씩 찍어 이어 붙인 듯한 아날로그 입체 스타일입니다.',
+        promptEn:
+          'Handcrafted claymation stop-motion animation style, sculpted plasticine clay figures with subtle thumbprint textures, tactile miniature physical sets, studio macro lighting, charming frame-by-frame stop-motion cadence',
+        antiDriftEn: 'strictly physical stop-motion clay miniature look, not smooth 2D or live-action',
+      },
+      {
+        id: 'origami_paper',
+        category: '4. 조형 & 특수 질감 계열',
+        label: '종이 공예 (Origami / Paper Cutout)',
+        descKo: '여러 겹의 종이를 오려 붙인 입체 북아트 같은 질감입니다.',
+        promptEn:
+          'Layered paper cutout and origami stop-motion animation style, stacked matte craft paper textures, crisp die-cut edges with delicate drop shadows, miniature pop-up book stage depth, charming paper-craft movement',
+        antiDriftEn: 'strictly tactile layered paper cutout/origami art, not glossy 3D plastic or photo',
+      },
+      {
+        id: 'cyberpunk_neon',
+        category: '4. 조형 & 특수 질감 계열',
+        label: '사이버펑크 / 네온 (Cyberpunk / Neon)',
+        descKo: '어두운 배경에 형광빛 네온사인과 미래지향적 SF 분위기가 강조된 모드입니다.',
+        promptEn:
+          'Cyberpunk neon sci-fi video style, dark rain-soaked futuristic cityscape, glowing fluorescent magenta cyan and electric neon signage, holographic reflections, high-tech atmospheric fog and sleek dynamic lighting',
+        antiDriftEn: 'strictly futuristic dark neon cyberpunk atmosphere, not bright pastoral daylight',
+      },
+    ],
+  },
+];
+
+export const ALL_VIDEO_STYLES: VideoStyleOption[] = VIDEO_STYLE_GROUPS.flatMap((g) => g.items);
+export const DEFAULT_VIDEO_STYLE_ID = 'cinematic_film';
+
+export function getVideoStyleById(styleId?: string): VideoStyleOption {
+  if (styleId) {
+    const found = ALL_VIDEO_STYLES.find((s) => s.id === styleId);
+    if (found) return found;
+  }
+  return ALL_VIDEO_STYLES[0];
+}
+
+function getVideoStyleStorageKey(projectTitle: string, chapterNumber: number): string {
+  return `nstudio_shortform_style_v1_${encodeURIComponent(projectTitle)}_ch${chapterNumber}`;
+}
+
+export function loadSavedVideoStyleId(projectTitle: string, chapterNumber: number): string {
+  if (typeof window === 'undefined') return DEFAULT_VIDEO_STYLE_ID;
+  try {
+    const saved = window.localStorage.getItem(getVideoStyleStorageKey(projectTitle, chapterNumber));
+    if (saved && ALL_VIDEO_STYLES.some((s) => s.id === saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return DEFAULT_VIDEO_STYLE_ID;
+}
+
+export function saveVideoStyleId(
+  projectTitle: string,
+  chapterNumber: number,
+  styleId: string,
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getVideoStyleStorageKey(projectTitle, chapterNumber), styleId);
+  } catch {
+    // ignore
+  }
+}
+
 export interface FreePlatformTableRow {
   model: string;
   spec: string;
@@ -94,10 +306,6 @@ export interface FreeVideoPlatformSpec {
   caution: string;
 }
 
-/**
- * 무료 숏폼 제작 외부 플랫폼 목록 (위에서 아래 순서대로 드롭다운·탭 자동 노출)
- * 향후 신규 서비스 추가 시 이 배열에 1개 항목만 추가하면 전 화면에 자동 반영됩니다.
- */
 export const FREE_VIDEO_PLATFORMS: FreeVideoPlatformSpec[] = [
   {
     id: 'google_flow',
@@ -265,6 +473,7 @@ export interface GeneratedClipPrompt {
   cameraGuide: string;
   audioNote: string;
   refCharacterNames: string[];
+  videoStyleLabel?: string;
 }
 
 export interface Stage2Bundle {
