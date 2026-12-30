@@ -121,6 +121,7 @@ export interface WithdrawalPublicItem {
   rejectReason: string | null;
   canceledAt: string | null;
   adminMemo: string | null;
+  piiPurged: boolean;
   updatedAt: string;
 }
 
@@ -223,6 +224,7 @@ export function toWithdrawalPublicItem(row: WithdrawalRequestRow): WithdrawalPub
     rejectReason: row.reject_reason,
     canceledAt: row.canceled_at,
     adminMemo: row.admin_memo,
+    piiPurged: row.rrn_enc === '__PURGED__',
     updatedAt: row.updated_at,
   };
 }
@@ -246,7 +248,10 @@ export function getKstDateInfo(date = new Date()): {
   };
 }
 
+let withdrawalSchemaReady = false;
+
 export async function ensureWithdrawalSchema(db: D1DatabaseLike): Promise<void> {
+  if (withdrawalSchemaReady) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS withdrawal_requests (
@@ -410,6 +415,7 @@ export async function ensureWithdrawalSchema(db: D1DatabaseLike): Promise<void> 
       )`,
     )
     .run();
+  withdrawalSchemaReady = true;
 }
 
 export async function getWithdrawalTaxSettings(
