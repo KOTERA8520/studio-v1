@@ -27,6 +27,61 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const mode = String(req.nextUrl.searchParams.get('mode') || '').trim().toLowerCase();
+    if (mode === 'free_charges') {
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS free_charge_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL,
+            amount_ens INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            year_month TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+          )`,
+        )
+        .run();
+      const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+      const ym = `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}`;
+      const [listRes, monthRes, totalRes] = await Promise.all([
+        db
+          .prepare(
+            `SELECT id, email, amount_ens, reason, year_month, created_at
+             FROM free_charge_requests
+             ORDER BY id DESC
+             LIMIT 100`,
+          )
+          .all<{ id: number; email: string; amount_ens: number; reason: string; year_month: string; created_at: string }>(),
+        db
+          .prepare(
+            `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_ens), 0) AS total_ens
+             FROM free_charge_requests
+             WHERE year_month = ?`,
+          )
+          .bind(ym)
+          .first<{ cnt: number; total_ens: number }>(),
+        db
+          .prepare(
+            `SELECT COUNT(*) AS cnt, COALESCE(SUM(amount_ens), 0) AS total_ens
+             FROM free_charge_requests`,
+          )
+          .first<{ cnt: number; total_ens: number }>(),
+      ]);
+      return NextResponse.json(
+        {
+          success: true,
+          yearMonth: ym,
+          monthlyCount: Number(monthRes?.cnt || 0),
+          monthlyEns: Number(monthRes?.total_ens || 0),
+          monthlyCapEns: 30_000,
+          totalCount: Number(totalRes?.cnt || 0),
+          totalEns: Number(totalRes?.total_ens || 0),
+          items: listRes.results || [],
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     const q = String(req.nextUrl.searchParams.get('q') || '').trim().toLowerCase();
     const detailEmail = String(req.nextUrl.searchParams.get('detailEmail') || '').trim().toLowerCase();
 
