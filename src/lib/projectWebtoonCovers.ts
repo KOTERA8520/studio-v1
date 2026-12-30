@@ -193,5 +193,33 @@ export async function collectProjectConfirmedWebtoonImages(
     // ignore
   }
 
+  // 브라우저 로컬이 비어 있어도 출판 상점에 올라간 1~30장 웹툰 컷/표지 후보를 함께 수집
+  try {
+    const res = await fetch('/api/shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        action: 'GET_PROJECT_WEBTOON_COVERS',
+        projectTitle,
+      }),
+    });
+    if (res.ok) {
+      const json = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        items?: Array<{ chapterNo?: number; label?: string; src?: string }>;
+      } | null;
+      if (json?.success && Array.isArray(json.items)) {
+        for (const it of json.items) {
+          if (it?.src) {
+            pushUnique(Number(it.chapterNo || 1), String(it.label || '상점 컷'), it.src);
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore network error
+  }
+
   return items;
 }
