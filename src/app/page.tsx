@@ -1487,6 +1487,11 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
   const [shortformPromptsByChapter, setShortformPromptsByChapter] = useState<Record<number, { clips: any[]; confirmed?: boolean; confirmedAt?: string; updatedAt?: string }>>({});
+  const [webtoonCoverPool, setWebtoonCoverPool] = useState<string[]>([]);
+  const [webtoonCoverIdx, setWebtoonCoverIdx] = useState<number>(0);
+  const [shortformCoverPool, setShortformCoverPool] = useState<string[]>([]);
+  const [shortformCoverIdx, setShortformCoverIdx] = useState<number>(0);
+  const [coverPickerStage, setCoverPickerStage] = useState<'STORYBOARD' | 'VIDEO' | null>(null);
 
   const activeProjectIdRef = useRef<string | null>(null);
   const driveConnectedRef = useRef(false);
@@ -1534,6 +1539,30 @@ const [driveConnected, setDriveConnected] = useState(false);
   useEffect(() => {
     activeProjectIdRef.current = activeProjectId;
   }, [activeProjectId]);
+
+  const handleWebtoonCoverImages = (imgs: string[]) => {
+    setWebtoonCoverPool((prev) => {
+      if (prev.length === imgs.length && prev.every((v, i) => v === imgs[i])) return prev;
+      if (imgs.length > 0 && (prev.length === 0 || webtoonCoverIdx >= imgs.length)) {
+        setWebtoonCoverIdx(Math.floor(Math.random() * imgs.length));
+      } else if (imgs.length === 0) {
+        setWebtoonCoverIdx(0);
+      }
+      return imgs;
+    });
+  };
+
+  const handleShortformCoverImages = (imgs: string[]) => {
+    setShortformCoverPool((prev) => {
+      if (prev.length === imgs.length && prev.every((v, i) => v === imgs[i])) return prev;
+      if (imgs.length > 0 && (prev.length === 0 || shortformCoverIdx >= imgs.length)) {
+        setShortformCoverIdx(Math.floor(Math.random() * imgs.length));
+      } else if (imgs.length === 0) {
+        setShortformCoverIdx(0);
+      }
+      return imgs;
+    });
+  };
 
   useEffect(() => {
     driveConnectedRef.current = driveConnected;
@@ -4719,22 +4748,55 @@ const handleGenerateNovel = async (
       </header>
 
       {viewLayout !== 'SINGLE' && (
-        <div className="mx-3 sm:mx-4 mt-3 sm:mt-4 bg-slate-900 border border-slate-800 rounded-lg p-3 sm:p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div
+          className={`mx-3 sm:mx-4 mt-3 sm:mt-4 bg-slate-900 rounded-lg p-3 sm:p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 border ${
+            activeStage === 'STORYBOARD'
+              ? 'border-blue-500/80 ring-1 ring-blue-400/40 shadow-[0_0_20px_rgba(59,130,246,0.2)]'
+              : activeStage === 'VIDEO'
+                ? 'border-amber-500/90 ring-1 ring-amber-400/50 shadow-[0_0_20px_rgba(217,119,6,0.25)]'
+                : 'border-slate-800'
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div className="relative shrink-0 w-14 h-20 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-1.5 flex flex-col justify-between overflow-hidden">
-              <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
-              <div className="ml-1 h-full border border-amber-400/45 rounded-[3px] p-1 flex flex-col justify-between min-w-0">
-                <div className="text-[7px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
-                  {genre || '미선택'}
-                </div>
-                <div className="text-[9px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words">
-                  {currentProjectTitle}
-                </div>
-                <div className="text-[7px] text-amber-300/75 border-t border-amber-400/25 pt-0.5 truncate">
-                  {currentChapter}/{TOTAL_CHAPTERS}장
+            {activeStage === 'NOVEL' ? (
+              <div className="relative shrink-0 w-14 h-20 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-1.5 flex flex-col justify-between overflow-hidden">
+                <div className="absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
+                <div className="ml-1 h-full border border-amber-400/45 rounded-[3px] p-1 flex flex-col justify-between min-w-0">
+                  <div className="text-[7px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
+                    {genre || '미선택'}
+                  </div>
+                  <div className="text-[9px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words">
+                    {currentProjectTitle}
+                  </div>
+                  <div className="text-[7px] text-amber-300/75 border-t border-amber-400/25 pt-0.5 truncate">
+                    {currentChapter}/{TOTAL_CHAPTERS}장
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (() => {
+              const isBlue = activeStage === 'STORYBOARD';
+              const pool = isBlue ? webtoonCoverPool : (shortformCoverPool.length > 0 ? shortformCoverPool : webtoonCoverPool);
+              const idx = isBlue ? webtoonCoverIdx : shortformCoverIdx;
+              const coverSrc = pool[idx] || pool[0] || '';
+              return (
+                <button
+                  type="button"
+                  onClick={() => pool.length > 0 && setCoverPickerStage(activeStage)}
+                  title={pool.length > 0 ? '클릭하여 표지 이미지 선택' : '확정된 이미지 생성 시 표지 표시'}
+                  className={`relative shrink-0 w-14 h-20 rounded-lg overflow-hidden bg-slate-950 border-2 shadow-lg flex items-center justify-center transition ${
+                    isBlue ? 'border-blue-400 hover:border-blue-300' : 'border-amber-500 hover:border-amber-400'
+                  }`}
+                >
+                  {coverSrc ? (
+                    <img src={coverSrc} alt={currentProjectTitle} className="h-full w-full object-cover" />
+                  ) : (
+                    <span className={`px-1 text-center text-[8px] font-bold leading-tight ${isBlue ? 'text-blue-300' : 'text-amber-300'}`}>
+                      {isBlue ? '웹툰 표지 대기' : '숏폼 표지 대기'}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-bold text-emerald-300 text-sm truncate">
@@ -6495,25 +6557,43 @@ const handleGenerateNovel = async (
         {isStageVisible('STORYBOARD') && (
           <section
             onClick={() => setActiveStage('STORYBOARD')}
-            className={`${getSectionSpanClass('STORYBOARD')} bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col space-y-3`}
+            className={`${getSectionSpanClass('STORYBOARD')} bg-slate-900 border-2 border-blue-500/80 ring-1 ring-blue-400/40 shadow-[0_0_24px_rgba(59,130,246,0.22)] rounded-xl p-4 flex flex-col space-y-3`}
           >
             {viewLayout === 'SINGLE' ? (
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-800 pb-3">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-blue-800/70 pb-3">
                 <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                  <div className="relative shrink-0 w-16 h-24 sm:w-24 sm:h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2 sm:p-2.5 flex flex-col justify-between overflow-hidden">
-                    <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
-                    <div className="ml-1.5 sm:ml-2 h-full border border-amber-400/45 rounded-[3px] p-1 sm:p-1.5 flex flex-col justify-between min-w-0">
-                      <div className="text-[7px] sm:text-[8px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
-                        {genre || '미선택'}
-                      </div>
-                      <div className="text-[10px] sm:text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words drop-shadow">
-                        {currentProjectTitle}
-                      </div>
-                      <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-0.5">
-                        <span className="truncate">HARDCOVER</span>
-                        <span className="shrink-0">{TOTAL_CHAPTERS}장</span>
-                      </div>
-                    </div>
+                  <div className="flex flex-col items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (webtoonCoverPool.length > 0) setCoverPickerStage('STORYBOARD');
+                      }}
+                      title={webtoonCoverPool.length > 0 ? '클릭하여 다른 확정 웹툰 컷으로 표지 변경' : '웹툰 컷을 확정하면 랜덤 표지가 표시됩니다'}
+                      className="group relative w-16 h-24 sm:w-24 sm:h-32 rounded-lg overflow-hidden bg-slate-950 border-2 border-blue-400 shadow-[0_4px_16px_rgba(59,130,246,0.35)] flex flex-col items-center justify-center transition hover:border-blue-300"
+                    >
+                      {webtoonCoverPool[webtoonCoverIdx] ? (
+                        <>
+                          <img
+                            src={webtoonCoverPool[webtoonCoverIdx]}
+                            alt={`${currentProjectTitle} 웹툰 표지`}
+                            className="h-full w-full object-cover"
+                          />
+                          <div className="absolute inset-x-0 bottom-0 bg-blue-950/85 px-1 py-0.5 text-[9px] font-bold text-blue-200 border-t border-blue-500/50">
+                            표지 선택 ({webtoonCoverPool.length}컷)
+                          </div>
+                        </>
+                      ) : (
+                        <div className="p-1.5 text-center space-y-1">
+                          <div className="text-lg">🖼️</div>
+                          <div className="text-[9px] font-bold text-blue-300 leading-tight">
+                            컷 확정 시
+                            <br />
+                            랜덤 표지 표시
+                          </div>
+                        </div>
+                      )}
+                    </button>
                   </div>
 
                   <div className="space-y-1 min-w-0 flex-1">
@@ -6578,6 +6658,7 @@ const handleGenerateNovel = async (
               projectTitle={currentProjectTitle}
               globalTier={selectedTier}
               initialChapterNumber={currentChapter}
+              onConfirmedImagesChange={handleWebtoonCoverImages}
               onEnsChange={(nextBal, nextEarn, canUltra) => {
                 setEnsBalance(nextBal);
                 setEnsEarned(nextEarn);
@@ -6611,30 +6692,54 @@ const handleGenerateNovel = async (
         {isStageVisible('VIDEO') && (
           <section
             onClick={() => setActiveStage('VIDEO')}
-            className={`${getSectionSpanClass('VIDEO')} flex flex-col space-y-3`}
+            className={`${getSectionSpanClass('VIDEO')} bg-slate-900/60 border-2 border-amber-500/90 ring-1 ring-amber-400/50 shadow-[0_0_24px_rgba(217,119,6,0.28)] rounded-xl p-2 sm:p-3 flex flex-col space-y-3`}
           >
             {viewLayout === 'SINGLE' && (
-              <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div className="bg-slate-900 border border-amber-600/60 rounded-lg p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                 <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                  <div className="relative shrink-0 w-16 h-24 sm:w-24 sm:h-32 rounded-r-lg rounded-l-[4px] bg-gradient-to-br from-[#2b1d14] via-[#1b120d] to-[#0f0a07] border border-amber-500/50 shadow-[4px_6px_14px_rgba(0,0,0,0.75)] p-2 sm:p-2.5 flex flex-col justify-between overflow-hidden">
-                    <div className="absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-amber-300/35 via-amber-500/20 to-black/60 border-r border-amber-400/30" />
-                    <div className="ml-1.5 sm:ml-2 h-full border border-amber-400/45 rounded-[3px] p-1 sm:p-1.5 flex flex-col justify-between min-w-0">
-                      <div className="text-[7px] sm:text-[8px] tracking-wider uppercase text-amber-300/80 font-semibold truncate">
-                        {genre || '미선택'}
-                      </div>
-                      <div className="text-[10px] sm:text-[11px] font-serif font-extrabold text-amber-100 leading-tight line-clamp-3 break-words drop-shadow">
-                        {currentProjectTitle}
-                      </div>
-                      <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-amber-300/75 border-t border-amber-400/25 pt-0.5">
-                        <span className="truncate">HARDCOVER</span>
-                        <span className="shrink-0">{TOTAL_CHAPTERS}장</span>
-                      </div>
-                    </div>
+                  <div className="flex flex-col items-center gap-1 shrink-0">
+                    {(() => {
+                      const activePool = shortformCoverPool.length > 0 ? shortformCoverPool : webtoonCoverPool;
+                      const activeSrc = activePool[shortformCoverIdx] || activePool[0] || '';
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (activePool.length > 0) setCoverPickerStage('VIDEO');
+                          }}
+                          title={activePool.length > 0 ? '클릭하여 다른 컷 이미지로 숏폼 표지 변경' : '2단계 웹툰 컷 완성 시 랜덤 표지가 표시됩니다'}
+                          className="group relative w-16 h-24 sm:w-24 sm:h-32 rounded-lg overflow-hidden bg-slate-950 border-2 border-amber-500 shadow-[0_4px_18px_rgba(217,119,6,0.4)] flex flex-col items-center justify-center transition hover:border-amber-400"
+                        >
+                          {activeSrc ? (
+                            <>
+                              <img
+                                src={activeSrc}
+                                alt={`${currentProjectTitle} 숏폼 표지`}
+                                className="h-full w-full object-cover"
+                              />
+                              <div className="absolute inset-x-0 bottom-0 bg-amber-950/90 px-1 py-0.5 text-[9px] font-bold text-amber-200 border-t border-amber-500/60">
+                                표지 선택 ({activePool.length}컷)
+                              </div>
+                            </>
+                          ) : (
+                            <div className="p-1.5 text-center space-y-1">
+                              <div className="text-lg">🎬</div>
+                              <div className="text-[9px] font-bold text-amber-300 leading-tight">
+                                컷 완성 시
+                                <br />
+                                랜덤 표지 표시
+                              </div>
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <h2 className="font-bold text-purple-400 text-xs sm:text-base break-keep">
+                      <h2 className="font-bold text-amber-300 text-xs sm:text-base break-keep">
                         3단계: 숏폼영상 스튜디오 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
                       </h2>
                       {isSeriesTitleConfirmed && (
@@ -6680,6 +6785,7 @@ const handleGenerateNovel = async (
             <ShortformStudioPanel
               projectTitle={currentProjectTitle}
               chapterNumber={currentChapter}
+              onCoverImagesChange={handleShortformCoverImages}
               globalTier={selectedTier}
               balanceEns={ensBalance}
               driveConnected={driveConnected}
@@ -7842,6 +7948,101 @@ const handleGenerateNovel = async (
             >
               {giftPopupNotice.ens_delta > 0 ? '감사히 받기 (확인)' : '확인'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {coverPickerStage && (
+        <div
+          onClick={() => setCoverPickerStage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-2xl space-y-4 rounded-xl bg-slate-900 p-5 text-slate-100 shadow-2xl border-2 ${
+              coverPickerStage === 'STORYBOARD' ? 'border-blue-500' : 'border-amber-500'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className={`text-base font-bold ${coverPickerStage === 'STORYBOARD' ? 'text-blue-300' : 'text-amber-300'}`}>
+                  {coverPickerStage === 'STORYBOARD' ? '🖼️ 2단계 웹툰 표지 이미지 선택' : '🎬 3단계 숏폼영상 표지 이미지 선택'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  확정·완성된 컷 중에서 대표 표지로 표시할 이미지를 선택하세요.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pool = coverPickerStage === 'STORYBOARD'
+                      ? webtoonCoverPool
+                      : (shortformCoverPool.length > 0 ? shortformCoverPool : webtoonCoverPool);
+                    if (pool.length === 0) return;
+                    const rand = Math.floor(Math.random() * pool.length);
+                    if (coverPickerStage === 'STORYBOARD') setWebtoonCoverIdx(rand);
+                    else setShortformCoverIdx(rand);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                    coverPickerStage === 'STORYBOARD'
+                      ? 'bg-blue-600 text-white hover:bg-blue-500'
+                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  }`}
+                >
+                  🎲 랜덤 선택
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCoverPickerStage(null)}
+                  className="text-sm font-bold text-slate-400 hover:text-white"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {(() => {
+              const isBlue = coverPickerStage === 'STORYBOARD';
+              const pool = isBlue
+                ? webtoonCoverPool
+                : (shortformCoverPool.length > 0 ? shortformCoverPool : webtoonCoverPool);
+              const currentIdx = isBlue ? webtoonCoverIdx : shortformCoverIdx;
+              return pool.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  표지로 선택할 수 있는 확정 이미지가 아직 없습니다.
+                </div>
+              ) : (
+                <div className="grid max-h-[60vh] grid-cols-3 sm:grid-cols-5 gap-2.5 overflow-y-auto pr-1">
+                  {pool.map((src, idx) => {
+                    const selected = idx === currentIdx;
+                    return (
+                      <button
+                        key={`${idx}-${src.slice(0, 24)}`}
+                        type="button"
+                        onClick={() => {
+                          if (isBlue) setWebtoonCoverIdx(idx);
+                          else setShortformCoverIdx(idx);
+                          setCoverPickerStage(null);
+                        }}
+                        className={`relative aspect-[9/14] overflow-hidden rounded-lg border-2 transition ${
+                          selected
+                            ? isBlue
+                              ? 'border-blue-400 ring-2 ring-blue-400/70'
+                              : 'border-amber-400 ring-2 ring-amber-400/70'
+                            : 'border-slate-700 hover:border-slate-500'
+                        }`}
+                      >
+                        <img src={src} alt={`표지 후보 ${idx + 1}`} className="h-full w-full object-cover" />
+                        <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          #{idx + 1}{selected ? ' ✓' : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
