@@ -20,6 +20,7 @@ interface StoryboardPanelProps {
   initialChapterNumber?: number;
   onEnsChange?: (nextBalance: number, nextEarned: number, canUseUltra: boolean) => void;
   onNeedEnsCharge?: (msg?: string) => void;
+  onConfirmedImagesChange?: (images: string[]) => void;
 }
 
 interface CutSubtitleEntry {
@@ -323,6 +324,7 @@ export function StoryboardPanel({
   initialChapterNumber = 5,
   onEnsChange,
   onNeedEnsCharge,
+  onConfirmedImagesChange,
 }: StoryboardPanelProps) {
   const IMG_COST_BY_KEY: Record<string, number> = {
     img_flash_360p: 60,
@@ -2305,6 +2307,43 @@ export function StoryboardPanel({
     lastAutoSyncedCoverKeyRef.current = syncKey;
     void handleSyncCoversToShop(true);
   }, [activeScenario, hydrated, slotImagesMap, slotSnapshotsMap, confirmedCutsMap, projectTitle, currentChapter.chapterNumber]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!activeScenario) {
+      onConfirmedImagesChange?.([]);
+      return;
+    }
+    const confirmedSources: string[] = [];
+    for (const cut of activeScenario.cuts) {
+      const confKey = makeCutKey(
+        projectTitle,
+        currentChapter.chapterNumber,
+        activeScenario.id,
+        cut.index,
+      );
+      const confRec = confirmedCutsMap[confKey];
+      const confSlots = confirmedSlotsMap[confKey] ?? [false, false, false];
+      for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+        if (!confRec && !confSlots[sIdx]) continue;
+        const src = getDisplaySlotSrc(cut, sIdx, confRec);
+        if (src && !confirmedSources.includes(src)) {
+          confirmedSources.push(src);
+        }
+      }
+    }
+    onConfirmedImagesChange?.(confirmedSources.slice(0, 15));
+  }, [
+    hydrated,
+    activeScenario,
+    activeScenarioIdx,
+    projectTitle,
+    currentChapter.chapterNumber,
+    confirmedCutsMap,
+    confirmedSlotsMap,
+    slotImagesMap,
+    slotSnapshotsMap,
+  ]);
 
   return (
     <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0b101b] p-2.5 text-slate-100 sm:p-3">
