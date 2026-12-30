@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import NoahGithubPatchModal from '@/components/NoahGithubPatchModal';
 import NoahEnsAdminModal from '@/components/NoahEnsAdminModal';
 import NoahShopAdminModal from '@/components/NoahShopAdminModal';
+import NoahWithdrawalAdminModal from '@/components/NoahWithdrawalAdminModal';
 
 interface ChatAttachment {
   name: string;
@@ -500,6 +501,7 @@ export default function NoahCommandCenterPage() {
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [isEnsAdminOpen, setIsEnsAdminOpen] = useState(false);
   const [isShopAdminOpen, setIsShopAdminOpen] = useState(false);
+  const [isWithdrawalAdminOpen, setIsWithdrawalAdminOpen] = useState(false);
   const [isPresenceOpen, setIsPresenceOpen] = useState(false);
   const [presenceLoading, setPresenceLoading] = useState(false);
   const [presenceError, setPresenceError] = useState('');
@@ -2149,15 +2151,16 @@ export default function NoahCommandCenterPage() {
         onClose={() => setIsPatchModalOpen(false)}
         passcode={passcode}
       />
-      {(isShopAdminOpen || isEnsAdminOpen) && (
-        <div className="fixed top-3 left-1/2 z-[70] -translate-x-1/2 flex items-center gap-1 rounded-full border border-emerald-400/70 bg-slate-950/95 p-1 shadow-2xl backdrop-blur">
+      {(isShopAdminOpen || isEnsAdminOpen || isWithdrawalAdminOpen) && (
+        <div className="fixed top-3 left-1/2 z-[70] -translate-x-1/2 flex items-center gap-1 rounded-full border border-emerald-400/70 bg-slate-950/95 p-1 shadow-2xl backdrop-blur whitespace-nowrap">
           <button
             type="button"
             onClick={() => {
               setIsEnsAdminOpen(false);
+              setIsWithdrawalAdminOpen(false);
               setIsShopAdminOpen(true);
             }}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+            className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
               isShopAdminOpen ? 'bg-emerald-600 text-white shadow' : 'text-slate-300 hover:text-white'
             }`}
           >
@@ -2167,13 +2170,27 @@ export default function NoahCommandCenterPage() {
             type="button"
             onClick={() => {
               setIsShopAdminOpen(false);
+              setIsWithdrawalAdminOpen(false);
               setIsEnsAdminOpen(true);
             }}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+            className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
               isEnsAdminOpen ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-300 hover:text-white'
             }`}
           >
             💎 엔스포인트 관리
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsShopAdminOpen(false);
+              setIsEnsAdminOpen(false);
+              setIsWithdrawalAdminOpen(true);
+            }}
+            className={`rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+              isWithdrawalAdminOpen ? 'bg-indigo-600 text-white shadow' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            💸 출금 · 정산 관리
           </button>
         </div>
       )}
@@ -2185,6 +2202,11 @@ export default function NoahCommandCenterPage() {
       <NoahShopAdminModal
         isOpen={isShopAdminOpen}
         onClose={() => setIsShopAdminOpen(false)}
+        passcode={passcode}
+      />
+      <NoahWithdrawalAdminModal
+        isOpen={isWithdrawalAdminOpen}
+        onClose={() => setIsWithdrawalAdminOpen(false)}
         passcode={passcode}
       />
       {isPresenceOpen && (
