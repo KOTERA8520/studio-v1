@@ -6,6 +6,10 @@ import DaChatWidget from '@/components/DaChatWidget';
 import { StoryboardPanel } from '@/components/StoryboardPanel';
 import { EnsChargeModal } from '@/components/EnsChargeModal';
 import { ShortformStudioPanel } from '@/components/shortform/ShortformStudioPanel';
+import {
+  collectProjectConfirmedWebtoonImages,
+  type ProjectWebtoonCoverItem,
+} from '@/lib/projectWebtoonCovers';
 const STORAGE_KEY = 'N_STUDIO_PROJECT_HUB_V1';
 const LAST_EMAIL_KEY = 'N_STUDIO_LAST_EMAIL_V1';
 
@@ -1487,9 +1491,9 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [selectedSceneIdx, setSelectedSceneIdx] = useState<number>(0);
   const [videoClipsByScene, setVideoClipsByScene] = useState<Record<number, VideoClipUnit[]>>({});
   const [shortformPromptsByChapter, setShortformPromptsByChapter] = useState<Record<number, { clips: any[]; confirmed?: boolean; confirmedAt?: string; updatedAt?: string }>>({});
-  const [webtoonCoverPool, setWebtoonCoverPool] = useState<string[]>([]);
+  const [webtoonCoverPool, setWebtoonCoverPool] = useState<ProjectWebtoonCoverItem[]>([]);
   const [webtoonCoverIdx, setWebtoonCoverIdx] = useState<number>(0);
-  const [shortformCoverPool, setShortformCoverPool] = useState<string[]>([]);
+  const [shortformCoverPool, setShortformCoverPool] = useState<ProjectWebtoonCoverItem[]>([]);
   const [shortformCoverIdx, setShortformCoverIdx] = useState<number>(0);
   const [coverPickerStage, setCoverPickerStage] = useState<'STORYBOARD' | 'VIDEO' | null>(null);
 
@@ -1540,28 +1544,64 @@ const [driveConnected, setDriveConnected] = useState(false);
     activeProjectIdRef.current = activeProjectId;
   }, [activeProjectId]);
 
-  const handleWebtoonCoverImages = (imgs: string[]) => {
+  const mergeAndSetCoverPool = (
+    scanned: ProjectWebtoonCoverItem[],
+    liveImgs: string[] = [],
+    liveChapterNo = currentChapter,
+  ) => {
+    const seen = new Set(scanned.map((it) => it.src));
+    const merged = [...scanned];
+    liveImgs.forEach((src, i) => {
+      const clean = String(src || '').trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      merged.push({
+        chapterNo: liveChapterNo,
+        label: `제${liveChapterNo}장 확정 #${i + 1}`,
+        src: clean,
+      });
+    });
     setWebtoonCoverPool((prev) => {
-      if (prev.length === imgs.length && prev.every((v, i) => v === imgs[i])) return prev;
-      if (imgs.length > 0 && (prev.length === 0 || webtoonCoverIdx >= imgs.length)) {
-        setWebtoonCoverIdx(Math.floor(Math.random() * imgs.length));
-      } else if (imgs.length === 0) {
+      if (prev.length === merged.length && prev.every((v, i) => v.src === merged[i].src)) return prev;
+      if (merged.length > 0 && (prev.length === 0 || webtoonCoverIdx >= merged.length)) {
+        setWebtoonCoverIdx(Math.floor(Math.random() * merged.length));
+      } else if (merged.length === 0) {
         setWebtoonCoverIdx(0);
       }
-      return imgs;
+      return merged;
     });
+    if (merged.length > 0) {
+      setShortformCoverPool((prev) => {
+        if (prev.length === merged.length && prev.every((v, i) => v.src === merged[i].src)) return prev;
+        if (prev.length === 0 || shortformCoverIdx >= merged.length) {
+          setShortformCoverIdx(Math.floor(Math.random() * merged.length));
+        }
+        return merged;
+      });
+    }
+  };
+
+  const refreshProjectWebtoonCoverPool = async (liveImgs: string[] = []) => {
+    const projTitle = resolveProjectDisplayTitle({
+      title: '무제',
+      selectedSeriesTitle,
+      customTitleInput,
+    });
+    const scanned = await collectProjectConfirmedWebtoonImages(projTitle, TOTAL_CHAPTERS);
+    mergeAndSetCoverPool(scanned, liveImgs, currentChapter);
+  };
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    void refreshProjectWebtoonCoverPool();
+  }, [isHydrated, activeProjectId, selectedSeriesTitle, customTitleInput, activeStage, currentChapter]);
+
+  const handleWebtoonCoverImages = (imgs: string[]) => {
+    void refreshProjectWebtoonCoverPool(imgs);
   };
 
   const handleShortformCoverImages = (imgs: string[]) => {
-    setShortformCoverPool((prev) => {
-      if (prev.length === imgs.length && prev.every((v, i) => v === imgs[i])) return prev;
-      if (imgs.length > 0 && (prev.length === 0 || shortformCoverIdx >= imgs.length)) {
-        setShortformCoverIdx(Math.floor(Math.random() * imgs.length));
-      } else if (imgs.length === 0) {
-        setShortformCoverIdx(0);
-      }
-      return imgs;
-    });
+    void refreshProjectWebtoonCoverPool(imgs);
   };
 
   useEffect(() => {
@@ -4777,7 +4817,7 @@ const handleGenerateNovel = async (
               const isBlue = activeStage === 'STORYBOARD';
               const pool = isBlue ? webtoonCoverPool : (shortformCoverPool.length > 0 ? shortformCoverPool : webtoonCoverPool);
               const idx = isBlue ? webtoonCoverIdx : shortformCoverIdx;
-              const coverSrc = pool[idx] || pool[0] || '';
+              const coverSrc = pool[idx]?.src || pool[0]?.src || '';
               return (
                 <button
                   type="button"
@@ -6572,10 +6612,10 @@ const handleGenerateNovel = async (
                       title={webtoonCoverPool.length > 0 ? '클릭하여 다른 확정 웹툰 컷으로 표지 변경' : '웹툰 컷을 확정하면 랜덤 표지가 표시됩니다'}
                       className="group relative w-16 h-24 sm:w-24 sm:h-32 rounded-lg overflow-hidden bg-slate-950 border-2 border-blue-400 shadow-[0_4px_16px_rgba(59,130,246,0.35)] flex flex-col items-center justify-center transition hover:border-blue-300"
                     >
-                      {webtoonCoverPool[webtoonCoverIdx] ? (
+                      {webtoonCoverPool[webtoonCoverIdx]?.src ? (
                         <>
                           <img
-                            src={webtoonCoverPool[webtoonCoverIdx]}
+                            src={webtoonCoverPool[webtoonCoverIdx].src}
                             alt={`${currentProjectTitle} 웹툰 표지`}
                             className="h-full w-full object-cover"
                           />
@@ -6606,8 +6646,8 @@ const handleGenerateNovel = async (
                           ✓ 제목 확정: 《{currentProjectTitle}》
                         </span>
                       )}
-                      <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-slate-300">
-                        {storyboards.length}컷
+                      <span className="text-[10px] bg-blue-950 border border-blue-700/70 px-2 py-0.5 rounded text-blue-200 font-semibold">
+                        확정 {webtoonCoverPool.length}컷
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400 leading-relaxed break-keep">
@@ -6700,7 +6740,7 @@ const handleGenerateNovel = async (
                   <div className="flex flex-col items-center gap-1 shrink-0">
                     {(() => {
                       const activePool = shortformCoverPool.length > 0 ? shortformCoverPool : webtoonCoverPool;
-                      const activeSrc = activePool[shortformCoverIdx] || activePool[0] || '';
+                      const activeSrc = activePool[shortformCoverIdx]?.src || activePool[0]?.src || '';
                       return (
                         <button
                           type="button"
@@ -8014,11 +8054,11 @@ const handleGenerateNovel = async (
                 </div>
               ) : (
                 <div className="grid max-h-[60vh] grid-cols-3 sm:grid-cols-5 gap-2.5 overflow-y-auto pr-1">
-                  {pool.map((src, idx) => {
+                  {pool.map((item, idx) => {
                     const selected = idx === currentIdx;
                     return (
                       <button
-                        key={`${idx}-${src.slice(0, 24)}`}
+                        key={`${idx}-${item.src.slice(0, 24)}`}
                         type="button"
                         onClick={() => {
                           if (isBlue) setWebtoonCoverIdx(idx);
@@ -8033,7 +8073,10 @@ const handleGenerateNovel = async (
                             : 'border-slate-700 hover:border-slate-500'
                         }`}
                       >
-                        <img src={src} alt={`표지 후보 ${idx + 1}`} className="h-full w-full object-cover" />
+                        <img src={item.src} alt={item.label} className="h-full w-full object-cover" />
+                        <span className="absolute top-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-slate-100">
+                          {item.label}
+                        </span>
                         <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
                           #{idx + 1}{selected ? ' ✓' : ''}
                         </span>
