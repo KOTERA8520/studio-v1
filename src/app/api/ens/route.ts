@@ -10,6 +10,7 @@ import {
   getVerifiedUserFromRequest,
   readBindingOrEnv,
 } from '@/lib/ensPoints';
+import { ensureWithdrawalSchema } from '@/lib/withdrawals';
 
 export const runtime = 'edge';
 
@@ -241,7 +242,11 @@ function formatKstDateOnly(ms: number): string {
   return `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')}`;
 }
 
+let freeChargeSchemaReady = false;
+let userNoticesSchemaReady = false;
+
 async function ensureFreeChargeRequestsTable(db: NonNullable<ReturnType<typeof getD1Database>>) {
+  if (freeChargeSchemaReady) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS free_charge_requests (
@@ -264,6 +269,7 @@ async function ensureFreeChargeRequestsTable(db: NonNullable<ReturnType<typeof g
       `CREATE INDEX IF NOT EXISTS idx_free_charge_ym ON free_charge_requests(year_month)`,
     )
     .run();
+  freeChargeSchemaReady = true;
 }
 
 async function getFreeChargeStatus(
@@ -330,6 +336,7 @@ async function getFreeChargeStatus(
 }
 
 async function ensureUserNoticesTable(db: NonNullable<ReturnType<typeof getD1Database>>) {
+  if (userNoticesSchemaReady) return;
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS user_notices (
@@ -343,6 +350,7 @@ async function ensureUserNoticesTable(db: NonNullable<ReturnType<typeof getD1Dat
       )`,
     )
     .run();
+  userNoticesSchemaReady = true;
 }
 
 export async function GET(req: NextRequest) {
@@ -793,6 +801,128 @@ export async function POST(req: NextRequest) {
           balanceEns: refundRes.user.balance_ens,
           earnedEns: refundRes.user.earned_ens,
           canUseUltra: refundRes.user.balance_ens >= ENS_ULTRA_MIN_BALANCE,
+        },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (action === 'CONVERT_EARNED') {
+      const amount = Math.trunc(Number(body.amount));
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return NextResponse.json(
+          { success: false, error: '전환할 수익 엔스 정수를 입력해 주세요.' },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      await ensureWithdrawalSchema(db);
+      const user = await ensureEnsUser(db, userSession.email, userSession.nickname);
+      const lockedRow = await db
+        .prepare(
+          `SELECT COALESCE(SUM(amount_ens), 0) AS locked_ens
+           FROM withdrawal_requests
+           WHERE email = ? AND status = 'REQUESTED'`,
+        )
+        .bind(user.email)
+        .first<{ locked_ens: number | null }>();
+      const lockedEarnedEns = Math.max(0, Math.trunc(Number(lockedRow?.locked_ens || 0)));
+      const availableEarnedEns = Math.max(0, user.earned_ens - lockedEarnedEns);
+
+      if (amount > availableEarnedEns) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'INSUFFICIENT_AVAILABLE_EARNED',
+            error:
+              lockedEarnedEns > 0
+                ? `출금 대기(${lockedEarnedEns.toLocaleString()}엔스)를 제외한 최대 ${availableEarnedEns.toLocaleString()}엔스까지만 전환할 수 있습니다.`
+                : `전환 가능한 저자 수익 엔스(${availableEarnedEns.toLocaleString()}엔스)가 부족합니다.`,
+          },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      const convertRef = `CONV_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const convertIdempKey = `CONVERT_EARNED:${user.email}:${convertRef}`;
+      const reasonText = `저자 수익 → 충전 엔스 전환 (${amount.toLocaleString()}엔스)`;
+
+      if (typeof db.batch === 'function') {
+        const batchRes = await db.batch([
+          db
+            .prepare(
+              `UPDATE ens_users
+               SET earned_ens = earned_ens - ?,
+                   balance_ens = balance_ens + ?,
+                   updated_at = datetime('now')
+               WHERE email = ?
+                 AND (earned_ens - COALESCE((
+                   SELECT SUM(amount_ens) FROM withdrawal_requests
+                   WHERE email = ? AND status = 'REQUESTED'
+                 ), 0)) >= ?`,
+            )
+            .bind(amount, amount, user.email, user.email, amount),
+          db
+            .prepare(
+              `INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email)
+               SELECT email, ?, balance_ens, ?, ?
+               FROM ens_users
+               WHERE email = ?
+                 AND NOT EXISTS (SELECT 1 FROM earned_ens_logs WHERE idempotency_key = ?)`,
+            )
+            .bind(amount, reasonText, user.email, user.email, convertIdempKey),
+          db
+            .prepare(
+              `INSERT OR IGNORE INTO earned_ens_logs
+                (email, delta_ens, earned_after, reason, ref_type, ref_id, actor_email, idempotency_key)
+               SELECT email, ?, earned_ens, ?, 'CONVERT_TO_BALANCE', ?, ?, ?
+               FROM ens_users
+               WHERE email = ?`,
+            )
+            .bind(-amount, reasonText, convertRef, user.email, convertIdempKey, user.email),
+        ]);
+
+        if ((batchRes[0]?.meta?.changes ?? 0) === 0) {
+          return NextResponse.json(
+            { success: false, error: '전환 가능한 저자 수익 엔스가 부족하거나 동시 요청과 충돌했습니다.' },
+            { status: 409, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+      } else {
+        const upd = await db
+          .prepare(
+            `UPDATE ens_users
+             SET earned_ens = earned_ens - ?, balance_ens = balance_ens + ?, updated_at = datetime('now')
+             WHERE email = ? AND (earned_ens - ?) >= ?`,
+          )
+          .bind(amount, amount, user.email, lockedEarnedEns, amount)
+          .run();
+        if ((upd.meta?.changes ?? 0) === 0) {
+          return NextResponse.json(
+            { success: false, error: '전환 가능한 저자 수익 엔스가 부족합니다.' },
+            { status: 409, headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+        const afterRow = await ensureEnsUser(db, user.email, user.nickname);
+        await db
+          .prepare(`INSERT INTO ens_point_logs (email, delta_ens, balance_after, reason, actor_email) VALUES (?, ?, ?, ?, ?)`)
+          .bind(user.email, amount, afterRow.balance_ens, reasonText, user.email)
+          .run();
+        await db
+          .prepare(`INSERT OR IGNORE INTO earned_ens_logs (email, delta_ens, earned_after, reason, ref_type, ref_id, actor_email, idempotency_key) VALUES (?, ?, ?, ?, 'CONVERT_TO_BALANCE', ?, ?, ?)`)
+          .bind(user.email, -amount, afterRow.earned_ens, reasonText, convertRef, user.email, convertIdempKey)
+          .run();
+      }
+
+      const updatedUser = await ensureEnsUser(db, user.email, user.nickname);
+      return NextResponse.json(
+        {
+          success: true,
+          convertedEns: amount,
+          balanceEns: updatedUser.balance_ens,
+          earnedEns: updatedUser.earned_ens,
+          lockedEarnedEns,
+          availableEarnedEns: Math.max(0, updatedUser.earned_ens - lockedEarnedEns),
+          canUseUltra: updatedUser.balance_ens >= ENS_ULTRA_MIN_BALANCE,
         },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
