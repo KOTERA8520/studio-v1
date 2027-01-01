@@ -3117,6 +3117,79 @@ export function StoryboardPanel({
                       </div>
                     </div>
                   </div>
+                  {CHAR_SHEET_LABELS.some((s) => Boolean(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) && (
+                    <div className="mt-2 space-y-2 rounded-lg border border-cyan-700/60 bg-slate-950/90 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-cyan-200">
+                          📦 기존 연재 4컷 원본 시트 (안전 보존됨 · 삭제되지 않음)
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const list = CHAR_SHEET_LABELS.map((s) => ({
+                                  key: s.key,
+                                  label: s.label,
+                                  imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
+                                }));
+                                await downloadCharacterMasterSheet(projectTitle, ch.name, list);
+                                setStatusNote(`[${ch.name}] 기존 4종 통합 시트 1장 PNG 저장 완료!`);
+                              } catch (err) {
+                                setStatusNote(err instanceof Error ? err.message : '통합 시트 저장 실패');
+                              }
+                            }}
+                            className="rounded border border-emerald-400/70 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                          >
+                            📦 4종 1장 저장
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const list = CHAR_SHEET_LABELS.map((s) => ({
+                                  key: s.key,
+                                  label: s.label,
+                                  imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
+                                }));
+                                const res = await copyCharacterMasterSheetToClipboard(ch.name, list);
+                                setStatusNote(
+                                  res === 'COPIED'
+                                    ? `[${ch.name}] 기존 4종 통합 시트 클립보드 복사 완료!`
+                                    : `[${ch.name}] 파일로 저장되었습니다.`,
+                                );
+                              } catch (err) {
+                                setStatusNote(err instanceof Error ? err.message : '통합 시트 복사 실패');
+                              }
+                            }}
+                            className="rounded border border-cyan-400/70 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+                          >
+                            📋 1장 복사
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                        {CHAR_SHEET_LABELS.map((sheet) => {
+                          const meta = ch.sheets[sheet.key] || { confirmed: false };
+                          const src = charSnapshotsMap[ch.id]?.[sheet.key] || meta.imageUrl || '';
+                          return (
+                            <div key={sheet.key} className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
+                              <div className="border-b border-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300">
+                                {sheet.label}
+                              </div>
+                              <div className="aspect-[3/4] w-full bg-slate-950">
+                                {src ? (
+                                  <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" />
+                                ) : (
+                                  <div className="flex h-full items-center justify-center text-[10px] text-slate-500">미생성</div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
