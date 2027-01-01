@@ -48,7 +48,31 @@ export default function StoryboardStudioPage() {
   const [scenarioTierOverride, setScenarioTierOverride] =
     useState<ScenarioTierOverride>('INHERIT');
   const [resolution, setResolution] = useState<ImageResolution>('360p');
+  const [lock720p, setLock720p] = useState<boolean>(false);
   const [selectedStyleId, setSelectedStyleId] = useState<string>('manhwa');
+
+  const handleClick360p = () => {
+    setLock720p(false);
+    setResolution('360p');
+    setStatusNote('해상도 기본값 360p로 설정되었습니다.');
+  };
+
+  const handleClick720p = () => {
+    if (resolution !== '720p') {
+      setResolution('720p');
+      setLock720p(false);
+      setStatusNote('720p 선택됨 — 한 번 더 클릭하면 Caps Lock 고정됩니다.');
+      return;
+    }
+    if (!lock720p) {
+      setLock720p(true);
+      setStatusNote('🔒 720p Caps Lock 고정 활성화됨');
+      return;
+    }
+    setLock720p(false);
+    setResolution('360p');
+    setStatusNote('720p 고정 해제 — 기본값 360p로 복귀했습니다.');
+  };
 
   const [chapters] = useState<ChapterInput[]>(SAMPLE_CHAPTERS);
   const [selectedChapterNum, setSelectedChapterNum] = useState<number>(5);
@@ -318,14 +342,33 @@ export default function StoryboardStudioPage() {
             ))}
           </div>
 
-          <select
-            value={resolution}
-            onChange={(e) => setResolution(e.target.value as ImageResolution)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
-          >
-            <option value="720p">720p (9:16 출판용)</option>
-            <option value="360p">360p (9:16 초안)</option>
-          </select>
+          <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={handleClick360p}
+              className={`rounded-md px-2.5 py-1 font-bold transition ${
+                resolution === '360p'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              360p (기본)
+            </button>
+            <button
+              type="button"
+              onClick={handleClick720p}
+              title="1회 클릭: 720p 선택 / 재클릭: Caps Lock 고정 / 다시 클릭: 해제 후 360p 복귀"
+              className={`rounded-md px-2.5 py-1 font-bold transition ${
+                lock720p
+                  ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200/80'
+                  : resolution === '720p'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {lock720p ? '🔒 720p 고정됨' : '720p'}
+            </button>
+          </div>
         </div>
       </header>
 
