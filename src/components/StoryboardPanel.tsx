@@ -922,14 +922,14 @@ export function StoryboardPanel({
 
     const regenNo = (masterRegenCountRef.current[char.id] || 0) + 1;
     masterRegenCountRef.current[char.id] = regenNo;
-    const charSeed = ((char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`)) + regenNo * 7919) % 2147483000;
-    const variationTag = regenNo > 1 ? ` | fresh framing variation #${regenNo}` : '';
-    const finalIdentity = `${s1.mergedIdentity}${variationTag}`;
+    const variationNonce = (Date.now() % 900000) + regenNo * 13;
+    const charSeed = ((char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`)) + variationNonce) % 2147483000;
+    const finalIdentity = s1.mergedIdentity;
     const finalWardrobe = s1.mergedWardrobe;
 
     setCharGeneratingKey(`${char.id}:MASTER`);
     setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '', [`${char.id}:RECAPTION`]: '' }));
-    setStatusNote(`[${char.name}] 4컷 단독 생성 → 4분할 조립 중... (참조: ${refSummary} · ${IMAGE_MODEL_ROUTES[targetTier].label})`);
+    setStatusNote(`[${char.name}] 1/5 영문 스펙 1회 잠금 컴파일 중... (참조: ${refSummary})`);
 
     const plan: Array<{ type: CharSheetType; title: string }> = [
       { type: 'faceFront', title: '1. FRONT FACE' },
@@ -949,9 +949,28 @@ export function StoryboardPanel({
     let bodyFrontRefB64 = '';
 
     try {
+      let lockedSpec: { gender: 'FEMALE' | 'MALE' | 'UNKNOWN'; identityEn: string; wardrobeEn: string; isDressLike: boolean } | null = null;
+      try {
+        const specRes = await fetch('/api/storyboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'COMPILE_CHAR_SPEC',
+            characterName: char.name,
+            role: char.role,
+            identityPrompt: finalIdentity,
+            wardrobePrompt: finalWardrobe,
+          }),
+        });
+        const specJson = (await specRes.json().catch(() => ({}))) as { spec?: typeof lockedSpec };
+        if (specRes.ok && specJson.spec) lockedSpec = specJson.spec;
+      } catch {
+        lockedSpec = null;
+      }
+
       for (let idx = 0; idx < plan.length; idx += 1) {
         const step = plan[idx];
-        setStatusNote(`[${char.name}] ${idx + 1}/4 생성 중 (${step.title})...`);
+        setStatusNote(`[${char.name}] ${idx + 1}/4 생성 중 (${step.title} · 360p 고정)...`);
         const useRef =
           targetTier !== 'FLASH'
             ? step.type === 'faceSide'
@@ -970,21 +989,64 @@ export function StoryboardPanel({
             role: char.role,
             identityPrompt: finalIdentity,
             wardrobePrompt: finalWardrobe,
+            precompiledSpec: lockedSpec || undefined,
             imageStyleId: selectedStyleId,
             tier: targetTier,
             resolution: '360p',
             seed: charSeed + idx * 131,
-            variationNonce: regenNo,
+            variationNonce: variationNonce + idx,
             referenceImageBase64: useRef || undefined,
           }),
         });
         const data = (await res.json()) as { imageUrl?: string; error?: string };
         if (!res.ok || !data.imageUrl) throw new Error(data.error || `${step.title} 생성 실패 (HTTP ${res.status})`);
         const snap = await fetchUrlToDataUrl(data.imageUrl);
-        const finalSrc = snap || data.imageUrl;
+        let finalSrc = snap || data.imageUrl;
+        if (step.type === 'faceFront') {
+          faceFrontRefB64 = snap;
+          if (targetTier === 'FLASH' && snap) {
+            setStatusNote(`[${char.name}] 정면 시각 특징 브릿지 추출 중 (llama-vision)...`);
+            try {
+              const lockRes = await fetch('/api/storyboard', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: 'VISION_LOCK_FACE', imageDataUrl: snap }),
+              });
+              const lockJson = (await lockRes.json().catch(() => ({}))) as { visualLockEn?: string };
+              if (lockRes.ok && lockJson.visualLockEn && lockedSpec) {
+                lockedSpec = {
+                  ...lockedSpec,
+                  identityEn: `${lockJson.visualLockEn}. ${lockedSpec.identityEn}`,
+                };
+              }
+            } catch {
+              // 브릿지 추출 실패 시 기존 1회 잠금 스펙으로 계속 진행
+            }
+          }
+        }
+        if (step.type === 'bodyFront') {
+          bodyFrontRefB64 = snap;
+          if (targetTier === 'FLASH' && finalSrc) {
+            try {
+              const img = await loadCanvasImage(finalSrc);
+              const c = document.createElement('canvas');
+              c.width = img.width;
+              c.height = img.height;
+              const ctx = c.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0);
+                ctx.fillStyle = '#d6d3ce';
+                ctx.beginPath();
+                ctx.ellipse(img.width * 0.5, img.height * 0.125, img.width * 0.085, img.height * 0.075, 0, 0, Math.PI * 2);
+                ctx.fill();
+                finalSrc = c.toDataURL('image/jpeg', 0.9);
+              }
+            } catch {
+              // ignore mask error
+            }
+          }
+        }
         nextPanelSnaps[step.type] = finalSrc;
-        if (step.type === 'faceFront') faceFrontRefB64 = snap;
-        if (step.type === 'bodyFront') bodyFrontRefB64 = snap;
         generatedPanels.push({ title: step.title, src: finalSrc });
       }
 
@@ -1151,6 +1213,35 @@ export function StoryboardPanel({
       ),
     );
     setStatusNote(`✓ [${char.name}] 이전 4컷 세트로 되돌리기 및 자동 확정 완료!`);
+  };
+
+  const handleReplaceMasterWithCurrentFourCuts = async (char: CharacterBibleItem) => {
+    const snaps = charSnapshotsMap[char.id] ?? {};
+    const panels = [
+      { title: '1. FRONT FACE', src: snaps.faceFront || char.sheets.faceFront?.imageUrl || '' },
+      { title: '2. SIDE PROFILE', src: snaps.faceSide || char.sheets.faceSide?.imageUrl || '' },
+      { title: '3. FULL BODY FRONT', src: snaps.bodyFront || char.sheets.bodyFront?.imageUrl || '' },
+      { title: '4. FULL BODY BACK', src: snaps.bodyBack || char.sheets.bodyBack?.imageUrl || '' },
+    ];
+    if (!panels.some((p) => Boolean(p.src))) {
+      setStatusNote('교체할 아래 4컷 이미지가 없습니다.');
+      return;
+    }
+    const composed = await composeFourPanelDataUrl(char.name, panels);
+    if (!composed) {
+      setStatusNote('4컷 통합 시트 재조립에 실패했습니다.');
+      return;
+    }
+    setCharSnapshotsMap((prev) => ({
+      ...prev,
+      [char.id]: { ...(prev[char.id] ?? {}), masterSheet: composed },
+    }));
+    setCharacters((prev) =>
+      prev.map((item) =>
+        item.id !== char.id ? item : { ...item, masterSheetUrl: composed, confirmed: true, isDirty: false },
+      ),
+    );
+    setStatusNote(`✓ [${char.name}] 아래 4컷 기준으로 왼쪽 통합 시트를 교체 완료했습니다! (0엔스 · 필요 시 [한글DNA 다시묘사] 클릭)`);
   };
 
   const handleDownloadMasterImage = (charName: string, src: string) => {
@@ -2188,7 +2279,7 @@ export function StoryboardPanel({
 
     const slotKey = `${scenarioIdx}-${cut.index}`;
     const slotUniqueKey = `${selectedChapterNum}-${scenarioIdx}-${cut.index}-${slotIdx}`;
-    const nextRegenNonce = isRegen ? (slotRegenCountRef.current[slotUniqueKey] || 0) + 1 : 0;
+    const nextRegenNonce = isRegen ? (slotRegenCountRef.current[slotUniqueKey] || 0) + 1 + (Date.now() % 7) : 0;
     if (isRegen) slotRegenCountRef.current[slotUniqueKey] = nextRegenNonce;
     const prevImageHash = isRegen ? slotHashRef.current[slotUniqueKey] || '' : '';
 
@@ -3717,7 +3808,14 @@ export function StoryboardPanel({
                             <span className="text-[11px] font-bold text-slate-200">
                               현재 확정 세트 개별 4컷 <span className="font-normal text-slate-400">(위 통합본과 동일 · PRO/ULTRA 웹툰 참조: 1. 정면)</span>
                             </span>
-                            <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleReplaceMasterWithCurrentFourCuts(ch)}
+                                className="rounded border border-amber-400/70 bg-amber-950/80 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-900"
+                              >
+                                🔄 아래 4컷으로 통합 시트 교체 (0엔스)
+                              </button>
                               <button
                                 type="button"
                                 onClick={async () => {
