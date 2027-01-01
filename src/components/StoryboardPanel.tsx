@@ -2391,8 +2391,8 @@ export function StoryboardPanel({
       ['chloe', '클로에'], ['isabelle', '이자벨'], ['anna', '안나'], ['ivan', '이반'],
       ['alex', '알렉스'], ['leo', '레오'],
     ];
-    const latinText = romanizeKo(text);
     const matchesCharInText = (ch: CharacterBibleItem, rawTargetText: string) => {
+      const latinText = romanizeKo(rawTargetText);
       const normRaw = Array.from(ch.name.trim().toLowerCase().normalize('NFD')).filter((c) => c.charCodeAt(0) < 0x0300 || c.charCodeAt(0) > 0x036f).join('');
       const full = normRaw;
       const givenName = full.length >= 3 ? full.slice(1) : full;
