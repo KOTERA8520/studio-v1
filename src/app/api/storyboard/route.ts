@@ -2024,21 +2024,34 @@ const MASTER_SHEET_CAPTION_GUARDRAIL = [
   '{"genderAge":"성별·나이","faceFeatures":"얼굴형·눈·코·입 특징","hairStyleColor":"헤어스타일·색상","bodyBuild":"체형","signatureOutfit":"시그니처 의상·색상","artStyle":"화풍 및 고정 시각 요소"}',
 ].join('\n');
 
+function stripMarkdownArtifacts(val: string): string {
+  return String(val || '').replace(/\*\*/g, '').replace(/^\s*[-*•]+\s*/, '').trim();
+}
+
 function parseDnaJsonWithFallback(rawText: string): CharacterDnaFields {
   const cleaned = String(rawText || '')
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
+    .replace(/\*\*/g, '')
     .trim();
   try {
     const start = cleaned.indexOf('{');
     const end = cleaned.lastIndexOf('}');
     const target = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
-    return normalizeDnaFields(JSON.parse(target) as Record<string, unknown>);
+    const parsed = normalizeDnaFields(JSON.parse(target) as Record<string, unknown>);
+    return {
+      genderAge: stripMarkdownArtifacts(parsed.genderAge),
+      faceFeatures: stripMarkdownArtifacts(parsed.faceFeatures),
+      hairStyleColor: stripMarkdownArtifacts(parsed.hairStyleColor),
+      bodyBuild: stripMarkdownArtifacts(parsed.bodyBuild),
+      signatureOutfit: stripMarkdownArtifacts(parsed.signatureOutfit),
+      artStyle: stripMarkdownArtifacts(parsed.artStyle),
+    };
   } catch {
     const pick = (patterns: RegExp[]): string => {
       for (const re of patterns) {
         const m = cleaned.match(re);
-        if (m?.[1]?.trim()) return m[1].trim();
+        if (m?.[1]?.trim()) return stripMarkdownArtifacts(m[1]);
       }
       return '';
     };
@@ -2538,9 +2551,13 @@ export async function POST(req: NextRequest) {
             rawAction === 'IMAGE' ||
             rawAction === 'CUT'
           ? 'CUT_IMAGE'
-          : rawAction === 'CHARACTER_MASTER_SHEET' ||
-              rawAction === 'GENERATE_MASTER_SHEET'
-            ? 'CHARACTER_MASTER_SHEET'
+          : rawAction === 'COMPILE_CHAR_SPEC'
+            ? 'COMPILE_CHAR_SPEC'
+            : rawAction === 'VISION_LOCK_FACE'
+              ? 'VISION_LOCK_FACE'
+              : rawAction === 'CHARACTER_MASTER_SHEET' ||
+                  rawAction === 'GENERATE_MASTER_SHEET'
+                ? 'CHARACTER_MASTER_SHEET'
             : rawAction === 'RECAPTION_CHARACTER'
               ? 'RECAPTION_CHARACTER'
               : rawAction === 'TRANSLATE_CHARACTER_DNA'
@@ -2641,16 +2658,30 @@ export async function POST(req: NextRequest) {
         allowRef && typeof bodyObj.referenceImageBase64 === 'string'
           ? bodyObj.referenceImageBase64
           : '';
-      const compiledSpec = await compileCharacterSheetSpecWithGroq(
-        {
-          name: charName,
-          role: charRole,
-          identityPrompt,
-          wardrobePrompt,
-          backendPromptLock,
-        },
-        budget,
-      );
+      const incomingSpec = bodyObj.precompiledSpec && typeof bodyObj.precompiledSpec === 'object'
+        ? (bodyObj.precompiledSpec as Partial<CompiledCharacterSheetSpec>)
+        : null;
+      const compiledSpec: CompiledCharacterSheetSpec =
+        incomingSpec && typeof incomingSpec.identityEn === 'string' && incomingSpec.identityEn.trim()
+          ? {
+              gender:
+                incomingSpec.gender === 'FEMALE' || incomingSpec.gender === 'MALE'
+                  ? incomingSpec.gender
+                  : 'UNKNOWN',
+              identityEn: stripKoreanAndClean(incomingSpec.identityEn),
+              wardrobeEn: stripKoreanAndClean(String(incomingSpec.wardrobeEn || 'practical everyday clothing')),
+              isDressLike: Boolean(incomingSpec.isDressLike),
+            }
+          : await compileCharacterSheetSpecWithGroq(
+              {
+                name: charName,
+                role: charRole,
+                identityPrompt,
+                wardrobePrompt,
+                backendPromptLock,
+              },
+              budget,
+            );
       const sheetStyleProfile = getStyleProfile(body.imageStyleId);
       const baseSheetPrompt = buildCharacterSheetPrompt(
         sheetType,
@@ -2661,15 +2692,20 @@ export async function POST(req: NextRequest) {
       );
       const variationNonce = Math.max(0, Math.trunc(Number(bodyObj.variationNonce ?? 0)));
       const sheetVariationPool = [
-        'Subtle variation A: soft neutral daylight, relaxed natural posture, warm-gray paper backdrop.',
-        'Subtle variation B: crisp directional studio key light, slightly alert gaze, cool-gray studio backdrop.',
-        'Subtle variation C: even softbox rim lighting, confident grounded stance, clean ivory-gray backdrop.',
-        'Subtle variation D: balanced three-point studio lighting, composed expression, pale slate studio backdrop.',
+        'DISTINCT TAKE 1: warm neutral studio key light, calm grounded stance, light warm-gray paper background.',
+        'DISTINCT TAKE 2: crisp cool softbox lighting from camera-left, slightly squared shoulders, pale cool-gray backdrop.',
+        'DISTINCT TAKE 3: balanced bright overcast studio illumination, poised slight head angle, clean ivory-slate background.',
+        'DISTINCT TAKE 4: dramatic soft rim lighting, relaxed natural posture, matte medium-gray studio backdrop.',
       ];
-      const sheetPrompt =
-        variationNonce > 1
-          ? `${baseSheetPrompt} ${sheetVariationPool[(variationNonce - 2) % sheetVariationPool.length]}`
-          : baseSheetPrompt;
+      const handsLock =
+        sheetType === 'bodyFront' || sheetType === 'bodyBack'
+          ? ' EMPTY HANDS ONLY: both hands completely empty at sides, holding NO tools, NO shovel, NO spatula, NO props, NO weapons.'
+          : '';
+      const variationTag =
+        variationNonce > 0
+          ? `${sheetVariationPool[variationNonce % sheetVariationPool.length]} `
+          : '';
+      const sheetPrompt = `${variationTag}${baseSheetPrompt}${handsLock}`;
       const generated = await generateCutImageWithBfl(
         tier,
         resolution,
@@ -2700,6 +2736,87 @@ export async function POST(req: NextRequest) {
         resolution,
         subrequestsUsed: budget.getUsed(),
       });
+    }
+
+    if (normalizedAction === 'COMPILE_CHAR_SPEC') {
+      const budget = new SubrequestBudget(6);
+      const charName = String(bodyObj.characterName ?? 'Character').trim() || 'Character';
+      const charRole = String(bodyObj.role ?? '').trim();
+      const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
+      const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
+      const backendPromptLock = String(bodyObj.backendPromptLock ?? '').trim();
+      const spec = await compileCharacterSheetSpecWithGroq(
+        {
+          name: charName,
+          role: charRole,
+          identityPrompt,
+          wardrobePrompt,
+          backendPromptLock,
+        },
+        budget,
+      );
+      const ageMatch = `${identityPrompt} ${charRole}`.match(/(\d{2})\s*세|(\d{1})0대/);
+      const ageNum = ageMatch?.[1] ? Number(ageMatch[1]) : ageMatch?.[2] ? Number(ageMatch[2]) * 10 + 5 : 0;
+      const hasWhiteHairCue = /(백발|흰머리|은발|white hair|gray hair|grey hair|노인|할아버지|할머니)/i.test(`${identityPrompt} ${wardrobePrompt}`);
+      const ageGuard =
+        ageNum >= 40 && ageNum <= 59 && !hasWhiteHairCue
+          ? `, natural age ${ageNum} adult (NOT elderly, NOT white-haired), mostly dark black hair`
+          : '';
+      return NextResponse.json({
+        spec: {
+          ...spec,
+          identityEn: `${spec.identityEn}${ageGuard}, empty hands with no props`.trim(),
+        },
+      });
+    }
+
+    if (normalizedAction === 'VISION_LOCK_FACE') {
+      const budget = new SubrequestBudget(8);
+      const imageDataUrl = String(bodyObj.imageDataUrl ?? '').trim();
+      if (!imageDataUrl) {
+        return NextResponse.json({ visualLockEn: '', engine: 'none' });
+      }
+      const ai = getCloudflareAiBinding(req);
+      if (!ai) {
+        return NextResponse.json({ visualLockEn: '', engine: 'no_ai_binding' });
+      }
+      const lockPrompt = 'Describe ONLY the exact visible character appearance in this portrait in ONE concise English sentence (max 35 words): exact age range, ethnicity, hair color and hairstyle, face shape, facial hair, and exact upper garment color/type. No markdown, no labels.';
+      const imageBytes = dataUrlToByteArray(imageDataUrl);
+      const runLock = async () => {
+        budget.consume('cf_ai_vision_lock_face');
+        return await ai.run(FLASH_VISION_CAPTION_MODEL, {
+          prompt: lockPrompt,
+          image: imageBytes,
+          max_tokens: 120,
+        });
+      };
+      try {
+        let rawResult: unknown;
+        try {
+          rawResult = await runLock();
+        } catch (err) {
+          const lower = (err instanceof Error ? err.message : String(err)).toLowerCase();
+          if (lower.includes('agree') || lower.includes('license') || lower.includes('accept') || lower.includes('5016')) {
+            budget.consume('cf_ai_vision_lock_agree');
+            try {
+              await ai.run(FLASH_VISION_CAPTION_MODEL, { prompt: 'agree' });
+            } catch (agreeErr) {
+              const agreeMsg = (agreeErr instanceof Error ? agreeErr.message : String(agreeErr)).toLowerCase();
+              if (!agreeMsg.includes('5016') && !agreeMsg.includes('thank you for agreeing')) {
+                throw agreeErr;
+              }
+            }
+            rawResult = await runLock();
+          } else {
+            throw err;
+          }
+        }
+        const rawText = typeof rawResult === 'string' ? rawResult : String((rawResult as { response?: unknown })?.response ?? '');
+        const cleaned = stripKoreanAndClean(rawText.replace(/\*\*/g, '').replace(/\n+/g, ' ')).slice(0, 260);
+        return NextResponse.json({ visualLockEn: cleaned, engine: FLASH_VISION_CAPTION_MODEL });
+      } catch {
+        return NextResponse.json({ visualLockEn: '', engine: `${FLASH_VISION_CAPTION_MODEL}_error` });
+      }
     }
 
     if (normalizedAction === 'CHARACTER_MASTER_SHEET') {
