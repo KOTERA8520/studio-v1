@@ -233,7 +233,7 @@ function buildDeterministicCharSpec(
 
   return {
     gender,
-    identityEn: identityParts.join(', ') || `${originEn || 'Korean'} ${genderNoun}, consistent proportions`,
+    identityEn: identityParts.join(', ') || `${originEn ? `${originEn} ` : ''}${genderNoun}, consistent proportions`,
     wardrobeEn: wardrobeParts.join(' ').trim() || (isDressLike ? 'fitted evening dress' : 'practical everyday clothing'),
     isDressLike,
   };
@@ -1835,7 +1835,7 @@ async function compileEnglishVisualPromptWithGroq(
 
   const usr = [
     `VISUAL STYLE MODE (HIGHEST PRIORITY - MANDATORY): ${sp ? `${sp.anchor} | REQUIRED TEXTURE/LINE/COLOR: ${sp.tokens} | LIGHTING: ${sp.lighting} | ${sp.antiDrift}` : (input.styleAnchor || 'Polished modern Korean webtoon digital illustration')}`,
-    `Chapter Context: ${input.sceneContext || 'Korean dramatic scene'}`,
+    `Chapter Context: ${input.sceneContext || 'Dramatic narrative scene'}`,
     `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3, Regeneration Variation #${input.variationIndex}`,
     slotCameraRule,
     `6-Axis Direction -> Dialogue: ${input.dialogue || '-'} | Action: ${safeAction || '-'} | Expression: ${input.expressionDesc || '-'} | Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`,
@@ -1845,7 +1845,7 @@ async function compileEnglishVisualPromptWithGroq(
       : '',
     `EXACT KOREAN BEAT TO DEPICT: ${input.beatText || input.rawPrompt}`,
     input.characterRoster
-      ? `ACTIVE CHARACTERS FOR THIS BEAT ONLY (Korean cast, exact ages, hair, outfits): ${input.characterRoster}`
+      ? `ACTIVE CHARACTERS FOR THIS BEAT ONLY (strictly preserve exact ethnicity, nationality, hair color, eye color, age, and wardrobe from these descriptors — NEVER default to Korean unless explicitly specified): ${input.characterRoster}`
       : 'SCENE TYPE: UNINHABITED EMPTY ENVIRONMENT OR OBJECT DETAIL (focus exclusively on scenery, weather, architecture, lighting, and physical objects).',
   ]
     .filter(Boolean)
