@@ -26,11 +26,23 @@ import {
   type Tier,
 } from '@/types/storyboard';
 
+interface Stage1CharacterInput {
+  name: string;
+  role: string;
+  ageGender: string;
+  job: string;
+  appearanceAndExpression: string;
+  personality: string;
+  tasteAndDesire: string;
+}
+
 interface StoryboardPanelProps {
   projectTitle?: string;
   globalTier: Tier;
   chapters?: ChapterInput[];
   initialChapterNumber?: number;
+  protagonistSetting?: string;
+  stage1Characters?: Stage1CharacterInput[];
   onEnsChange?: (nextBalance: number, nextEarned: number, canUseUltra: boolean) => void;
   onNeedEnsCharge?: (msg?: string) => void;
   onConfirmedImagesChange?: (images: string[]) => void;
@@ -344,17 +356,21 @@ export function StoryboardPanel({
   globalTier,
   chapters,
   initialChapterNumber = 5,
+  protagonistSetting = '',
+  stage1Characters = [],
   onEnsChange,
   onNeedEnsCharge,
   onConfirmedImagesChange,
 }: StoryboardPanelProps) {
+  const masterRegenCountRef = useRef<Record<string, number>>({});
+
   const IMG_COST_BY_KEY: Record<string, number> = {
-    img_flash_360p: 60,
+    img_flash_360p: 100,
     img_flash_720p: 100,
-    img_pro_360p: 100,
-    img_pro_720p: 140,
-    img_ultra_360p: 160,
-    img_ultra_720p: 240,
+    img_pro_360p: 200,
+    img_pro_720p: 200,
+    img_ultra_360p: 300,
+    img_ultra_720p: 300,
     text_flash_meta: 10,
     text_pro_meta: 50,
     text_ultra_meta: 150,
@@ -790,53 +806,205 @@ export function StoryboardPanel({
     ]);
   };
 
+  const buildStage1IdentityAndWardrobe = (char: CharacterBibleItem) => {
+    const cleanTarget = char.name.trim();
+    const givenTarget = cleanTarget.length >= 3 ? cleanTarget.slice(1) : cleanTarget;
+    const matchedStage1 = stage1Characters.find((sc) => {
+      const scName = String(sc.name || '').trim();
+      const scGiven = scName.length >= 3 ? scName.slice(1) : scName;
+      return (
+        (scName && (scName === cleanTarget || scName.includes(cleanTarget) || cleanTarget.includes(scName))) ||
+        (givenTarget.length >= 2 && scGiven.length >= 2 && givenTarget === scGiven)
+      );
+    });
+    const isProtagonist =
+      char.role.includes('주인공') || Boolean(matchedStage1?.role?.includes('주인공'));
+    const parts = [
+      matchedStage1?.ageGender ? `나이/성별: ${matchedStage1.ageGender}` : '',
+      matchedStage1?.job ? `직업/역할: ${matchedStage1.job}` : '',
+      matchedStage1?.appearanceAndExpression ? `외형/표정: ${matchedStage1.appearanceAndExpression}` : '',
+      matchedStage1?.personality ? `성격/분위기: ${matchedStage1.personality}` : '',
+      isProtagonist && protagonistSetting.trim() ? `주인공 마스터 설정: ${protagonistSetting.trim()}` : '',
+      char.identityPrompt.trim(),
+    ].filter(Boolean);
+    const outfit = chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe || '';
+    const wardrobeParts = [
+      outfit.trim(),
+      matchedStage1?.appearanceAndExpression ? matchedStage1.appearanceAndExpression : '',
+    ].filter(Boolean);
+    return {
+      mergedIdentity: parts.join(' | '),
+      mergedWardrobe: wardrobeParts.join(' | '),
+      matchedName: matchedStage1?.name || '',
+      usedProtagonistMaster: isProtagonist && Boolean(protagonistSetting.trim()),
+    };
+  };
+
+  const composeFourPanelDataUrl = async (
+    charName: string,
+    panels: Array<{ title: string; src: string }>,
+  ): Promise<string> => {
+    const W = 1280;
+    const H = 1720;
+    const headerH = 88;
+    const pad = 28;
+    const gap = 22;
+    const cellW = Math.floor((W - pad * 2 - gap) / 2);
+    const cellH = Math.floor((H - headerH - pad * 2 - gap) / 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, W, headerH);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(`CHARACTER MASTER SHEET : ${charName}`, pad, 56);
+    for (let i = 0; i < 4; i += 1) {
+      const panel = panels[i];
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const x = pad + col * (cellW + gap);
+      const y = headerH + pad + row * (cellH + gap);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(x, y, cellW, cellH);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, cellW, cellH);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x, y, cellW, 42);
+      ctx.fillStyle = '#34d399';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(panel?.title || '', x + 14, y + 28);
+      if (panel?.src) {
+        try {
+          const img = await loadCanvasImage(panel.src);
+          const boxY = y + 48;
+          const boxH = cellH - 58;
+          const boxW = cellW - 20;
+          const scale = Math.min(boxW / img.width, boxH / img.height);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          ctx.drawImage(img, x + 10 + (boxW - dw) / 2, boxY + (boxH - dh) / 2, dw, dh);
+        } catch {
+          // ignore single panel draw error
+        }
+      }
+    }
+    return canvas.toDataURL('image/jpeg', 0.9);
+  };
+
   const handleGenerateMasterSheet = async (char: CharacterBibleItem) => {
     const targetTier = effectiveImageTier;
     const cost = CHAR_SHEET_ENS_COST[targetTier];
     const actionKey = CHAR_SHEET_ENS_ACTION_KEY[targetTier];
-    const modalLabel = `캐릭터 1컷 통합 시트 + 역추출 캡셔닝 (${IMAGE_MODEL_ROUTES[targetTier].label} · ${cost}엔스)`;
+    const s1 = buildStage1IdentityAndWardrobe(char);
+    const refSummary = [
+      s1.matchedName ? `1영역 시트(${s1.matchedName})` : '2영역 입력정보',
+      s1.usedProtagonistMaster ? '주인공 마스터 설정' : '',
+    ].filter(Boolean).join(' + ');
+    const modalLabel = `캐릭터 4컷 완성 + 4분할 통합 시트 + 한글 DNA 추출 (${IMAGE_MODEL_ROUTES[targetTier].label} · ${cost}엔스 · 참조: ${refSummary})`;
 
     const charge = await checkLoginAndEnsBeforeImage(actionKey, modalLabel, true);
     if (!charge.ok) return;
 
-    const charSeed = char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`);
-    const chapterOutfit = chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
+    const regenNo = (masterRegenCountRef.current[char.id] || 0) + 1;
+    masterRegenCountRef.current[char.id] = regenNo;
+    const charSeed = ((char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`)) + regenNo * 7919) % 2147483000;
+    const variationTag = regenNo > 1 ? ` | fresh framing variation #${regenNo}` : '';
+    const finalIdentity = `${s1.mergedIdentity}${variationTag}`;
+    const finalWardrobe = s1.mergedWardrobe;
+
     setCharGeneratingKey(`${char.id}:MASTER`);
     setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '' }));
-    setStatusNote(`[${char.name}] 1컷 통합 시트 생성 및 역추출 캡셔닝 중... (${IMAGE_MODEL_ROUTES[targetTier].label})`);
-    try {
-      const res = await fetch('/api/storyboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'CHARACTER_MASTER_SHEET',
-          characterName: char.name,
-          role: char.role,
-          identityPrompt: char.identityPrompt,
-          wardrobePrompt: chapterOutfit || char.defaultWardrobe,
-          imageStyleId: selectedStyleId,
-          tier: targetTier,
-          resolution,
-          seed: charSeed,
-        }),
-      });
-      const data = (await res.json()) as {
-        imageUrl?: string;
-        imageDataUrl?: string;
-        dnaKo?: CharacterDnaFields;
-        dnaEn?: CharacterDnaFields;
-        captionEngine?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.imageUrl) throw new Error(data.error || `HTTP ${res.status}`);
+    setStatusNote(`[${char.name}] 4컷 단독 생성 → 4분할 조립 중... (참조: ${refSummary} · ${IMAGE_MODEL_ROUTES[targetTier].label})`);
 
-      const snap = data.imageDataUrl || (await fetchUrlToDataUrl(data.imageUrl));
-      if (snap) {
-        setCharSnapshotsMap((prev) => ({
-          ...prev,
-          [char.id]: { ...(prev[char.id] ?? {}), masterSheet: snap },
-        }));
+    const plan: Array<{ type: CharSheetType; title: string }> = [
+      { type: 'faceFront', title: '1. FRONT FACE' },
+      { type: 'faceSide', title: '2. SIDE PROFILE' },
+      { type: 'bodyFront', title: '3. FULL BODY FRONT' },
+      { type: 'bodyBack', title: '4. FULL BODY BACK' },
+    ];
+    const generatedPanels: Array<{ title: string; src: string }> = [];
+    let faceFrontRefB64 = '';
+    let bodyFrontRefB64 = '';
+
+    try {
+      for (let idx = 0; idx < plan.length; idx += 1) {
+        const step = plan[idx];
+        setStatusNote(`[${char.name}] ${idx + 1}/4 생성 중 (${step.title})...`);
+        const useRef =
+          targetTier !== 'FLASH'
+            ? step.type === 'faceSide'
+              ? faceFrontRefB64
+              : step.type === 'bodyBack'
+                ? bodyFrontRefB64 || faceFrontRefB64
+                : ''
+            : '';
+        const res = await fetch('/api/storyboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'CHARACTER_SHEET',
+            sheetType: step.type,
+            characterName: char.name,
+            role: char.role,
+            identityPrompt: finalIdentity,
+            wardrobePrompt: finalWardrobe,
+            imageStyleId: selectedStyleId,
+            tier: targetTier,
+            resolution,
+            seed: charSeed + idx * 131,
+            referenceImageBase64: useRef || undefined,
+          }),
+        });
+        const data = (await res.json()) as { imageUrl?: string; error?: string };
+        if (!res.ok || !data.imageUrl) throw new Error(data.error || `${step.title} 생성 실패 (HTTP ${res.status})`);
+        const snap = await fetchUrlToDataUrl(data.imageUrl);
+        const finalSrc = snap || data.imageUrl;
+        if (step.type === 'faceFront') faceFrontRefB64 = snap;
+        if (step.type === 'bodyFront') bodyFrontRefB64 = snap;
+        generatedPanels.push({ title: step.title, src: finalSrc });
       }
+
+      const composedMaster = await composeFourPanelDataUrl(char.name, generatedPanels);
+      if (!composedMaster) throw new Error('4분할 마스터 시트 조립에 실패했습니다.');
+
+      setStatusNote(`[${char.name}] 4분할 마스터 시트 역추출 캡셔닝 중...`);
+      let dnaKo = makeEmptyDna();
+      let dnaEn = makeEmptyDna();
+      let captionEngine = '';
+      try {
+        const capRes = await fetch('/api/storyboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'RECAPTION_CHARACTER',
+            tier: targetTier,
+            imageDataUrl: composedMaster,
+          }),
+        });
+        const capJson = (await capRes.json()) as {
+          dnaKo?: CharacterDnaFields;
+          dnaEn?: CharacterDnaFields;
+          captionEngine?: string;
+        };
+        if (capRes.ok && capJson.dnaKo) {
+          dnaKo = normalizeDnaFields(capJson.dnaKo);
+          dnaEn = normalizeDnaFields(capJson.dnaEn);
+          captionEngine = capJson.captionEngine || '';
+        }
+      } catch {
+        // 시트 자체는 성공했으므로 캡셔닝 오류 시 빈 DNA로 유지하고 [한글DNA 다시묘사] 유도
+      }
+
+      setCharSnapshotsMap((prev) => ({
+        ...prev,
+        [char.id]: { ...(prev[char.id] ?? {}), masterSheet: composedMaster },
+      }));
       setCharacters((prev) =>
         prev.map((item) =>
           item.id !== char.id
@@ -844,21 +1012,21 @@ export function StoryboardPanel({
             : {
                 ...item,
                 seed: charSeed,
-                masterSheetUrl: data.imageUrl,
+                masterSheetUrl: composedMaster,
                 masterSheetTier: targetTier,
-                captionEngine: data.captionEngine,
-                character_dna_ko: normalizeDnaFields(data.dnaKo),
-                character_dna_en: normalizeDnaFields(data.dnaEn),
+                captionEngine,
+                character_dna_ko: dnaKo,
+                character_dna_en: dnaEn,
                 isDirty: false,
                 confirmed: true,
                 confirmedAt: new Date().toISOString(),
               },
         ),
       );
-      setStatusNote(`[${char.name}] 1컷 통합 시트 + 한글 DNA 추출 완료 (${data.captionEngine || targetTier}). 텍스트 클릭·수정 시 [확정] 버튼이 점등됩니다.`);
+      setStatusNote(`[${char.name}] 4분할 마스터 시트 완성! (참조: ${refSummary}${captionEngine ? ` · 추출: ${captionEngine}` : ''})`);
     } catch (err) {
-      await refundEnsReceipt(charge.receiptKey, `캐릭터 1컷 시트 실패(${char.name})`);
-      const msg = err instanceof Error ? err.message : '1컷 시트 생성 실패';
+      await refundEnsReceipt(charge.receiptKey, `캐릭터 4컷 시트 실패(${char.name})`);
+      const msg = err instanceof Error ? err.message : '4컷 시트 생성 실패';
       setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: msg }));
       setStatusNote(`캐릭터 시트 오류: ${msg}`);
     } finally {
@@ -3049,8 +3217,10 @@ export function StoryboardPanel({
                           className="rounded bg-indigo-600 py-1.5 font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
                         >
                           {charGeneratingKey === `${ch.id}:MASTER`
-                            ? '생성·추출중...'
-                            : `1컷 생성 (${CHAR_SHEET_ENS_COST[effectiveImageTier]}엔스)`}
+                            ? '4컷 생성중...'
+                            : ch.masterSheetUrl || charSnapshotsMap[ch.id]?.masterSheet
+                              ? `시트 재생성 (${CHAR_SHEET_ENS_COST[effectiveImageTier]}엔스)`
+                              : `4컷 시트 생성 (${CHAR_SHEET_ENS_COST[effectiveImageTier]}엔스)`}
                         </button>
                         <button
                           type="button"
@@ -3058,7 +3228,7 @@ export function StoryboardPanel({
                           onClick={() => void handleRecaptionCharacter(ch)}
                           className="rounded border border-cyan-500/60 bg-cyan-950 py-1.5 font-bold text-cyan-200 hover:bg-cyan-900 disabled:opacity-40"
                         >
-                          {charGeneratingKey === `${ch.id}:RECAPTION` ? '분석중...' : '다시묘사'}
+                          {charGeneratingKey === `${ch.id}:RECAPTION` ? '분석중...' : '한글DNA 다시묘사'}
                         </button>
                       </div>
                     </div>
