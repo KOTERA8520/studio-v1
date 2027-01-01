@@ -6698,6 +6698,8 @@ const handleGenerateNovel = async (
               projectTitle={currentProjectTitle}
               globalTier={selectedTier}
               initialChapterNumber={currentChapter}
+              protagonistSetting={protagonist}
+              stage1Characters={getActiveWorldAndCharContext().activePkg?.characters || []}
               onConfirmedImagesChange={handleWebtoonCoverImages}
               onEnsChange={(nextBal, nextEarn, canUltra) => {
                 setEnsBalance(nextBal);
