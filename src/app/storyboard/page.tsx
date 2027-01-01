@@ -47,7 +47,7 @@ export default function StoryboardStudioPage() {
   const [globalTier, setGlobalTier] = useState<Tier>('PRO');
   const [scenarioTierOverride, setScenarioTierOverride] =
     useState<ScenarioTierOverride>('INHERIT');
-  const [resolution, setResolution] = useState<ImageResolution>('720p');
+  const [resolution, setResolution] = useState<ImageResolution>('360p');
   const [selectedStyleId, setSelectedStyleId] = useState<string>('manhwa');
 
   const [chapters] = useState<ChapterInput[]>(SAMPLE_CHAPTERS);
