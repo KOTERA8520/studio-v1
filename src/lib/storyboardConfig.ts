@@ -85,15 +85,16 @@ export function makeEmptyDna(): CharacterDnaFields {
 }
 
 export function normalizeDnaFields(
-  raw?: Partial<Record<string, unknown>> | null,
+  raw?: Partial<CharacterDnaFields> | Partial<Record<string, unknown>> | null,
 ): CharacterDnaFields {
+  const obj = (raw ?? {}) as Record<string, unknown>;
   return {
-    genderAge: String(raw?.genderAge ?? '').trim(),
-    faceFeatures: String(raw?.faceFeatures ?? '').trim(),
-    hairStyleColor: String(raw?.hairStyleColor ?? '').trim(),
-    bodyBuild: String(raw?.bodyBuild ?? '').trim(),
-    signatureOutfit: String(raw?.signatureOutfit ?? '').trim(),
-    artStyle: String(raw?.artStyle ?? '').trim(),
+    genderAge: String(obj.genderAge ?? '').trim(),
+    faceFeatures: String(obj.faceFeatures ?? '').trim(),
+    hairStyleColor: String(obj.hairStyleColor ?? '').trim(),
+    bodyBuild: String(obj.bodyBuild ?? '').trim(),
+    signatureOutfit: String(obj.signatureOutfit ?? '').trim(),
+    artStyle: String(obj.artStyle ?? '').trim(),
   };
 }
 
