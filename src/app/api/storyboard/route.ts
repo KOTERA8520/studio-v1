@@ -161,8 +161,28 @@ function buildDeterministicCharSpec(
   else if (compact.includes('50대') || compact.includes('오십대')) ageEn = '50s';
   else if (compact.includes('60대') || compact.includes('육십대') || compact.includes('노인')) ageEn = '60s';
 
-  const isKorean = compact.includes('한국') || compact.includes('조선') || compact.includes('korean') || /[가-힣]/.test(combined);
-  const originEn = isKorean ? 'Korean' : '';
+  const originRules: Array<{ keys: string[]; en: string }> = [
+    { keys: ['프랑스', 'french', '파리'], en: 'French European' },
+    { keys: ['영국', 'british', 'english', '런던'], en: 'British European' },
+    { keys: ['독일', 'german'], en: 'German European' },
+    { keys: ['이탈리아', 'italian'], en: 'Italian European' },
+    { keys: ['스페인', 'spanish'], en: 'Spanish European' },
+    { keys: ['러시아', 'russian'], en: 'Russian European' },
+    { keys: ['유럽', 'european', '서양', '백인', 'caucasian', 'western'], en: 'European Caucasian' },
+    { keys: ['미국', 'american'], en: 'American' },
+    { keys: ['일본', 'japanese'], en: 'Japanese' },
+    { keys: ['중국', 'chinese'], en: 'Chinese' },
+    { keys: ['흑인', 'african'], en: 'Black African-descent' },
+    { keys: ['한국', '조선', 'korean'], en: 'Korean' },
+  ];
+  const matchedOrigin = originRules.find((r) => r.keys.some((k) => compact.includes(k)));
+  const traitHints = [
+    ['금발', 'blonde', 'blond'].some((k) => compact.includes(k)) ? 'blonde hair' : '',
+    ['파란눈', '벽안', 'blueeye', 'blueeyes'].some((k) => compact.includes(k)) ? 'blue eyes' : '',
+    ['녹색눈', 'greeneye', 'greeneyes'].some((k) => compact.includes(k)) ? 'green eyes' : '',
+    ['갈색머리', 'brownhair'].some((k) => compact.includes(k)) ? 'brown hair' : '',
+  ].filter(Boolean);
+  const originEn = [matchedOrigin?.en || '', ...traitHints].filter(Boolean).join(', ');
   const genderNoun = gender === 'FEMALE' ? 'woman' : gender === 'MALE' ? 'man' : 'person';
   const beautyCue =
     gender === 'FEMALE' && ['미녀', '예쁜', '아름다운', '미모', '화려한', '세련된', '도회적', '우아한', '매혹적', '섹시', '청순'].some((k) => compact.includes(k))
@@ -255,7 +275,7 @@ async function compileCharacterSheetSpecWithGroq(
             {
               role: 'system',
               content:
-                'Translate Korean character sheet inputs into precise English visual descriptors for BFL FLUX. Output strict JSON only with keys: gender (FEMALE, MALE, or UNKNOWN), identityEn, wardrobeEn, isDressLike (boolean). Preserve gender, nationality, age range, beauty/build, hair, and exact garment color/fabric/silhouette. Never output Korean characters.',
+                'Translate character sheet inputs into precise English visual descriptors for FLUX image models. Output strict JSON only with keys: gender (FEMALE, MALE, or UNKNOWN), identityEn, wardrobeEn, isDressLike (boolean). CRITICAL ETHNICITY/NATIONALITY RULE: NEVER assume a character is Korean or East Asian just because the text is written in Korean! Faithfully preserve French/European/British/American/Caucasian/Japanese/Chinese/Korean/etc. ethnicity, eye color, hair color, and facial structure. Preserve gender, age range, build, hair, and exact garment color/fabric/silhouette. Never output Korean characters.',
             },
             {
               role: 'user',
@@ -2596,8 +2616,7 @@ export async function POST(req: NextRequest) {
 
     if (normalizedAction === 'CHARACTER_SHEET') {
       const budget = new SubrequestBudget(24);
-      const resolution: ImageResolution =
-        body.resolution === '360p' ? '360p' : '720p';
+      const resolution: ImageResolution = '360p';
       const rawSheetType = String(bodyObj.sheetType ?? 'faceFront');
       const sheetType: CharacterSheetType =
         rawSheetType === 'bodyFront' ||
@@ -2685,8 +2704,7 @@ export async function POST(req: NextRequest) {
 
     if (normalizedAction === 'CHARACTER_MASTER_SHEET') {
       const budget = new SubrequestBudget(30);
-      const resolution: ImageResolution =
-        body.resolution === '720p' ? '720p' : '360p';
+      const resolution: ImageResolution = '360p';
       const charName =
         String(bodyObj.characterName ?? 'Character').trim() || 'Character';
       const charRole = String(bodyObj.role ?? '').trim();
