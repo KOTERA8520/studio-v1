@@ -2633,13 +2633,24 @@ export async function POST(req: NextRequest) {
         budget,
       );
       const sheetStyleProfile = getStyleProfile(body.imageStyleId);
-      const sheetPrompt = buildCharacterSheetPrompt(
+      const baseSheetPrompt = buildCharacterSheetPrompt(
         sheetType,
         charName,
         compiledSpec,
         Boolean(refB64),
         sheetStyleProfile,
       );
+      const variationNonce = Math.max(0, Math.trunc(Number(bodyObj.variationNonce ?? 0)));
+      const sheetVariationPool = [
+        'Subtle variation A: soft neutral daylight, relaxed natural posture, warm-gray paper backdrop.',
+        'Subtle variation B: crisp directional studio key light, slightly alert gaze, cool-gray studio backdrop.',
+        'Subtle variation C: even softbox rim lighting, confident grounded stance, clean ivory-gray backdrop.',
+        'Subtle variation D: balanced three-point studio lighting, composed expression, pale slate studio backdrop.',
+      ];
+      const sheetPrompt =
+        variationNonce > 1
+          ? `${baseSheetPrompt} ${sheetVariationPool[(variationNonce - 2) % sheetVariationPool.length]}`
+          : baseSheetPrompt;
       const generated = await generateCutImageWithBfl(
         tier,
         resolution,
