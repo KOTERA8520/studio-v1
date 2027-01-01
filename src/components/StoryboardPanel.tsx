@@ -928,7 +928,7 @@ export function StoryboardPanel({
     const finalWardrobe = s1.mergedWardrobe;
 
     setCharGeneratingKey(`${char.id}:MASTER`);
-    setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '' }));
+    setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '', [`${char.id}:RECAPTION`]: '' }));
     setStatusNote(`[${char.name}] 4컷 단독 생성 → 4분할 조립 중... (참조: ${refSummary} · ${IMAGE_MODEL_ROUTES[targetTier].label})`);
 
     const plan: Array<{ type: CharSheetType; title: string }> = [
@@ -972,7 +972,7 @@ export function StoryboardPanel({
             wardrobePrompt: finalWardrobe,
             imageStyleId: selectedStyleId,
             tier: targetTier,
-            resolution,
+            resolution: '360p',
             seed: charSeed + idx * 131,
             variationNonce: regenNo,
             referenceImageBase64: useRef || undefined,
@@ -1005,18 +1005,24 @@ export function StoryboardPanel({
             imageDataUrl: composedMaster,
           }),
         });
-        const capJson = (await capRes.json()) as {
+        const capJson = (await capRes.json().catch(() => ({}))) as {
           dnaKo?: CharacterDnaFields;
           dnaEn?: CharacterDnaFields;
           captionEngine?: string;
+          error?: string;
         };
         if (capRes.ok && capJson.dnaKo) {
           dnaKo = normalizeDnaFields(capJson.dnaKo);
           dnaEn = normalizeDnaFields(capJson.dnaEn);
           captionEngine = capJson.captionEngine || '';
+          if (!hasAnyDnaValue(dnaKo)) {
+            setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: '역추출 응답이 비어 있습니다. [한글DNA 다시묘사]를 눌러 주세요.' }));
+          }
+        } else {
+          setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: capJson.error || `역추출 실패 (HTTP ${capRes.status})` }));
         }
-      } catch {
-        // 시트 생성 성공 시 캡셔닝 오류는 빈 DNA로 두고 [한글DNA 다시묘사] 유도
+      } catch (capErr) {
+        setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: capErr instanceof Error ? capErr.message : '역추출 요청 오류' }));
       }
 
       const prevSnaps = charSnapshotsMap[char.id] ?? {};
@@ -1184,11 +1190,197 @@ export function StoryboardPanel({
     }
   };
 
+  const autoComposedIdsRef = useRef<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!charHydrated || characters.length === 0) return;
+    const targets = characters.filter((ch) => {
+      if (autoComposedIdsRef.current[ch.id]) return false;
+      const snaps = charSnapshotsMap[ch.id] ?? {};
+      const hasMaster = Boolean(snaps.masterSheet || ch.masterSheetUrl);
+      const hasAnyPanel = CHAR_SHEET_LABELS.some((s) => Boolean(snaps[s.key] || ch.sheets[s.key]?.imageUrl));
+      return !hasMaster && hasAnyPanel;
+    });
+    if (targets.length === 0) return;
+    void (async () => {
+      for (const ch of targets) {
+        autoComposedIdsRef.current[ch.id] = true;
+        const snaps = charSnapshotsMap[ch.id] ?? {};
+        const panels = [
+          { title: '1. FRONT FACE', src: snaps.faceFront || ch.sheets.faceFront?.imageUrl || '' },
+          { title: '2. SIDE PROFILE', src: snaps.faceSide || ch.sheets.faceSide?.imageUrl || '' },
+          { title: '3. FULL BODY FRONT', src: snaps.bodyFront || ch.sheets.bodyFront?.imageUrl || '' },
+          { title: '4. FULL BODY BACK', src: snaps.bodyBack || ch.sheets.bodyBack?.imageUrl || '' },
+        ];
+        const composed = await composeFourPanelDataUrl(ch.name, panels);
+        if (!composed) continue;
+        setCharSnapshotsMap((prev) => ({ ...prev, [ch.id]: { ...(prev[ch.id] ?? {}), masterSheet: composed } }));
+        setCharacters((prev) => prev.map((it) => (it.id === ch.id ? { ...it, masterSheetUrl: composed } : it)));
+      }
+    })();
+  }, [charHydrated, characters, charSnapshotsMap]);
+
+  const handleFillMissingCharacterSlots = async (char: CharacterBibleItem) => {
+    const snaps = charSnapshotsMap[char.id] ?? {};
+    const plan: Array<{ type: CharSheetType; title: string }> = [
+      { type: 'faceFront', title: '1. FRONT FACE' },
+      { type: 'faceSide', title: '2. SIDE PROFILE' },
+      { type: 'bodyFront', title: '3. FULL BODY FRONT' },
+      { type: 'bodyBack', title: '4. FULL BODY BACK' },
+    ];
+    const missingSteps = plan.filter((st) => !(snaps[st.type] || char.sheets[st.type]?.imageUrl));
+    const needsDna = !hasAnyDnaValue(char.character_dna_ko);
+    const targetTier = effectiveImageTier;
+    let chargeReceipt: string | undefined;
+
+    if (missingSteps.length > 0) {
+      const cost = CHAR_SHEET_ENS_COST[targetTier];
+      const actionKey = CHAR_SHEET_ENS_ACTION_KEY[targetTier];
+      const modalLabel = `[${char.name}] 빈 컷 ${missingSteps.length}개만 채우기 (${missingSteps.map((m) => m.title).join(', ')}) · 360p 고정 · ${cost}엔스${targetTier === 'FLASH' ? ' (주의: FLASH는 얼굴 참조 불가)' : ''}`;
+      const charge = await checkLoginAndEnsBeforeImage(actionKey, modalLabel, true);
+      if (!charge.ok) return;
+      chargeReceipt = charge.receiptKey;
+    }
+
+    setCharGeneratingKey(`${char.id}:MASTER`);
+    setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '', [`${char.id}:RECAPTION`]: '' }));
+    try {
+      const s1 = buildStage1IdentityAndWardrobe(char);
+      const nowIso = new Date().toISOString();
+      const mergedSnaps: Record<CharSheetType, string> = {
+        faceFront: snaps.faceFront || char.sheets.faceFront?.imageUrl || '',
+        faceSide: snaps.faceSide || char.sheets.faceSide?.imageUrl || '',
+        bodyFront: snaps.bodyFront || char.sheets.bodyFront?.imageUrl || '',
+        bodyBack: snaps.bodyBack || char.sheets.bodyBack?.imageUrl || '',
+      };
+      const charSeed = char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`);
+
+      for (let i = 0; i < missingSteps.length; i += 1) {
+        const st = missingSteps[i];
+        setStatusNote(`[${char.name}] 빈 컷 ${i + 1}/${missingSteps.length} 채우는 중 (${st.title}, 360p 고정)...`);
+        const useRef =
+          targetTier !== 'FLASH'
+            ? st.type === 'faceSide'
+              ? mergedSnaps.faceFront
+              : st.type === 'bodyBack'
+                ? mergedSnaps.bodyFront || mergedSnaps.faceFront
+                : ''
+            : '';
+        const res = await fetch('/api/storyboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'CHARACTER_SHEET',
+            sheetType: st.type,
+            characterName: char.name,
+            role: char.role,
+            identityPrompt: s1.mergedIdentity,
+            wardrobePrompt: s1.mergedWardrobe,
+            imageStyleId: selectedStyleId,
+            tier: targetTier,
+            resolution: '360p',
+            seed: charSeed + i * 131,
+            referenceImageBase64: useRef || undefined,
+          }),
+        });
+        const data = (await res.json()) as { imageUrl?: string; error?: string };
+        if (!res.ok || !data.imageUrl) throw new Error(data.error || `${st.title} 생성 실패`);
+        const fetched = await fetchUrlToDataUrl(data.imageUrl);
+        mergedSnaps[st.type] = fetched || data.imageUrl;
+      }
+
+      const composedMaster = await composeFourPanelDataUrl(
+        char.name,
+        plan.map((st) => ({ title: st.title, src: mergedSnaps[st.type] })),
+      );
+
+      let dnaKo = normalizeDnaFields(char.character_dna_ko);
+      let dnaEn = normalizeDnaFields(char.character_dna_en);
+      let captionEngine = char.captionEngine || '';
+
+      if (needsDna && composedMaster) {
+        setStatusNote(`[${char.name}] 빈 한글 DNA 자동 역추출 중...`);
+        try {
+          const capRes = await fetch('/api/storyboard', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'RECAPTION_CHARACTER',
+              tier: targetTier,
+              imageDataUrl: composedMaster,
+            }),
+          });
+          const capJson = (await capRes.json().catch(() => ({}))) as {
+            dnaKo?: CharacterDnaFields;
+            dnaEn?: CharacterDnaFields;
+            captionEngine?: string;
+            error?: string;
+          };
+          if (capRes.ok && capJson.dnaKo) {
+            dnaKo = normalizeDnaFields(capJson.dnaKo);
+            dnaEn = normalizeDnaFields(capJson.dnaEn);
+            captionEngine = capJson.captionEngine || captionEngine;
+            if (!hasAnyDnaValue(dnaKo)) {
+              setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: '역추출 응답이 비어 있습니다. [한글DNA 다시묘사]를 눌러 주세요.' }));
+            }
+          } else {
+            setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: capJson.error || `역추출 실패 (HTTP ${capRes.status})` }));
+          }
+        } catch (capErr) {
+          setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: capErr instanceof Error ? capErr.message : '역추출 요청 오류' }));
+        }
+      }
+
+      setCharSnapshotsMap((prev) => ({
+        ...prev,
+        [char.id]: {
+          ...(prev[char.id] ?? {}),
+          masterSheet: composedMaster || (prev[char.id]?.masterSheet ?? ''),
+          faceFront: mergedSnaps.faceFront,
+          faceSide: mergedSnaps.faceSide,
+          bodyFront: mergedSnaps.bodyFront,
+          bodyBack: mergedSnaps.bodyBack,
+        },
+      }));
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                sheets: {
+                  faceFront: { imageUrl: mergedSnaps.faceFront, confirmed: Boolean(mergedSnaps.faceFront), confirmedAt: nowIso },
+                  faceSide: { imageUrl: mergedSnaps.faceSide, confirmed: Boolean(mergedSnaps.faceSide), confirmedAt: nowIso },
+                  bodyFront: { imageUrl: mergedSnaps.bodyFront, confirmed: Boolean(mergedSnaps.bodyFront), confirmedAt: nowIso },
+                  bodyBack: { imageUrl: mergedSnaps.bodyBack, confirmed: Boolean(mergedSnaps.bodyBack), confirmedAt: nowIso },
+                },
+                masterSheetUrl: composedMaster || item.masterSheetUrl,
+                captionEngine,
+                character_dna_ko: dnaKo,
+                character_dna_en: dnaEn,
+                isDirty: false,
+                confirmed: true,
+                confirmedAt: nowIso,
+              },
+        ),
+      );
+      setStatusNote(`✓ [${char.name}] 빈 항목 자동 채우기 완료!${missingSteps.length === 0 ? ' (이미지 추가 차감 0엔스)' : ''}`);
+    } catch (err) {
+      await refundEnsReceipt(chargeReceipt, `빈 컷 채우기 실패(${char.name})`);
+      const msg = err instanceof Error ? err.message : '빈 항목 채우기 실패';
+      setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: msg }));
+      setStatusNote(`빈 항목 채우기 오류: ${msg}`);
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
   const handleRecaptionCharacter = async (char: CharacterBibleItem) => {
     const src = charSnapshotsMap[char.id]?.masterSheet || char.masterSheetUrl || '';
     if (!src) return;
     setCharGeneratingKey(`${char.id}:RECAPTION`);
-    setStatusNote(`[${char.name}] 현재 1컷 시트 다시묘사 중...`);
+    setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: '' }));
+    setStatusNote(`[${char.name}] 현재 시트 한글 DNA 다시묘사 중...`);
     try {
       const imageDataUrl = src.startsWith('data:') ? src : await fetchUrlToDataUrl(src);
       const res = await fetch('/api/storyboard', {
@@ -1200,20 +1392,24 @@ export function StoryboardPanel({
           imageDataUrl,
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         dnaKo?: CharacterDnaFields;
         dnaEn?: CharacterDnaFields;
         captionEngine?: string;
         error?: string;
       };
-      if (!res.ok || !data.dnaKo) throw new Error(data.error || '다시묘사 실패');
+      if (!res.ok || !data.dnaKo) throw new Error(data.error || `다시묘사 실패 (HTTP ${res.status})`);
+      const normalizedKo = normalizeDnaFields(data.dnaKo);
+      if (!hasAnyDnaValue(normalizedKo)) {
+        setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: '역추출 응답에서 6항목이 모두 비어 반환됐습니다. 모델 응답을 확인해 주세요.' }));
+      }
       setCharacters((prev) =>
         prev.map((item) =>
           item.id !== char.id
             ? item
             : {
                 ...item,
-                character_dna_ko: normalizeDnaFields(data.dnaKo),
+                character_dna_ko: normalizedKo,
                 character_dna_en: normalizeDnaFields(data.dnaEn ?? item.character_dna_en),
                 captionEngine: data.captionEngine,
                 isDirty: false,
@@ -1224,7 +1420,9 @@ export function StoryboardPanel({
       );
       setStatusNote(`[${char.name}] 한글 DNA 다시묘사 완료 (${data.captionEngine || effectiveImageTier}).`);
     } catch (err) {
-      setStatusNote(err instanceof Error ? `다시묘사 오류: ${err.message}` : '다시묘사 실패');
+      const errMsg = err instanceof Error ? err.message : '다시묘사 실패';
+      setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: errMsg }));
+      setStatusNote(`다시묘사 오류: ${errMsg}`);
     } finally {
       setCharGeneratingKey('');
     }
@@ -1382,11 +1580,14 @@ export function StoryboardPanel({
       const rawKo = `${char.identityPrompt} ${char.role} ${chapterOutfit || char.defaultWardrobe}`;
       const isFemale = /(여성|여자|여배우|미녀|여인|그녀|아내|어머니|딸|드레스|원피스|치마|스커트|블라우스|하이힐|소녀|모녀|female|woman|lady|dress)/i.test(rawKo);
       const isMale = !isFemale && /(남성|남자|남배우|미남|남편|아버지|아들|정장|수트|male|man)/i.test(rawKo);
+      const hasForeignCue = /(프랑스|유럽|서양|백인|영국|독일|이탈리아|스페인|러시아|미국|금발|파란눈|녹색눈|french|european|british|american|caucasian|western|blonde|japanese|일본|chinese|중국|흑인)/i.test(rawKo);
+      const hasKoreanCue = /(한국|조선|korean)/i.test(rawKo);
+      const originLock = hasKoreanCue && !hasForeignCue ? 'Korean ' : '';
       const backendGender = isFemale
-        ? 'adult Korean woman, feminine face, no facial hair, not male'
+        ? `adult ${originLock}woman, feminine face, no facial hair, not male`
         : isMale
-          ? 'adult Korean man, masculine face, not female'
-          : 'adult Korean character';
+          ? `adult ${originLock}man, masculine face, not female`
+          : `adult ${originLock}character`;
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1400,7 +1601,7 @@ export function StoryboardPanel({
           backendPromptLock: backendGender,
           imageStyleId: selectedStyleId,
           tier: effectiveImageTier,
-          resolution,
+          resolution: '360p',
           seed: charSeed,
           referenceImageBase64: refB64 || undefined,
         }),
@@ -3340,8 +3541,8 @@ export function StoryboardPanel({
                     <div className="overflow-hidden rounded-lg border border-emerald-600/50 bg-slate-950">
                       <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-1.5 text-[10px]">
                         <span className="font-bold text-emerald-300">현재 확정 4분할 통합 마스터 시트</span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
-                          {ch.masterSheetTier || effectiveImageTier}
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                          {ch.masterSheetTier || effectiveImageTier} · 360p 고정
                         </span>
                       </div>
                       <div
@@ -3424,6 +3625,18 @@ export function StoryboardPanel({
                           {charGeneratingKey === `${ch.id}:RECAPTION` ? '분석중...' : '한글DNA 다시묘사'}
                         </button>
                       </div>
+                      {(CHAR_SHEET_LABELS.some((s) => !(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) || !hasAnyDnaValue(ch.character_dna_ko)) && (
+                        <div className="px-1.5 pb-1.5">
+                          <button
+                            type="button"
+                            disabled={charGeneratingKey !== ''}
+                            onClick={() => void handleFillMissingCharacterSlots(ch)}
+                            className="w-full rounded border border-emerald-400/70 bg-emerald-950/70 py-1.5 text-[10px] font-extrabold text-emerald-200 hover:bg-emerald-900 disabled:opacity-40"
+                          >
+                            ✨ 빈 항목 자동 채우기 ({CHAR_SHEET_LABELS.some((s) => !(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) ? `360p 고정 · ${CHAR_SHEET_ENS_COST[effectiveImageTier]}엔스` : '0엔스 · DNA/통합본'})
+                          </button>
+                        </div>
+                      )}
                       {ch.previousBackup && (charSnapshotsMap[ch.id]?.prev_masterSheet || charSnapshotsMap[ch.id]?.prev_faceFront) && (
                         <div className="px-1.5 pb-1.5">
                           <button
@@ -3471,6 +3684,11 @@ export function StoryboardPanel({
                                 : '✓ 확정됨'}
                           </button>
                         </div>
+                        {charErrorMap[`${ch.id}:RECAPTION`] && (
+                          <div className="rounded border border-rose-500/60 bg-rose-950/50 px-2.5 py-1.5 text-[10px] font-semibold text-rose-200">
+                            ⚠️ 한글 DNA 역추출 오류: {charErrorMap[`${ch.id}:RECAPTION`]}
+                          </div>
+                        )}
                         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                           {CHARACTER_DNA_FIELD_META.map((meta) => (
                             <label key={meta.key} className="space-y-0.5 text-[10px]">
