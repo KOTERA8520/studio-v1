@@ -949,7 +949,8 @@ export function StoryboardPanel({
     let bodyFrontRefB64 = '';
 
     try {
-      let lockedSpec: { gender: 'FEMALE' | 'MALE' | 'UNKNOWN'; identityEn: string; wardrobeEn: string; isDressLike: boolean } | null = null;
+      type CompiledCharSpec = { gender: 'FEMALE' | 'MALE' | 'UNKNOWN'; identityEn: string; wardrobeEn: string; isDressLike: boolean };
+      let lockedSpec: CompiledCharSpec | null = null;
       try {
         const specRes = await fetch('/api/storyboard', {
           method: 'POST',
@@ -962,7 +963,7 @@ export function StoryboardPanel({
             wardrobePrompt: finalWardrobe,
           }),
         });
-        const specJson = (await specRes.json().catch(() => ({}))) as { spec?: typeof lockedSpec };
+        const specJson = (await specRes.json().catch(() => ({}))) as { spec?: CompiledCharSpec | null };
         if (specRes.ok && specJson.spec) lockedSpec = specJson.spec;
       } catch {
         lockedSpec = null;
@@ -1014,9 +1015,12 @@ export function StoryboardPanel({
               });
               const lockJson = (await lockRes.json().catch(() => ({}))) as { visualLockEn?: string };
               if (lockRes.ok && lockJson.visualLockEn && lockedSpec) {
+                const prevSpec: CompiledCharSpec = lockedSpec;
                 lockedSpec = {
-                  ...lockedSpec,
-                  identityEn: `${lockJson.visualLockEn}. ${lockedSpec.identityEn}`,
+                  gender: prevSpec.gender,
+                  identityEn: `${lockJson.visualLockEn}. ${prevSpec.identityEn}`,
+                  wardrobeEn: prevSpec.wardrobeEn,
+                  isDressLike: prevSpec.isDressLike,
                 };
               }
             } catch {
