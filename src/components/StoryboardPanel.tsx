@@ -62,6 +62,14 @@ interface CharSheetMeta {
   confirmedAt?: string;
 }
 
+interface CharacterSetBackup {
+  masterSheetTier?: Tier;
+  captionEngine?: string;
+  character_dna_ko?: CharacterDnaFields;
+  character_dna_en?: CharacterDnaFields;
+  savedAt: string;
+}
+
 interface CharacterBibleItem {
   id: string;
   name: string;
@@ -75,6 +83,7 @@ interface CharacterBibleItem {
   captionEngine?: string;
   character_dna_ko?: CharacterDnaFields;
   character_dna_en?: CharacterDnaFields;
+  previousBackup?: CharacterSetBackup;
   isDirty?: boolean;
   confirmed?: boolean;
   confirmedAt?: string;
@@ -929,6 +938,13 @@ export function StoryboardPanel({
       { type: 'bodyBack', title: '4. FULL BODY BACK' },
     ];
     const generatedPanels: Array<{ title: string; src: string }> = [];
+    const nextPanelSnaps: Record<CharSheetType, string> = {
+      faceFront: '',
+      faceSide: '',
+      bodyFront: '',
+      bodyBack: '',
+    };
+    const nowIso = new Date().toISOString();
     let faceFrontRefB64 = '';
     let bodyFrontRefB64 = '';
 
@@ -958,6 +974,7 @@ export function StoryboardPanel({
             tier: targetTier,
             resolution,
             seed: charSeed + idx * 131,
+            variationNonce: regenNo,
             referenceImageBase64: useRef || undefined,
           }),
         });
@@ -965,6 +982,7 @@ export function StoryboardPanel({
         if (!res.ok || !data.imageUrl) throw new Error(data.error || `${step.title} 생성 실패 (HTTP ${res.status})`);
         const snap = await fetchUrlToDataUrl(data.imageUrl);
         const finalSrc = snap || data.imageUrl;
+        nextPanelSnaps[step.type] = finalSrc;
         if (step.type === 'faceFront') faceFrontRefB64 = snap;
         if (step.type === 'bodyFront') bodyFrontRefB64 = snap;
         generatedPanels.push({ title: step.title, src: finalSrc });
@@ -998,13 +1016,55 @@ export function StoryboardPanel({
           captionEngine = capJson.captionEngine || '';
         }
       } catch {
-        // 시트 자체는 성공했으므로 캡셔닝 오류 시 빈 DNA로 유지하고 [한글DNA 다시묘사] 유도
+        // 시트 생성 성공 시 캡셔닝 오류는 빈 DNA로 두고 [한글DNA 다시묘사] 유도
       }
 
-      setCharSnapshotsMap((prev) => ({
-        ...prev,
-        [char.id]: { ...(prev[char.id] ?? {}), masterSheet: composedMaster },
-      }));
+      const prevSnaps = charSnapshotsMap[char.id] ?? {};
+      const prevHasAny = Boolean(
+        prevSnaps.masterSheet ||
+          char.masterSheetUrl ||
+          prevSnaps.faceFront ||
+          char.sheets.faceFront?.imageUrl,
+      );
+      const nextBackup: CharacterSetBackup | undefined = prevHasAny
+        ? {
+            masterSheetTier: char.masterSheetTier,
+            captionEngine: char.captionEngine,
+            character_dna_ko: char.character_dna_ko,
+            character_dna_en: char.character_dna_en,
+            savedAt: nowIso,
+          }
+        : char.previousBackup;
+
+      setCharSnapshotsMap((prev) => {
+        const cur = prev[char.id] ?? {};
+        const nextMap: Record<string, string> = {
+          ...cur,
+          ...(prevHasAny
+            ? {
+                prev_masterSheet: cur.masterSheet || char.masterSheetUrl || '',
+                prev_faceFront: cur.faceFront || char.sheets.faceFront?.imageUrl || '',
+                prev_faceSide: cur.faceSide || char.sheets.faceSide?.imageUrl || '',
+                prev_bodyFront: cur.bodyFront || char.sheets.bodyFront?.imageUrl || '',
+                prev_bodyBack: cur.bodyBack || char.sheets.bodyBack?.imageUrl || '',
+              }
+            : {}),
+          masterSheet: composedMaster,
+          faceFront: nextPanelSnaps.faceFront,
+          faceSide: nextPanelSnaps.faceSide,
+          bodyFront: nextPanelSnaps.bodyFront,
+          bodyBack: nextPanelSnaps.bodyBack,
+        };
+        return { ...prev, [char.id]: nextMap };
+      });
+
+      const nextSheets: Record<CharSheetType, CharSheetMeta> = {
+        faceFront: { imageUrl: nextPanelSnaps.faceFront, confirmed: true, confirmedAt: nowIso },
+        faceSide: { imageUrl: nextPanelSnaps.faceSide, confirmed: true, confirmedAt: nowIso },
+        bodyFront: { imageUrl: nextPanelSnaps.bodyFront, confirmed: true, confirmedAt: nowIso },
+        bodyBack: { imageUrl: nextPanelSnaps.bodyBack, confirmed: true, confirmedAt: nowIso },
+      };
+
       setCharacters((prev) =>
         prev.map((item) =>
           item.id !== char.id
@@ -1012,18 +1072,20 @@ export function StoryboardPanel({
             : {
                 ...item,
                 seed: charSeed,
+                sheets: nextSheets,
                 masterSheetUrl: composedMaster,
                 masterSheetTier: targetTier,
                 captionEngine,
                 character_dna_ko: dnaKo,
                 character_dna_en: dnaEn,
+                previousBackup: nextBackup,
                 isDirty: false,
                 confirmed: true,
-                confirmedAt: new Date().toISOString(),
+                confirmedAt: nowIso,
               },
         ),
       );
-      setStatusNote(`[${char.name}] 4분할 마스터 시트 완성! (참조: ${refSummary}${captionEngine ? ` · 추출: ${captionEngine}` : ''})`);
+      setStatusNote(`[${char.name}] 새 4컷 통합 세트 교체 및 자동 확정 완료! 마음에 안 들면 [↩ 이전 세트로 되돌리기]를 누르세요.`);
     } catch (err) {
       await refundEnsReceipt(charge.receiptKey, `캐릭터 4컷 시트 실패(${char.name})`);
       const msg = err instanceof Error ? err.message : '4컷 시트 생성 실패';
@@ -1031,6 +1093,94 @@ export function StoryboardPanel({
       setStatusNote(`캐릭터 시트 오류: ${msg}`);
     } finally {
       setCharGeneratingKey('');
+    }
+  };
+
+  const handleRestorePreviousCharacterSet = (char: CharacterBibleItem) => {
+    const backup = char.previousBackup;
+    const curSnaps = charSnapshotsMap[char.id] ?? {};
+    if (!backup || (!curSnaps.prev_masterSheet && !curSnaps.prev_faceFront)) {
+      setStatusNote('복원할 이전 4컷 세트가 없습니다.');
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const restoredMaster = curSnaps.prev_masterSheet || '';
+    const restoredSheets: Record<CharSheetType, CharSheetMeta> = {
+      faceFront: { imageUrl: curSnaps.prev_faceFront || '', confirmed: Boolean(curSnaps.prev_faceFront), confirmedAt: nowIso },
+      faceSide: { imageUrl: curSnaps.prev_faceSide || '', confirmed: Boolean(curSnaps.prev_faceSide), confirmedAt: nowIso },
+      bodyFront: { imageUrl: curSnaps.prev_bodyFront || '', confirmed: Boolean(curSnaps.prev_bodyFront), confirmedAt: nowIso },
+      bodyBack: { imageUrl: curSnaps.prev_bodyBack || '', confirmed: Boolean(curSnaps.prev_bodyBack), confirmedAt: nowIso },
+    };
+    setCharSnapshotsMap((prev) => {
+      const cur = { ...(prev[char.id] ?? {}) };
+      cur.masterSheet = restoredMaster;
+      cur.faceFront = cur.prev_faceFront || '';
+      cur.faceSide = cur.prev_faceSide || '';
+      cur.bodyFront = cur.prev_bodyFront || '';
+      cur.bodyBack = cur.prev_bodyBack || '';
+      delete cur.prev_masterSheet;
+      delete cur.prev_faceFront;
+      delete cur.prev_faceSide;
+      delete cur.prev_bodyFront;
+      delete cur.prev_bodyBack;
+      return { ...prev, [char.id]: cur };
+    });
+    setCharacters((prev) =>
+      prev.map((item) =>
+        item.id !== char.id
+          ? item
+          : {
+              ...item,
+              sheets: restoredSheets,
+              masterSheetUrl: restoredMaster || undefined,
+              masterSheetTier: backup.masterSheetTier,
+              captionEngine: backup.captionEngine,
+              character_dna_ko: backup.character_dna_ko ?? item.character_dna_ko,
+              character_dna_en: backup.character_dna_en ?? item.character_dna_en,
+              previousBackup: undefined,
+              isDirty: false,
+              confirmed: true,
+              confirmedAt: nowIso,
+            },
+      ),
+    );
+    setStatusNote(`✓ [${char.name}] 이전 4컷 세트로 되돌리기 및 자동 확정 완료!`);
+  };
+
+  const handleDownloadMasterImage = (charName: string, src: string) => {
+    if (!src) return;
+    const link = document.createElement('a');
+    link.href = src;
+    link.download = `${projectTitle}_${charName}_마스터시트.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setStatusNote(`[${charName}] 4분할 통합 마스터 시트 다운로드 완료!`);
+  };
+
+  const handleCopyMasterImage = async (charName: string, src: string) => {
+    if (!src) return;
+    try {
+      const res = await fetch(src);
+      const rawBlob = await res.blob();
+      const pngBlob = rawBlob.type === 'image/png' ? rawBlob : await new Promise<Blob>((resolve, reject) => {
+        loadCanvasImage(src)
+          .then((img) => {
+            const c = document.createElement('canvas');
+            c.width = img.width;
+            c.height = img.height;
+            const ctx = c.getContext('2d');
+            if (!ctx) return reject(new Error('canvas'));
+            ctx.drawImage(img, 0, 0);
+            c.toBlob((b) => (b ? resolve(b) : reject(new Error('blob'))), 'image/png');
+          })
+          .catch(reject);
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+      setStatusNote(`[${charName}] 통합 마스터 시트 클립보드 복사 완료! Ctrl+V로 붙여넣으세요.`);
+    } catch {
+      handleDownloadMasterImage(charName, src);
+      setStatusNote(`[${charName}] 브라우저 보안 정책으로 파일 다운로드로 대체 저장했습니다.`);
     }
   };
 
@@ -1896,12 +2046,12 @@ export function StoryboardPanel({
         .join('; ');
     const allowRefForTier = !(targetTier === 'FLASH' && isRegen);
     const faceRefCandidate = allowRefForTier && activeCharsForBeat.length > 0
-      ? activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.masterSheet)) ||
-        activeCharsForBeat.find((ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || '')) ||
-        activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront))
+      ? activeCharsForBeat.find((ch) => ch.sheets.faceFront?.confirmed && Boolean(charSnapshotsMap[ch.id]?.faceFront)) ||
+        activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront)) ||
+        activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.masterSheet))
       : undefined;
     const faceFrontRefB64 = faceRefCandidate
-      ? charSnapshotsMap[faceRefCandidate.id]?.masterSheet || charSnapshotsMap[faceRefCandidate.id]?.faceFront || ''
+      ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || charSnapshotsMap[faceRefCandidate.id]?.masterSheet || ''
       : '';
     const primaryCharSeed = faceRefCandidate?.seed || activeCharsForBeat[0]?.seed;
     const slotFramingPlan = [
@@ -3181,35 +3331,78 @@ export function StoryboardPanel({
                       placeholder={`제${selectedChapterNum}장 가변 복장·오염·소품 (비우면 기본 복장)`}
                     />
                   </div>
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-[280px_1fr]">
-                    <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
-                      <div className="flex items-center justify-between border-b border-slate-800 px-2 py-1 text-[10px]">
-                        <span className="font-bold text-indigo-200">1컷 통합 레퍼런스 시트</span>
-                        <span className="text-[9px] text-slate-400">
+                  {charErrorMap[`${ch.id}:MASTER`] && (
+                    <div className="rounded border border-rose-500/60 bg-rose-950/50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200">
+                      ⚠️ 시트 생성 오류: {charErrorMap[`${ch.id}:MASTER`]}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-[340px_1fr]">
+                    <div className="overflow-hidden rounded-lg border border-emerald-600/50 bg-slate-950">
+                      <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-1.5 text-[10px]">
+                        <span className="font-bold text-emerald-300">현재 확정 4분할 통합 마스터 시트</span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
                           {ch.masterSheetTier || effectiveImageTier}
                         </span>
                       </div>
-                      <div className="relative aspect-[16/9] w-full bg-slate-900">
+                      <div
+                        onClick={() => {
+                          const src = charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl || '';
+                          if (!src) return;
+                          setPreviewUrl(src);
+                          setPreviewTitle(`${ch.name} · 4분할 통합 마스터 시트`);
+                          setPreviewOpen(true);
+                        }}
+                        title="클릭하여 크게 보기"
+                        className="relative aspect-[3/4] w-full cursor-pointer bg-slate-900"
+                      >
                         {charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl ? (
                           <img
                             src={charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl}
-                            alt={`${ch.name} 1컷 통합 시트`}
+                            alt={`${ch.name} 4분할 통합 마스터 시트`}
                             className="h-full w-full object-contain"
                           />
                         ) : (
-                          <div className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center text-[10px] text-slate-400">
+                          <div className="flex h-full flex-col items-center justify-center gap-1 px-3 text-center text-[11px] text-slate-400">
                             <span>
                               {charGeneratingKey === `${ch.id}:MASTER`
-                                ? '1컷 시트 생성 + 역추출 중...'
-                                : '좌: 전신 앞(무안면)·뒤 / 우상: 정면 / 우하: 측면'}
+                                ? '4컷 생성 + 4분할 조립 중...'
+                                : '4컷 시트를 생성하면 여기에 통합본이 크게 표시됩니다'}
                             </span>
-                            {charErrorMap[`${ch.id}:MASTER`] && (
-                              <span className="text-[9px] text-rose-400">{charErrorMap[`${ch.id}:MASTER`]}</span>
-                            )}
                           </div>
                         )}
                       </div>
-                      <div className="grid grid-cols-2 gap-1 p-1.5 text-[10px]">
+                      {(charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl) && (
+                        <div className="grid grid-cols-3 gap-1 border-t border-slate-800 p-1.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const src = charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl || '';
+                              if (!src) return;
+                              setPreviewUrl(src);
+                              setPreviewTitle(`${ch.name} · 4분할 통합 마스터 시트`);
+                              setPreviewOpen(true);
+                            }}
+                            className="rounded border border-sky-500/60 bg-sky-950 py-1 font-bold text-sky-200 hover:bg-sky-900"
+                          >
+                            🔍 확대
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadMasterImage(ch.name, charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl || '')}
+                            className="rounded border border-emerald-500/60 bg-emerald-950 py-1 font-bold text-emerald-200 hover:bg-emerald-900"
+                          >
+                            ⬇ 다운로드
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMasterImage(ch.name, charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl || '')}
+                            className="rounded border border-cyan-500/60 bg-cyan-950 py-1 font-bold text-cyan-200 hover:bg-cyan-900"
+                          >
+                            📋 복사
+                          </button>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-1 p-1.5 pt-0 text-[10px]">
                         <button
                           type="button"
                           disabled={charGeneratingKey !== ''}
@@ -3231,135 +3424,159 @@ export function StoryboardPanel({
                           {charGeneratingKey === `${ch.id}:RECAPTION` ? '분석중...' : '한글DNA 다시묘사'}
                         </button>
                       </div>
+                      {ch.previousBackup && (charSnapshotsMap[ch.id]?.prev_masterSheet || charSnapshotsMap[ch.id]?.prev_faceFront) && (
+                        <div className="px-1.5 pb-1.5">
+                          <button
+                            type="button"
+                            disabled={charGeneratingKey !== ''}
+                            onClick={() => handleRestorePreviousCharacterSet(ch)}
+                            className="w-full rounded border border-amber-400/70 bg-amber-950/70 py-1.5 text-[10px] font-extrabold text-amber-200 hover:bg-amber-900 disabled:opacity-40"
+                          >
+                            ↩ 이전 세트로 되돌리기 (자동 확정)
+                          </button>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950 p-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className="font-bold text-emerald-300">한글 캐릭터 DNA</span>
-                          {ch.captionEngine && (
-                            <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[9px] text-slate-400">
-                              추출: {ch.captionEngine}
-                            </span>
-                          )}
-                          {ch.isDirty && (
-                            <span className="text-[10px] font-bold text-amber-300">
-                              · 수정됨 (확정 필수)
-                            </span>
-                          )}
+                    <div className="flex flex-col space-y-2">
+                      <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="font-bold text-emerald-300">한글 캐릭터 DNA</span>
+                            {ch.captionEngine && (
+                              <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[9px] text-slate-400">
+                                추출: {ch.captionEngine}
+                              </span>
+                            )}
+                            {ch.isDirty && (
+                              <span className="text-[10px] font-bold text-amber-300">
+                                · 수정됨 (확정 필수)
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!ch.isDirty || charGeneratingKey !== ''}
+                            onClick={() => void handleConfirmCharacterDna(ch)}
+                            className={`rounded px-3 py-1 text-[11px] font-extrabold transition ${
+                              ch.isDirty
+                                ? 'animate-pulse bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-lg hover:bg-amber-300'
+                                : 'cursor-default border border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
+                            }`}
+                          >
+                            {charGeneratingKey === `${ch.id}:CONFIRM`
+                              ? '번역·확정중...'
+                              : ch.isDirty
+                                ? '● 확정 (영문 번역 저장)'
+                                : '✓ 확정됨'}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          disabled={!ch.isDirty || charGeneratingKey !== ''}
-                          onClick={() => void handleConfirmCharacterDna(ch)}
-                          className={`rounded px-3 py-1 text-[11px] font-extrabold transition ${
-                            ch.isDirty
-                              ? 'animate-pulse bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-lg hover:bg-amber-300'
-                              : 'cursor-default border border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
-                          }`}
-                        >
-                          {charGeneratingKey === `${ch.id}:CONFIRM`
-                            ? '번역·확정중...'
-                            : ch.isDirty
-                              ? '● 확정 (영문 번역 저장)'
-                              : '✓ 확정됨'}
-                        </button>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {CHARACTER_DNA_FIELD_META.map((meta) => (
+                            <label key={meta.key} className="space-y-0.5 text-[10px]">
+                              <span className="font-semibold text-slate-400">{meta.label}</span>
+                              <textarea
+                                rows={2}
+                                value={ch.character_dna_ko?.[meta.key] ?? ''}
+                                placeholder={meta.placeholder}
+                                onClick={() => markCharacterDnaDirty(ch.id)}
+                                onKeyDown={(e) => {
+                                  if (e.code === 'Space') markCharacterDnaDirty(ch.id);
+                                }}
+                                onChange={(e) => markCharacterDnaDirty(ch.id, meta.key, e.target.value)}
+                                className={`w-full rounded border bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus:outline-none ${
+                                  ch.isDirty ? 'border-amber-500/80' : 'border-slate-700'
+                                }`}
+                              />
+                            </label>
+                          ))}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                        {CHARACTER_DNA_FIELD_META.map((meta) => (
-                          <label key={meta.key} className="space-y-0.5 text-[10px]">
-                            <span className="font-semibold text-slate-400">{meta.label}</span>
-                            <textarea
-                              rows={2}
-                              value={ch.character_dna_ko?.[meta.key] ?? ''}
-                              placeholder={meta.placeholder}
-                              onClick={() => markCharacterDnaDirty(ch.id)}
-                              onKeyDown={(e) => {
-                                if (e.code === 'Space') markCharacterDnaDirty(ch.id);
-                              }}
-                              onChange={(e) => markCharacterDnaDirty(ch.id, meta.key, e.target.value)}
-                              className={`w-full rounded border bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus:outline-none ${
-                                ch.isDirty ? 'border-amber-500/80' : 'border-slate-700'
-                              }`}
-                            />
-                          </label>
-                        ))}
-                      </div>
+
+                      {CHAR_SHEET_LABELS.some((s) => Boolean(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) && (
+                        <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/90 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-200">
+                              현재 확정 세트 개별 4컷 <span className="font-normal text-slate-400">(위 통합본과 동일 · PRO/ULTRA 웹툰 참조: 1. 정면)</span>
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const list = CHAR_SHEET_LABELS.map((s) => ({
+                                      key: s.key,
+                                      label: s.label,
+                                      imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
+                                    }));
+                                    await downloadCharacterMasterSheet(projectTitle, ch.name, list);
+                                    setStatusNote(`[${ch.name}] 4종 통합 시트 PNG 저장 완료!`);
+                                  } catch (err) {
+                                    setStatusNote(err instanceof Error ? err.message : '통합 시트 저장 실패');
+                                  }
+                                }}
+                                className="rounded border border-emerald-400/70 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                              >
+                                ⬇ 4컷 합쳐 저장
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const list = CHAR_SHEET_LABELS.map((s) => ({
+                                      key: s.key,
+                                      label: s.label,
+                                      imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
+                                    }));
+                                    const res = await copyCharacterMasterSheetToClipboard(ch.name, list);
+                                    setStatusNote(
+                                      res === 'COPIED'
+                                        ? `[${ch.name}] 4종 통합 시트 클립보드 복사 완료!`
+                                        : `[${ch.name}] 파일로 저장되었습니다.`,
+                                    );
+                                  } catch (err) {
+                                    setStatusNote(err instanceof Error ? err.message : '통합 시트 복사 실패');
+                                  }
+                                }}
+                                className="rounded border border-cyan-400/70 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+                              >
+                                📋 합쳐 복사
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            {CHAR_SHEET_LABELS.map((sheet) => {
+                              const meta = ch.sheets[sheet.key] || { confirmed: false };
+                              const src = charSnapshotsMap[ch.id]?.[sheet.key] || meta.imageUrl || '';
+                              return (
+                                <div
+                                  key={sheet.key}
+                                  onClick={() => {
+                                    if (!src) return;
+                                    setPreviewUrl(src);
+                                    setPreviewTitle(`${ch.name} · ${sheet.label}`);
+                                    setPreviewOpen(true);
+                                  }}
+                                  className="cursor-pointer overflow-hidden rounded-lg border border-slate-800 bg-slate-900 hover:border-emerald-400/70"
+                                >
+                                  <div className="border-b border-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300">
+                                    {sheet.label}
+                                  </div>
+                                  <div className="aspect-[3/4] w-full bg-slate-950">
+                                    {src ? (
+                                      <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" />
+                                    ) : (
+                                      <div className="flex h-full items-center justify-center text-[10px] text-slate-500">미생성</div>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  {CHAR_SHEET_LABELS.some((s) => Boolean(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) && (
-                    <div className="mt-2 space-y-2 rounded-lg border border-cyan-700/60 bg-slate-950/90 p-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-cyan-200">
-                          📦 기존 연재 4컷 원본 시트 (안전 보존됨 · 삭제되지 않음)
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const list = CHAR_SHEET_LABELS.map((s) => ({
-                                  key: s.key,
-                                  label: s.label,
-                                  imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
-                                }));
-                                await downloadCharacterMasterSheet(projectTitle, ch.name, list);
-                                setStatusNote(`[${ch.name}] 기존 4종 통합 시트 1장 PNG 저장 완료!`);
-                              } catch (err) {
-                                setStatusNote(err instanceof Error ? err.message : '통합 시트 저장 실패');
-                              }
-                            }}
-                            className="rounded border border-emerald-400/70 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
-                          >
-                            📦 4종 1장 저장
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const list = CHAR_SHEET_LABELS.map((s) => ({
-                                  key: s.key,
-                                  label: s.label,
-                                  imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
-                                }));
-                                const res = await copyCharacterMasterSheetToClipboard(ch.name, list);
-                                setStatusNote(
-                                  res === 'COPIED'
-                                    ? `[${ch.name}] 기존 4종 통합 시트 클립보드 복사 완료!`
-                                    : `[${ch.name}] 파일로 저장되었습니다.`,
-                                );
-                              } catch (err) {
-                                setStatusNote(err instanceof Error ? err.message : '통합 시트 복사 실패');
-                              }
-                            }}
-                            className="rounded border border-cyan-400/70 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30"
-                          >
-                            📋 1장 복사
-                          </button>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-                        {CHAR_SHEET_LABELS.map((sheet) => {
-                          const meta = ch.sheets[sheet.key] || { confirmed: false };
-                          const src = charSnapshotsMap[ch.id]?.[sheet.key] || meta.imageUrl || '';
-                          return (
-                            <div key={sheet.key} className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
-                              <div className="border-b border-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300">
-                                {sheet.label}
-                              </div>
-                              <div className="aspect-[3/4] w-full bg-slate-950">
-                                {src ? (
-                                  <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" />
-                                ) : (
-                                  <div className="flex h-full items-center justify-center text-[10px] text-slate-500">미생성</div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })}
