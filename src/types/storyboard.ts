@@ -131,13 +131,39 @@ export interface CharacterSheetSlotState {
   confirmedAt?: string;
 }
 
+export type CharacterDnaFieldKey =
+  | 'genderAge'
+  | 'faceFeatures'
+  | 'hairStyleColor'
+  | 'bodyBuild'
+  | 'signatureOutfit'
+  | 'artStyle';
+
+export interface CharacterDnaFields {
+  genderAge: string;
+  faceFeatures: string;
+  hairStyleColor: string;
+  bodyBuild: string;
+  signatureOutfit: string;
+  artStyle: string;
+}
+
 export interface CharacterBibleEntry {
   id: string;
   name: string;
   role: string;
   identityPrompt: string;
   defaultWardrobe: string;
+  seed?: number;
   sheets: Record<CharacterSheetType, CharacterSheetSlotState>;
+  masterSheetUrl?: string;
+  masterSheetTier?: Tier;
+  captionEngine?: string;
+  character_dna_ko?: CharacterDnaFields;
+  character_dna_en?: CharacterDnaFields;
+  isDirty?: boolean;
+  confirmed?: boolean;
+  confirmedAt?: string;
 }
 
 export type ChapterWardrobeMap = Record<number, Record<string, string>>;
