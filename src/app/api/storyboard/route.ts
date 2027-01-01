@@ -184,6 +184,12 @@ function buildDeterministicCharSpec(
   ].filter(Boolean);
   const originEn = [matchedOrigin?.en || '', ...traitHints].filter(Boolean).join(', ');
   const genderNoun = gender === 'FEMALE' ? 'woman' : gender === 'MALE' ? 'man' : 'person';
+  const isHeavyBuild = ['비만', '뚱뚱', '배가', '튀어나온배', '나온배', '거구', '덩치', '통통', '살집', '풍채', 'overweight', 'fat', 'heavy', 'belly'].some((k) => compact.includes(k));
+  const buildCue = isHeavyBuild
+    ? 'heavily overweight stocky build, large prominent round protruding belly, thick waist, broad thick shoulders, fleshy round cheeks'
+    : '';
+  const hasBeardCue = ['수염', '턱수염', '콧수염', 'beard', 'mustache', 'stubble'].some((k) => compact.includes(k));
+  const groomingCue = hasBeardCue ? '' : 'clean-shaven smooth jaw and chin';
   const beautyCue =
     gender === 'FEMALE' && ['미녀', '예쁜', '아름다운', '미모', '화려한', '세련된', '도회적', '우아한', '매혹적', '섹시', '청순'].some((k) => compact.includes(k))
       ? 'strikingly beautiful, refined graceful feminine features, poised posture'
@@ -211,6 +217,8 @@ function buildDeterministicCharSpec(
 
   const identityParts = [
     [originEn, genderNoun, ageEn !== 'adult' ? `in ${gender === 'FEMALE' ? 'her' : 'his'} ${ageEn}` : ''].filter(Boolean).join(' '),
+    buildCue,
+    groomingCue,
     beautyCue,
     hairCue,
     residualId,
@@ -2017,11 +2025,11 @@ function buildMasterCharacterSheetPrompt(
 }
 
 const MASTER_SHEET_CAPTION_GUARDRAIL = [
-  '당신은 캐릭터 레퍼런스 시트 역추출 캡셔닝 전문가입니다.',
-  '[필수 가드레일] 좌측 전신 앞면의 비어 있는(무안면) 얼굴은 의도된 비율/실루엣 가이드이므로 결함으로 해석하지 말고, 얼굴·표정·헤어 디테일은 우측 정면/측면 기준으로 추출하세요.',
-  '체형·전신 의상·신발은 좌측 전신 앞/뒷면 기준으로 추출하고, 화풍과 고정 시각 요소까지 모두 한국어로 요약하세요.',
-  '반드시 아래 6개 키만 가진 순수 JSON 객체로 답하세요:',
-  '{"genderAge":"성별·나이","faceFeatures":"얼굴형·눈·코·입 특징","hairStyleColor":"헤어스타일·색상","bodyBuild":"체형","signatureOutfit":"시그니처 의상·색상","artStyle":"화풍 및 고정 시각 요소"}',
+  '당신은 캐릭터 4분할 레퍼런스 시트 역추출 캡셔닝 전문가입니다.',
+  '[필수 가드레일] 3번(전신 앞)의 비어 있는(무안면) 얼굴은 비율/실루엣 가이드이므로 결함으로 해석하지 말고, 얼굴·표정·헤어·수염은 1번(정면)과 2번(측면) 기준으로 추출하세요.',
+  '체형·상의/아우터·하의/신발은 3번(전신 앞)과 4번(전신 뒤) 기준으로 정확히 나누어 한국어로만 적으세요. 마크다운 기호(**)는 절대 쓰지 마세요.',
+  '반드시 아래 9개 키만 가진 순수 JSON 객체로 답하세요:',
+  '{"genderAge":"성별·나이","ethnicityTone":"국적·인종·피부톤","faceFeatures":"얼굴형·눈·코·입","hairStyleColor":"헤어스타일·색상","groomingProps":"수염·안경·소품유무","bodyBuild":"체형","topOuterOutfit":"상의·아우터(색상·소재)","bottomShoesOutfit":"하의·신발(색상·소재)","artStyle":"화풍"}',
 ].join('\n');
 
 function stripMarkdownArtifacts(val: string): string {
@@ -2038,15 +2046,7 @@ function parseDnaJsonWithFallback(rawText: string): CharacterDnaFields {
     const start = cleaned.indexOf('{');
     const end = cleaned.lastIndexOf('}');
     const target = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
-    const parsed = normalizeDnaFields(JSON.parse(target) as Record<string, unknown>);
-    return {
-      genderAge: stripMarkdownArtifacts(parsed.genderAge),
-      faceFeatures: stripMarkdownArtifacts(parsed.faceFeatures),
-      hairStyleColor: stripMarkdownArtifacts(parsed.hairStyleColor),
-      bodyBuild: stripMarkdownArtifacts(parsed.bodyBuild),
-      signatureOutfit: stripMarkdownArtifacts(parsed.signatureOutfit),
-      artStyle: stripMarkdownArtifacts(parsed.artStyle),
-    };
+    return normalizeDnaFields(JSON.parse(target) as Record<string, unknown>);
   } catch {
     const pick = (patterns: RegExp[]): string => {
       for (const re of patterns) {
@@ -2055,14 +2055,55 @@ function parseDnaJsonWithFallback(rawText: string): CharacterDnaFields {
       }
       return '';
     };
+    const top = pick([/상의[^:：-]*[:：-]\s*(.+)/, /(?:시그니처\s*)?의상[^:：-]*[:：-]\s*(.+)/]);
     return {
       genderAge: pick([/성별[·/\s]*나이\s*[:：-]\s*(.+)/]),
+      ethnicityTone: pick([/(?:국적|인종|피부톤)[^:：-]*[:：-]\s*(.+)/]),
       faceFeatures: pick([/얼굴형[^:：-]*[:：-]\s*(.+)/, /얼굴\s*[:：-]\s*(.+)/]),
       hairStyleColor: pick([/헤어[^:：-]*[:：-]\s*(.+)/, /머리\s*[:：-]\s*(.+)/]),
+      groomingProps: pick([/(?:수염|안경|소품)[^:：-]*[:：-]\s*(.+)/]),
       bodyBuild: pick([/체형\s*[:：-]\s*(.+)/]),
-      signatureOutfit: pick([/(?:시그니처\s*)?의상[^:：-]*[:：-]\s*(.+)/, /복장\s*[:：-]\s*(.+)/]),
+      topOuterOutfit: top,
+      bottomShoesOutfit: pick([/(?:하의|바지|신발)[^:：-]*[:：-]\s*(.+)/]),
       artStyle: pick([/화풍[^:：-]*[:：-]\s*(.+)/]),
     };
+  }
+}
+
+async function structureDnaWithGroq(
+  rawVisionText: string,
+  budget: SubrequestBudget,
+): Promise<CharacterDnaFields> {
+  const fb = parseDnaJsonWithFallback(rawVisionText);
+  const groqKey = getGroqApiKey();
+  if (!groqKey || !budget.canConsume(1)) return fb;
+  try {
+    budget.consume('groq_normalize_dna_9');
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        model: 'llama-3.1-8b-instant',
+        temperature: 0.1,
+        max_tokens: 600,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              '아래 비전 캡셔닝 원문을 9개 한국어 키 JSON으로 정확히 정리하세요. 절대 같은 문장을 두 칸에 중복 복붙하지 말고, ** 마크다운을 제거하고, 사실만 깔끔한 자연어 한국어로 분리해 담으세요. 키: genderAge, ethnicityTone, faceFeatures, hairStyleColor, groomingProps, bodyBuild, topOuterOutfit, bottomShoesOutfit, artStyle.',
+          },
+          { role: 'user', content: rawVisionText.slice(0, 2200) },
+        ],
+      }),
+    });
+    if (!res.ok) return fb;
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const raw = String(data.choices?.[0]?.message?.content || '').replace(/```json|```/gi, '').trim();
+    return normalizeDnaFields(JSON.parse(raw) as Record<string, unknown>);
+  } catch {
+    return fb;
   }
 }
 
@@ -2108,7 +2149,7 @@ async function captionMasterSheetWithFlashLlamaVision(
     typeof rawResult === 'string'
       ? rawResult
       : String((rawResult as { response?: unknown })?.response ?? JSON.stringify(rawResult ?? ''));
-  return { dnaKo: parseDnaJsonWithFallback(text), engine: FLASH_VISION_CAPTION_MODEL };
+  return { dnaKo: await structureDnaWithGroq(text, budget), engine: FLASH_VISION_CAPTION_MODEL };
 }
 
 async function captionMasterSheetWithGemini(
@@ -2150,7 +2191,7 @@ async function captionMasterSheetWithGemini(
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-  return { dnaKo: parseDnaJsonWithFallback(text), engine: model };
+  return { dnaKo: await structureDnaWithGroq(text, budget), engine: model };
 }
 
 async function extractCharacterDnaByMode(
@@ -2174,10 +2215,13 @@ async function translateDnaKoToEn(
   if (!hasKo || !groqKey || !budget.canConsume(1)) {
     return normalizeDnaFields({
       genderAge: stripKoreanAndClean(dnaKo.genderAge),
+      ethnicityTone: stripKoreanAndClean(dnaKo.ethnicityTone),
       faceFeatures: stripKoreanAndClean(dnaKo.faceFeatures),
       hairStyleColor: stripKoreanAndClean(dnaKo.hairStyleColor),
+      groomingProps: stripKoreanAndClean(dnaKo.groomingProps),
       bodyBuild: stripKoreanAndClean(dnaKo.bodyBuild),
-      signatureOutfit: stripKoreanAndClean(dnaKo.signatureOutfit),
+      topOuterOutfit: stripKoreanAndClean(dnaKo.topOuterOutfit),
+      bottomShoesOutfit: stripKoreanAndClean(dnaKo.bottomShoesOutfit),
       artStyle: stripKoreanAndClean(dnaKo.artStyle),
     });
   }
@@ -2196,7 +2240,7 @@ async function translateDnaKoToEn(
           {
             role: 'system',
             content:
-              'Translate each Korean visual character DNA field into concise literal English descriptors for FLUX image models. Output strict JSON with keys: genderAge, faceFeatures, hairStyleColor, bodyBuild, signatureOutfit, artStyle. Zero Korean characters.',
+              'Translate each Korean character DNA field into concise literal English descriptors for FLUX image models. CRITICAL: Never assume Korean ethnicity unless explicitly stated; preserve French/European/American/Asian ethnicity accurately. Never output negative prop words like spatula or weapon; translate empty hands as bare empty hands at sides. Output strict JSON with keys: genderAge, ethnicityTone, faceFeatures, hairStyleColor, groomingProps, bodyBuild, topOuterOutfit, bottomShoesOutfit, artStyle. Zero Korean characters.',
           },
           { role: 'user', content: JSON.stringify(dnaKo) },
         ],
@@ -2208,10 +2252,13 @@ async function translateDnaKoToEn(
     const parsed = JSON.parse(raw) as Partial<Record<keyof CharacterDnaFields, unknown>>;
     return {
       genderAge: stripKoreanAndClean(String(parsed.genderAge ?? dnaKo.genderAge)),
+      ethnicityTone: stripKoreanAndClean(String(parsed.ethnicityTone ?? dnaKo.ethnicityTone)),
       faceFeatures: stripKoreanAndClean(String(parsed.faceFeatures ?? dnaKo.faceFeatures)),
       hairStyleColor: stripKoreanAndClean(String(parsed.hairStyleColor ?? dnaKo.hairStyleColor)),
+      groomingProps: stripKoreanAndClean(String(parsed.groomingProps ?? dnaKo.groomingProps)),
       bodyBuild: stripKoreanAndClean(String(parsed.bodyBuild ?? dnaKo.bodyBuild)),
-      signatureOutfit: stripKoreanAndClean(String(parsed.signatureOutfit ?? dnaKo.signatureOutfit)),
+      topOuterOutfit: stripKoreanAndClean(String(parsed.topOuterOutfit ?? dnaKo.topOuterOutfit)),
+      bottomShoesOutfit: stripKoreanAndClean(String(parsed.bottomShoesOutfit ?? dnaKo.bottomShoesOutfit)),
       artStyle: stripKoreanAndClean(String(parsed.artStyle ?? dnaKo.artStyle)),
     };
   } catch {
@@ -2551,11 +2598,15 @@ export async function POST(req: NextRequest) {
             rawAction === 'IMAGE' ||
             rawAction === 'CUT'
           ? 'CUT_IMAGE'
-          : rawAction === 'COMPILE_CHAR_SPEC'
-            ? 'COMPILE_CHAR_SPEC'
-            : rawAction === 'VISION_LOCK_FACE'
-              ? 'VISION_LOCK_FACE'
-              : rawAction === 'CHARACTER_MASTER_SHEET' ||
+          : rawAction === 'AUTO_FILL_CHAR_DNA'
+            ? 'AUTO_FILL_CHAR_DNA'
+            : rawAction === 'VISION_LOCK_BODY'
+              ? 'VISION_LOCK_BODY'
+              : rawAction === 'COMPILE_CHAR_SPEC'
+                ? 'COMPILE_CHAR_SPEC'
+                : rawAction === 'VISION_LOCK_FACE'
+                  ? 'VISION_LOCK_FACE'
+                  : rawAction === 'CHARACTER_MASTER_SHEET' ||
                   rawAction === 'GENERATE_MASTER_SHEET'
                 ? 'CHARACTER_MASTER_SHEET'
             : rawAction === 'RECAPTION_CHARACTER'
@@ -2692,15 +2743,15 @@ export async function POST(req: NextRequest) {
       );
       const variationNonce = Math.max(0, Math.trunc(Number(bodyObj.variationNonce ?? 0)));
       const sheetVariationPool = [
-        'DISTINCT TAKE 1: warm neutral studio key light, calm grounded stance, light warm-gray paper background.',
-        'DISTINCT TAKE 2: crisp cool softbox lighting from camera-left, slightly squared shoulders, pale cool-gray backdrop.',
-        'DISTINCT TAKE 3: balanced bright overcast studio illumination, poised slight head angle, clean ivory-slate background.',
-        'DISTINCT TAKE 4: dramatic soft rim lighting, relaxed natural posture, matte medium-gray studio backdrop.',
+        'POSE TAKE A: upright composed posture, calm steady expression.',
+        'POSE TAKE B: relaxed shoulders, slightly tilted head angle, steady neutral gaze.',
+        'POSE TAKE C: balanced symmetrical stance, natural relaxed jaw and shoulders.',
+        'POSE TAKE D: poised grounded posture, crisp clean silhouette against neutral gray studio wall.',
       ];
       const handsLock =
         sheetType === 'bodyFront' || sheetType === 'bodyBack'
-          ? ' EMPTY HANDS ONLY: both hands completely empty at sides, holding NO tools, NO shovel, NO spatula, NO props, NO weapons.'
-          : '';
+          ? ' POSE AND HANDS: bare open hands hanging relaxed and straight down along the outer thighs. UNIFORM STUDIO LIGHTING: flat neutral daylight studio lighting across every shot.'
+          : ' UNIFORM STUDIO LIGHTING: flat neutral daylight studio lighting across every shot.';
       const variationTag =
         variationNonce > 0
           ? `${sheetVariationPool[variationNonce % sheetVariationPool.length]} `
@@ -2738,6 +2789,73 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (normalizedAction === 'AUTO_FILL_CHAR_DNA') {
+      const budget = new SubrequestBudget(8);
+      const charName = String(bodyObj.characterName ?? '인물').trim();
+      const charRole = String(bodyObj.role ?? '').trim();
+      const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
+      const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
+      const styleName = String(bodyObj.styleName ?? '웹툰').trim();
+      const existingKo = normalizeDnaFields((bodyObj.existingDnaKo ?? {}) as Record<string, unknown>);
+      const groqKey = getGroqApiKey();
+      let filledKo = existingKo;
+      if (groqKey && budget.canConsume(1)) {
+        try {
+          budget.consume('groq_auto_fill_dna_9');
+          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(9000),
+            body: JSON.stringify({
+              model: 'llama-3.1-8b-instant',
+              temperature: 0.2,
+              max_tokens: 750,
+              response_format: { type: 'json_object' },
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    '당신은 웹툰 캐릭터 시트 디자이너입니다. 이미 채워져 있는 existingDnaKo 항목은 절대 수정하거나 덮어쓰지 말고 그대로 유지하고, 비어 있는 항목만 캐릭터 설정과 화풍에 맞춰 구체적이고 시각적인 한국어로 자연스럽게 채우세요. 비시각적인 성격/버릇 묘사는 제외하고, 국적을 임의로 한국인으로 단정하지 마세요. 수염·안경·소품 언급이 없으면 groomingProps에 [수염 없는 깔끔한 턱, 안경 없음, 양손 빈손]을 채우고, 40~50대는 백발 언급이 없으면 [짧은 검은 머리(새치 약간)]를 우선하세요. 상의·아우터(topOuterOutfit)와 하의·신발(bottomShoesOutfit)은 색상과 품목을 정확히 분리해 적으세요. 순수 JSON 9개 키만 출력: genderAge, ethnicityTone, faceFeatures, hairStyleColor, groomingProps, bodyBuild, topOuterOutfit, bottomShoesOutfit, artStyle.',
+                },
+                {
+                  role: 'user',
+                  content: JSON.stringify({
+                    characterName: charName,
+                    role: charRole,
+                    stage1Setting: identityPrompt,
+                    wardrobeSetting: wardrobePrompt,
+                    selectedStyle: styleName,
+                    existingDnaKo: existingKo,
+                  }),
+                },
+              ],
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+            const raw = String(data.choices?.[0]?.message?.content || '').replace(/```json|```/gi, '').trim();
+            const candidate = normalizeDnaFields(JSON.parse(raw) as Record<string, unknown>);
+            filledKo = {
+              genderAge: existingKo.genderAge || candidate.genderAge,
+              ethnicityTone: existingKo.ethnicityTone || candidate.ethnicityTone,
+              faceFeatures: existingKo.faceFeatures || candidate.faceFeatures,
+              hairStyleColor: existingKo.hairStyleColor || candidate.hairStyleColor,
+              groomingProps: existingKo.groomingProps || candidate.groomingProps,
+              bodyBuild: existingKo.bodyBuild || candidate.bodyBuild,
+              topOuterOutfit: existingKo.topOuterOutfit || candidate.topOuterOutfit,
+              bottomShoesOutfit: existingKo.bottomShoesOutfit || candidate.bottomShoesOutfit,
+              artStyle: existingKo.artStyle || styleName || candidate.artStyle,
+            };
+          }
+        } catch {
+          // keep existingKo
+        }
+      }
+      if (!filledKo.artStyle) filledKo.artStyle = styleName;
+      const dnaEn = await translateDnaKoToEn(filledKo, budget);
+      return NextResponse.json({ dnaKo: filledKo, dnaEn });
+    }
+
     if (normalizedAction === 'COMPILE_CHAR_SPEC') {
       const budget = new SubrequestBudget(6);
       const charName = String(bodyObj.characterName ?? 'Character').trim() || 'Character';
@@ -2745,6 +2863,29 @@ export async function POST(req: NextRequest) {
       const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
       const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
       const backendPromptLock = String(bodyObj.backendPromptLock ?? '').trim();
+      const rawDnaKo = bodyObj.dnaKo ? normalizeDnaFields(bodyObj.dnaKo as Record<string, unknown>) : null;
+      if (rawDnaKo && Object.values(rawDnaKo).some((v) => String(v || '').trim().length > 0)) {
+        const dnaEn = await translateDnaKoToEn(rawDnaKo, budget);
+        const genderDetected = detectCharGender(`${rawDnaKo.genderAge} ${charRole} ${identityPrompt}`);
+        const idParts = [
+          dnaEn.ethnicityTone,
+          dnaEn.genderAge,
+          dnaEn.bodyBuild,
+          dnaEn.hairStyleColor,
+          dnaEn.faceFeatures,
+          dnaEn.groomingProps,
+        ].filter(Boolean);
+        const wardParts = [dnaEn.topOuterOutfit, dnaEn.bottomShoesOutfit].filter(Boolean);
+        const lowerW = wardParts.join(' ').toLowerCase();
+        return NextResponse.json({
+          spec: {
+            gender: genderDetected,
+            identityEn: idParts.join(', ') || 'consistent adult character',
+            wardrobeEn: wardParts.join(', ') || 'practical everyday outfit',
+            isDressLike: ['dress', 'gown', 'skirt', 'hanbok'].some((w) => lowerW.includes(w)),
+          },
+        });
+      }
       const spec = await compileCharacterSheetSpecWithGroq(
         {
           name: charName,
@@ -2760,14 +2901,37 @@ export async function POST(req: NextRequest) {
       const hasWhiteHairCue = /(백발|흰머리|은발|white hair|gray hair|grey hair|노인|할아버지|할머니)/i.test(`${identityPrompt} ${wardrobePrompt}`);
       const ageGuard =
         ageNum >= 40 && ageNum <= 59 && !hasWhiteHairCue
-          ? `, natural age ${ageNum} adult (NOT elderly, NOT white-haired), mostly dark black hair`
+          ? `, natural age ${ageNum} adult, mostly dark black hair`
           : '';
       return NextResponse.json({
         spec: {
           ...spec,
-          identityEn: `${spec.identityEn}${ageGuard}, empty hands with no props`.trim(),
+          identityEn: `${spec.identityEn}${ageGuard}, bare relaxed empty hands`.trim(),
         },
       });
+    }
+
+    if (normalizedAction === 'VISION_LOCK_BODY') {
+      const budget = new SubrequestBudget(8);
+      const imageDataUrl = String(bodyObj.imageDataUrl ?? '').trim();
+      if (!imageDataUrl) return NextResponse.json({ outfitLockEn: '', engine: 'none' });
+      const ai = getCloudflareAiBinding(req);
+      if (!ai) return NextResponse.json({ outfitLockEn: '', engine: 'no_ai_binding' });
+      const bodyLockPrompt = 'Describe ONLY the exact visible clothing and footwear in this full-body image in ONE concise English phrase (max 28 words): exact outer vest/jacket color and fabric, exact inner shirt color/sleeves, exact trousers/skirt color and style, exact shoes color. Ignore hands and background.';
+      const imageBytes = dataUrlToByteArray(imageDataUrl);
+      try {
+        budget.consume('cf_ai_vision_lock_body');
+        const rawResult = await ai.run(FLASH_VISION_CAPTION_MODEL, {
+          prompt: bodyLockPrompt,
+          image: imageBytes,
+          max_tokens: 100,
+        });
+        const rawText = typeof rawResult === 'string' ? rawResult : String((rawResult as { response?: unknown })?.response ?? '');
+        const cleaned = stripKoreanAndClean(rawText.replace(/\*\*/g, '').replace(/\n+/g, ' ')).slice(0, 220);
+        return NextResponse.json({ outfitLockEn: cleaned, engine: FLASH_VISION_CAPTION_MODEL });
+      } catch {
+        return NextResponse.json({ outfitLockEn: '', engine: `${FLASH_VISION_CAPTION_MODEL}_error` });
+      }
     }
 
     if (normalizedAction === 'VISION_LOCK_FACE') {
@@ -2780,7 +2944,7 @@ export async function POST(req: NextRequest) {
       if (!ai) {
         return NextResponse.json({ visualLockEn: '', engine: 'no_ai_binding' });
       }
-      const lockPrompt = 'Describe ONLY the exact visible character appearance in this portrait in ONE concise English sentence (max 35 words): exact age range, ethnicity, hair color and hairstyle, face shape, facial hair, and exact upper garment color/type. No markdown, no labels.';
+      const lockPrompt = 'Describe ONLY the visible face, hair, and shirt collar in ONE concise English phrase (max 28 words): hair color and hairstyle, face shape, facial hair or clean-shaven, and exact upper shirt color. Do not mention hands, objects, or background.';
       const imageBytes = dataUrlToByteArray(imageDataUrl);
       const runLock = async () => {
         budget.consume('cf_ai_vision_lock_face');
