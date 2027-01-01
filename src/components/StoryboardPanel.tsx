@@ -4,6 +4,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImageStyleRadioSelector } from '@/components/ImageStyleRadioSelector';
 import { copyCharacterMasterSheetToClipboard, downloadCharacterMasterSheet } from '@/components/shortform/characterSheetExport';
 import {
+  CHARACTER_DNA_FIELD_META,
+  CHAR_SHEET_ENS_ACTION_KEY,
+  CHAR_SHEET_ENS_COST,
+  DEFAULT_STORYBOARD_RESOLUTION,
+  IMAGE_MODEL_ROUTES,
+  hasAnyDnaValue,
+  makeEmptyDna,
+  normalizeDnaFields,
+  serializeDnaEnForPrompt,
+  type CharacterDnaFieldKey,
+  type CharacterDnaFields,
+} from '@/lib/storyboardConfig';
+import {
   type ChapterInput,
   type ImageResolution,
   type ScenarioTierOverride,
@@ -45,6 +58,14 @@ interface CharacterBibleItem {
   defaultWardrobe: string;
   seed?: number;
   sheets: Record<CharSheetType, CharSheetMeta>;
+  masterSheetUrl?: string;
+  masterSheetTier?: Tier;
+  captionEngine?: string;
+  character_dna_ko?: CharacterDnaFields;
+  character_dna_en?: CharacterDnaFields;
+  isDirty?: boolean;
+  confirmed?: boolean;
+  confirmedAt?: string;
 }
 
 function makeStableCharSeed(seedKey: string): number {
@@ -101,6 +122,7 @@ interface PersistedWorkspaceState {
   scenarioTierOverride: ScenarioTierOverride;
   imageTierOverride: ScenarioTierOverride;
   resolution: ImageResolution;
+  lock720p?: boolean;
   selectedStyleId: string;
   scenarios: StoryboardScenario[];
   activeScenarioIdx: number;
@@ -336,12 +358,16 @@ export function StoryboardPanel({
     text_flash_meta: 10,
     text_pro_meta: 50,
     text_ultra_meta: 150,
+    char_sheet_flash: CHAR_SHEET_ENS_COST.FLASH,
+    char_sheet_pro: CHAR_SHEET_ENS_COST.PRO,
+    char_sheet_ultra: CHAR_SHEET_ENS_COST.ULTRA,
   };
 
   const [ensConfirmModal, setEnsConfirmModal] = useState<{
     label: string;
     costEns: number;
     currentBalance: number | null;
+    forceConfirm?: boolean;
     resolve: (ok: boolean) => void;
   } | null>(null);
   const skipEnsConfirmRef = useRef<boolean>(false);
@@ -372,17 +398,23 @@ export function StoryboardPanel({
     }
   };
 
-  const askEnsSpendConfirm = (label: string, costEns: number, currentBalance: number | null): Promise<boolean> => {
-    if (skipEnsConfirmRef.current) return Promise.resolve(true);
+  const askEnsSpendConfirm = (
+    label: string,
+    costEns: number,
+    currentBalance: number | null,
+    forceConfirm = false,
+  ): Promise<boolean> => {
+    if (!forceConfirm && skipEnsConfirmRef.current) return Promise.resolve(true);
     return new Promise((resolve) => {
       setSkipEnsConfirmChecked(false);
-      setEnsConfirmModal({ label, costEns, currentBalance, resolve });
+      setEnsConfirmModal({ label, costEns, currentBalance, forceConfirm, resolve });
     });
   };
 
   const checkLoginAndEnsBeforeImage = async (
     actionKey: string,
     memo: string,
+    forceConfirm = false,
   ): Promise<{ ok: boolean; receiptKey?: string; costEns?: number }> => {
     try {
       const userRes = await fetch('/api/da', { method: 'GET', credentials: 'include' });
@@ -411,7 +443,7 @@ export function StoryboardPanel({
     }
 
     if (expectedCost > 0) {
-      const agreed = await askEnsSpendConfirm(memo, expectedCost, currentBalance);
+      const agreed = await askEnsSpendConfirm(memo, expectedCost, currentBalance, forceConfirm);
       if (!agreed) {
         setStatusNote('사용자가 취소하여 엔스가 차감되지 않았습니다.');
         return { ok: false };
@@ -488,7 +520,31 @@ export function StoryboardPanel({
     useState<ScenarioTierOverride>('INHERIT');
   const [imageTierOverride, setImageTierOverride] =
     useState<ScenarioTierOverride>('INHERIT');
-  const [resolution, setResolution] = useState<ImageResolution>('720p');
+  const [resolution, setResolution] = useState<ImageResolution>(DEFAULT_STORYBOARD_RESOLUTION);
+  const [lock720p, setLock720p] = useState<boolean>(false);
+
+  const handleClick360p = () => {
+    setLock720p(false);
+    setResolution('360p');
+    setStatusNote('해상도 기본값 360p로 설정되었습니다.');
+  };
+
+  const handleClick720p = () => {
+    if (resolution !== '720p') {
+      setResolution('720p');
+      setLock720p(false);
+      setStatusNote('720p 선택됨 — 한 번 더 클릭하면 Caps Lock 고정됩니다.');
+      return;
+    }
+    if (!lock720p) {
+      setLock720p(true);
+      setStatusNote('🔒 720p Caps Lock 고정 활성화 — 컷/세션 전환 시에도 유지됩니다.');
+      return;
+    }
+    setLock720p(false);
+    setResolution(DEFAULT_STORYBOARD_RESOLUTION);
+    setStatusNote('720p 고정 해제 — 기본값 360p로 복귀했습니다.');
+  };
   const [selectedStyleId, setSelectedStyleId] =
     useState<string>('webtoon_kr');
 
@@ -726,8 +782,191 @@ export function StoryboardPanel({
         identityPrompt: '',
         defaultWardrobe: '',
         sheets: makeEmptySheets(),
+        character_dna_ko: makeEmptyDna(),
+        character_dna_en: makeEmptyDna(),
+        isDirty: false,
+        confirmed: true,
       },
     ]);
+  };
+
+  const handleGenerateMasterSheet = async (char: CharacterBibleItem) => {
+    const targetTier = effectiveImageTier;
+    const cost = CHAR_SHEET_ENS_COST[targetTier];
+    const actionKey = CHAR_SHEET_ENS_ACTION_KEY[targetTier];
+    const modalLabel = `캐릭터 1컷 통합 시트 + 역추출 캡셔닝 (${IMAGE_MODEL_ROUTES[targetTier].label} · ${cost}엔스)`;
+
+    const charge = await checkLoginAndEnsBeforeImage(actionKey, modalLabel, true);
+    if (!charge.ok) return;
+
+    const charSeed = char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`);
+    const chapterOutfit = chapterWardrobeMap[selectedChapterNum]?.[char.id] || char.defaultWardrobe;
+    setCharGeneratingKey(`${char.id}:MASTER`);
+    setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '' }));
+    setStatusNote(`[${char.name}] 1컷 통합 시트 생성 및 역추출 캡셔닝 중... (${IMAGE_MODEL_ROUTES[targetTier].label})`);
+    try {
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'CHARACTER_MASTER_SHEET',
+          characterName: char.name,
+          role: char.role,
+          identityPrompt: char.identityPrompt,
+          wardrobePrompt: chapterOutfit || char.defaultWardrobe,
+          imageStyleId: selectedStyleId,
+          tier: targetTier,
+          resolution,
+          seed: charSeed,
+        }),
+      });
+      const data = (await res.json()) as {
+        imageUrl?: string;
+        imageDataUrl?: string;
+        dnaKo?: CharacterDnaFields;
+        dnaEn?: CharacterDnaFields;
+        captionEngine?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.imageUrl) throw new Error(data.error || `HTTP ${res.status}`);
+
+      const snap = data.imageDataUrl || (await fetchUrlToDataUrl(data.imageUrl));
+      if (snap) {
+        setCharSnapshotsMap((prev) => ({
+          ...prev,
+          [char.id]: { ...(prev[char.id] ?? {}), masterSheet: snap },
+        }));
+      }
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                seed: charSeed,
+                masterSheetUrl: data.imageUrl,
+                masterSheetTier: targetTier,
+                captionEngine: data.captionEngine,
+                character_dna_ko: normalizeDnaFields(data.dnaKo),
+                character_dna_en: normalizeDnaFields(data.dnaEn),
+                isDirty: false,
+                confirmed: true,
+                confirmedAt: new Date().toISOString(),
+              },
+        ),
+      );
+      setStatusNote(`[${char.name}] 1컷 통합 시트 + 한글 DNA 추출 완료 (${data.captionEngine || targetTier}). 텍스트 클릭·수정 시 [확정] 버튼이 점등됩니다.`);
+    } catch (err) {
+      await refundEnsReceipt(charge.receiptKey, `캐릭터 1컷 시트 실패(${char.name})`);
+      const msg = err instanceof Error ? err.message : '1컷 시트 생성 실패';
+      setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: msg }));
+      setStatusNote(`캐릭터 시트 오류: ${msg}`);
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
+  const handleRecaptionCharacter = async (char: CharacterBibleItem) => {
+    const src = charSnapshotsMap[char.id]?.masterSheet || char.masterSheetUrl || '';
+    if (!src) return;
+    setCharGeneratingKey(`${char.id}:RECAPTION`);
+    setStatusNote(`[${char.name}] 현재 1컷 시트 다시묘사 중...`);
+    try {
+      const imageDataUrl = src.startsWith('data:') ? src : await fetchUrlToDataUrl(src);
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'RECAPTION_CHARACTER',
+          tier: effectiveImageTier,
+          imageDataUrl,
+        }),
+      });
+      const data = (await res.json()) as {
+        dnaKo?: CharacterDnaFields;
+        dnaEn?: CharacterDnaFields;
+        captionEngine?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.dnaKo) throw new Error(data.error || '다시묘사 실패');
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                character_dna_ko: normalizeDnaFields(data.dnaKo),
+                character_dna_en: normalizeDnaFields(data.dnaEn ?? item.character_dna_en),
+                captionEngine: data.captionEngine,
+                isDirty: false,
+                confirmed: true,
+                confirmedAt: new Date().toISOString(),
+              },
+        ),
+      );
+      setStatusNote(`[${char.name}] 한글 DNA 다시묘사 완료 (${data.captionEngine || effectiveImageTier}).`);
+    } catch (err) {
+      setStatusNote(err instanceof Error ? `다시묘사 오류: ${err.message}` : '다시묘사 실패');
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
+  const markCharacterDnaDirty = (charId: string, field?: CharacterDnaFieldKey, value?: string) => {
+    setCharacters((prev) =>
+      prev.map((item) => {
+        if (item.id !== charId) return item;
+        const curKo = normalizeDnaFields(item.character_dna_ko);
+        const nextKo = field !== undefined && value !== undefined ? { ...curKo, [field]: value } : curKo;
+        return {
+          ...item,
+          character_dna_ko: nextKo,
+          isDirty: true,
+          confirmed: false,
+        };
+      }),
+    );
+  };
+
+  const handleConfirmCharacterDna = async (char: CharacterBibleItem) => {
+    setCharGeneratingKey(`${char.id}:CONFIRM`);
+    setStatusNote(`[${char.name}] 수정된 한글 DNA 영문 번역 및 확정 중...`);
+    try {
+      const dnaKo = normalizeDnaFields(char.character_dna_ko);
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'TRANSLATE_CHARACTER_DNA',
+          dnaKo,
+        }),
+      });
+      const data = (await res.json()) as {
+        dnaKo?: CharacterDnaFields;
+        dnaEn?: CharacterDnaFields;
+        error?: string;
+      };
+      if (!res.ok || !data.dnaEn) throw new Error(data.error || '영문 DNA 번역 실패');
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                character_dna_ko: normalizeDnaFields(data.dnaKo ?? dnaKo),
+                character_dna_en: normalizeDnaFields(data.dnaEn),
+                isDirty: false,
+                confirmed: true,
+                confirmedAt: new Date().toISOString(),
+              },
+        ),
+      );
+      setStatusNote(`[${char.name}] 한글 DNA 확정 및 내부 영문 캐시 저장 완료.`);
+    } catch (err) {
+      setStatusNote(err instanceof Error ? `확정 오류: ${err.message}` : 'DNA 확정 실패');
+    } finally {
+      setCharGeneratingKey('');
+    }
   };
 
   const handleExtractCharactersFromChapter = async () => {
@@ -1043,7 +1282,13 @@ export function StoryboardPanel({
           if (parsed?.version === 1) {
             if (parsed.scenarioTierOverride) setScenarioTierOverride(parsed.scenarioTierOverride);
             if (parsed.imageTierOverride) setImageTierOverride(parsed.imageTierOverride);
-            if (parsed.resolution) setResolution(parsed.resolution);
+            if (parsed.lock720p) {
+              setLock720p(true);
+              setResolution('720p');
+            } else {
+              setLock720p(false);
+              setResolution(DEFAULT_STORYBOARD_RESOLUTION);
+            }
             if (parsed.selectedStyleId) setSelectedStyleId(parsed.selectedStyleId === 'cinematic_35mm' ? 'cinema_35mm' : parsed.selectedStyleId);
 
             const restoredConfirmed = parsed.confirmedCutsMap ?? {};
@@ -1123,7 +1368,13 @@ export function StoryboardPanel({
                 restoredFromServer = true;
                 if (srvWs.scenarioTierOverride) setScenarioTierOverride(srvWs.scenarioTierOverride);
                 if (srvWs.imageTierOverride) setImageTierOverride(srvWs.imageTierOverride);
-                if (srvWs.resolution) setResolution(srvWs.resolution);
+                if (srvWs.lock720p) {
+                  setLock720p(true);
+                  setResolution('720p');
+                } else {
+                  setLock720p(false);
+                  setResolution(DEFAULT_STORYBOARD_RESOLUTION);
+                }
                 if (srvWs.selectedStyleId) setSelectedStyleId(srvWs.selectedStyleId === 'cinematic_35mm' ? 'cinema_35mm' : srvWs.selectedStyleId);
                 setScenarios(srvWs.scenarios);
                 setActiveScenarioIdx(typeof srvWs.activeScenarioIdx === 'number' ? srvWs.activeScenarioIdx : 0);
@@ -1191,6 +1442,7 @@ export function StoryboardPanel({
         scenarioTierOverride,
         imageTierOverride,
         resolution,
+        lock720p,
         selectedStyleId,
         scenarios: sanitizedScenarios,
         activeScenarioIdx,
@@ -1280,6 +1532,7 @@ export function StoryboardPanel({
     scenarioTierOverride,
     imageTierOverride,
     resolution,
+    lock720p,
     selectedStyleId,
     scenarios,
     activeScenarioIdx,
@@ -1401,6 +1654,13 @@ export function StoryboardPanel({
     overrideRes?: ImageResolution,
     isRegen = false,
   ) => {
+    const dirtyChars = characters.filter((c) => c.isDirty);
+    if (dirtyChars.length > 0) {
+      setCharPanelOpen(true);
+      setStatusNote(`[${dirtyChars.map((c) => c.name).join(', ')}] DNA 수정이 미확정 상태입니다. [확정] 버튼을 눌러야 컷 생성을 진행할 수 있습니다.`);
+      return;
+    }
+
     const targetTier = overrideTier ?? effectiveImageTier;
     const targetRes = overrideRes ?? resolution;
     const sc = scenariosRef.current[scenarioIdx];
@@ -1447,19 +1707,34 @@ export function StoryboardPanel({
       if (counterpart) matchedChars = [matchedChars[0], counterpart];
     }
     const activeCharsForBeat = matchedChars.slice(0, 2);
-    const characterRoster = activeCharsForBeat
+    const characterDnaEn = activeCharsForBeat
+      .filter((ch) => hasAnyDnaValue(ch.character_dna_en))
       .map((ch) => {
-        const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
-        const idDesc = ch.identityPrompt.trim() || 'Korean lead character, consistent facial structure';
-        return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
+        const outfitOverride = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || '';
+        const mergedEn: CharacterDnaFields = outfitOverride
+          ? { ...normalizeDnaFields(ch.character_dna_en), signatureOutfit: outfitOverride }
+          : normalizeDnaFields(ch.character_dna_en);
+        return serializeDnaEnForPrompt(ch.name, mergedEn);
       })
       .join('; ');
+    const characterRoster =
+      characterDnaEn ||
+      activeCharsForBeat
+        .map((ch) => {
+          const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
+          const idDesc = ch.identityPrompt.trim() || 'Korean lead character, consistent facial structure';
+          return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
+        })
+        .join('; ');
     const allowRefForTier = !(targetTier === 'FLASH' && isRegen);
     const faceRefCandidate = allowRefForTier && activeCharsForBeat.length > 0
-      ? activeCharsForBeat.find((ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || '')) ||
+      ? activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.masterSheet)) ||
+        activeCharsForBeat.find((ch) => ch.sheets.faceFront?.confirmed && (charSnapshotsMap[ch.id]?.faceFront || '')) ||
         activeCharsForBeat.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront))
       : undefined;
-    const faceFrontRefB64 = faceRefCandidate ? charSnapshotsMap[faceRefCandidate.id]?.faceFront || '' : '';
+    const faceFrontRefB64 = faceRefCandidate
+      ? charSnapshotsMap[faceRefCandidate.id]?.masterSheet || charSnapshotsMap[faceRefCandidate.id]?.faceFront || ''
+      : '';
     const primaryCharSeed = faceRefCandidate?.seed || activeCharsForBeat[0]?.seed;
     const slotFramingPlan = [
       'beat 1/3: wide cinematic establishing shot showing full environment mood and atmosphere, distinct off-center composition',
@@ -1532,6 +1807,7 @@ export function StoryboardPanel({
           regenNonce: nextRegenNonce,
           prevImageHash: prevImageHash || undefined,
           characterRoster,
+          characterDnaEn: characterDnaEn || undefined,
           seed: ((primaryCharSeed ?? makeStableCharSeed(`${projectTitle}:${currentChapter.chapterNumber}:${cut.index}`)) + (slotIdx + 1) * 104729 + nextRegenNonce * 15485863 + (Date.now() % 99991)) % 2147483647,
           imageStyleId: selectedStyleId,
           tier: targetTier,
@@ -2358,14 +2634,33 @@ export function StoryboardPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={resolution}
-            onChange={(e) => setResolution(e.target.value as ImageResolution)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200"
-          >
-            <option value="720p">720p (9:16 출판용)</option>
-            <option value="360p">360p (9:16 초안)</option>
-          </select>
+          <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={handleClick360p}
+              className={`rounded-md px-2.5 py-1 font-bold transition ${
+                resolution === '360p'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              360p (기본)
+            </button>
+            <button
+              type="button"
+              onClick={handleClick720p}
+              title="1회 클릭: 720p 선택 / 재클릭: Caps Lock 고정 / 다시 클릭: 해제 후 360p 복귀"
+              className={`rounded-md px-2.5 py-1 font-bold transition ${
+                lock720p
+                  ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200/80'
+                  : resolution === '720p'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {lock720p ? '🔒 720p 고정됨' : '720p'}
+            </button>
+          </div>
           <button
             type="button"
             disabled={
@@ -2618,7 +2913,7 @@ export function StoryboardPanel({
             onClick={() => setCharPanelOpen((prev) => !prev)}
             className="text-left text-xs font-bold text-indigo-200 hover:text-white"
           >
-            {charPanelOpen ? '▼' : '▶'} 프로젝트 캐릭터 레지스트리 (1장~30장 공통 · {characters.length}명 · 4종 시트 선행 확정)
+            {charPanelOpen ? '▼' : '▶'} 프로젝트 캐릭터 레지스트리 (1장~30장 공통 · {characters.length}명 · 1컷 통합 시트 + 한글 DNA 검수)
             {cloudVaultNotice && (
               <span className="ml-2 rounded border border-emerald-600/60 bg-emerald-950 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                 {cloudVaultNotice}
@@ -2636,11 +2931,16 @@ export function StoryboardPanel({
             </button>
             <button
               type="button"
-              disabled={charGeneratingKey !== ''}
-              onClick={() => void handleGenerateFourPanelSheet()}
+              disabled={charGeneratingKey !== '' || characters.length === 0}
+              onClick={async () => {
+                for (const ch of characters) {
+                  if (ch.masterSheetUrl || charSnapshotsMap[ch.id]?.masterSheet) continue;
+                  await handleGenerateMasterSheet(ch);
+                }
+              }}
               className="rounded-md border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
             >
-              전체 인물 4종 시트 일괄 생성
+              미생성 인물 1컷 시트 생성 ({CHAR_SHEET_ENS_COST[effectiveImageTier]}엔스/명)
             </button>
             <button
               type="button"
@@ -2674,58 +2974,22 @@ export function StoryboardPanel({
                       />
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={charGeneratingKey !== ''}
-                        onClick={() => void handleGenerateFourPanelSheet(ch)}
-                        className="rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                          ch.isDirty
+                            ? 'animate-pulse bg-amber-400 text-slate-950'
+                            : ch.masterSheetUrl || charSnapshotsMap[ch.id]?.masterSheet
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : confirmedCount === 4
+                                ? 'bg-cyan-500/20 text-cyan-200'
+                                : 'bg-slate-800 text-slate-300'
+                        }`}
                       >
-                        이 인물 4종 생성
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const list = CHAR_SHEET_LABELS.map((s) => ({
-                              key: s.key,
-                              label: s.label,
-                              imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
-                            }));
-                            await downloadCharacterMasterSheet(projectTitle, ch.name, list);
-                            setStatusNote(`[${ch.name}] 4종 통합 시트 1장 PNG 저장 완료!`);
-                          } catch (err) {
-                            setStatusNote(err instanceof Error ? err.message : '통합 시트 생성 실패');
-                          }
-                        }}
-                        className="rounded border border-emerald-400/70 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/30"
-                      >
-                        📦 4종 1장 저장
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const list = CHAR_SHEET_LABELS.map((s) => ({
-                              key: s.key,
-                              label: s.label,
-                              imageUrl: charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl || '',
-                            }));
-                            const res = await copyCharacterMasterSheetToClipboard(ch.name, list);
-                            setStatusNote(
-                              res === 'COPIED'
-                                ? `[${ch.name}] 4종 통합 시트 클립보드 복사 완료! Ctrl+V로 붙여넣으세요.`
-                                : `[${ch.name}] 브라우저 보안 정책으로 파일로 저장되었습니다.`,
-                            );
-                          } catch (err) {
-                            setStatusNote(err instanceof Error ? err.message : '통합 시트 복사 실패');
-                          }
-                        }}
-                        className="rounded border border-cyan-400/70 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/30"
-                      >
-                        📋 1장 복사
-                      </button>
-                      <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${confirmedCount === 4 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-200'}`}>
-                        시트 확정 {confirmedCount}/4
+                        {ch.isDirty
+                          ? '수정됨 · 확정 필요'
+                          : ch.masterSheetUrl || charSnapshotsMap[ch.id]?.masterSheet
+                            ? '1컷 시트 확정됨'
+                            : '생성 대기'}
                       </span>
                     </div>
                   </div>
@@ -2749,52 +3013,109 @@ export function StoryboardPanel({
                       placeholder={`제${selectedChapterNum}장 가변 복장·오염·소품 (비우면 기본 복장)`}
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-                    {CHAR_SHEET_LABELS.map((sheet) => {
-                      const meta = ch.sheets[sheet.key] || { confirmed: false };
-                      const src = charSnapshotsMap[ch.id]?.[sheet.key] || meta.imageUrl || '';
-                      const busy = charGeneratingKey === `${ch.id}:${sheet.key}`;
-                      return (
-                        <div key={sheet.key} className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
-                          <div className="flex items-center justify-between gap-1 border-b border-slate-800 px-2 py-1 text-[10px]">
-                            <div>
-                              <div className="font-bold text-slate-200">{sheet.label}</div>
-                              <div className="text-[9px] text-slate-400">{sheet.hint}</div>
-                            </div>
-                            {sheet.key === 'bodyFront' && src && (
-                              <button
-                                type="button"
-                                onClick={() => void handleMaskBodyFrontFace(ch)}
-                                className="shrink-0 rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 hover:bg-slate-700"
-                              >
-                                얼굴가림
-                              </button>
+                  <div className="grid grid-cols-1 gap-2 md:grid-cols-[280px_1fr]">
+                    <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-950">
+                      <div className="flex items-center justify-between border-b border-slate-800 px-2 py-1 text-[10px]">
+                        <span className="font-bold text-indigo-200">1컷 통합 레퍼런스 시트</span>
+                        <span className="text-[9px] text-slate-400">
+                          {ch.masterSheetTier || effectiveImageTier}
+                        </span>
+                      </div>
+                      <div className="relative aspect-[16/9] w-full bg-slate-900">
+                        {charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl ? (
+                          <img
+                            src={charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl}
+                            alt={`${ch.name} 1컷 통합 시트`}
+                            className="h-full w-full object-contain"
+                          />
+                        ) : (
+                          <div className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center text-[10px] text-slate-400">
+                            <span>
+                              {charGeneratingKey === `${ch.id}:MASTER`
+                                ? '1컷 시트 생성 + 역추출 중...'
+                                : '좌: 전신 앞(무안면)·뒤 / 우상: 정면 / 우하: 측면'}
+                            </span>
+                            {charErrorMap[`${ch.id}:MASTER`] && (
+                              <span className="text-[9px] text-rose-400">{charErrorMap[`${ch.id}:MASTER`]}</span>
                             )}
                           </div>
-                          <div className="relative aspect-[3/4] w-full bg-slate-900">
-                            {src ? <img src={src} alt={`${ch.name} ${sheet.label}`} className="h-full w-full object-cover" /> : <div className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center text-[10px] text-slate-400"><span>{busy ? '생성 중...' : '미생성'}</span>{charErrorMap[`${ch.id}:${sheet.key}`] && <span className="text-[9px] text-rose-400">{charErrorMap[`${ch.id}:${sheet.key}`]}</span>}</div>}
-                          </div>
-                          <div className="grid grid-cols-2 gap-1 p-1 text-[10px]">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleGenerateCharacterSheet(ch, sheet.key)}
-                              className="rounded border border-slate-600 bg-slate-800 py-1 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
-                            >
-                              {busy ? '생성중' : src ? '재생성' : '생성'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!src}
-                              onClick={() => void handleConfirmCharacterSheet(ch, sheet.key)}
-                              className={`rounded border py-1 font-bold disabled:opacity-40 ${meta.confirmed ? 'border-emerald-400 bg-emerald-500 text-slate-950' : 'border-amber-400/60 bg-amber-500/20 text-amber-200'}`}
-                            >
-                              {meta.confirmed ? '확정됨' : '확정'}
-                            </button>
-                          </div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 p-1.5 text-[10px]">
+                        <button
+                          type="button"
+                          disabled={charGeneratingKey !== ''}
+                          onClick={() => void handleGenerateMasterSheet(ch)}
+                          className="rounded bg-indigo-600 py-1.5 font-bold text-white hover:bg-indigo-500 disabled:opacity-50"
+                        >
+                          {charGeneratingKey === `${ch.id}:MASTER`
+                            ? '생성·추출중...'
+                            : `1컷 생성 (${CHAR_SHEET_ENS_COST[effectiveImageTier]}엔스)`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={charGeneratingKey !== '' || !(charSnapshotsMap[ch.id]?.masterSheet || ch.masterSheetUrl)}
+                          onClick={() => void handleRecaptionCharacter(ch)}
+                          className="rounded border border-cyan-500/60 bg-cyan-950 py-1.5 font-bold text-cyan-200 hover:bg-cyan-900 disabled:opacity-40"
+                        >
+                          {charGeneratingKey === `${ch.id}:RECAPTION` ? '분석중...' : '다시묘사'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-bold text-emerald-300">한글 캐릭터 DNA</span>
+                          {ch.captionEngine && (
+                            <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[9px] text-slate-400">
+                              추출: {ch.captionEngine}
+                            </span>
+                          )}
+                          {ch.isDirty && (
+                            <span className="text-[10px] font-bold text-amber-300">
+                              · 수정됨 (확정 필수)
+                            </span>
+                          )}
                         </div>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          disabled={!ch.isDirty || charGeneratingKey !== ''}
+                          onClick={() => void handleConfirmCharacterDna(ch)}
+                          className={`rounded px-3 py-1 text-[11px] font-extrabold transition ${
+                            ch.isDirty
+                              ? 'animate-pulse bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-lg hover:bg-amber-300'
+                              : 'cursor-default border border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
+                          }`}
+                        >
+                          {charGeneratingKey === `${ch.id}:CONFIRM`
+                            ? '번역·확정중...'
+                            : ch.isDirty
+                              ? '● 확정 (영문 번역 저장)'
+                              : '✓ 확정됨'}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {CHARACTER_DNA_FIELD_META.map((meta) => (
+                          <label key={meta.key} className="space-y-0.5 text-[10px]">
+                            <span className="font-semibold text-slate-400">{meta.label}</span>
+                            <textarea
+                              rows={2}
+                              value={ch.character_dna_ko?.[meta.key] ?? ''}
+                              placeholder={meta.placeholder}
+                              onClick={() => markCharacterDnaDirty(ch.id)}
+                              onKeyDown={(e) => {
+                                if (e.code === 'Space') markCharacterDnaDirty(ch.id);
+                              }}
+                              onChange={(e) => markCharacterDnaDirty(ch.id, meta.key, e.target.value)}
+                              className={`w-full rounded border bg-slate-900 px-2 py-1 text-[11px] text-slate-100 focus:outline-none ${
+                                ch.isDirty ? 'border-amber-500/80' : 'border-slate-700'
+                              }`}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               );
@@ -3521,15 +3842,21 @@ export function StoryboardPanel({
                 </div>
               )}
             </div>
-            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
-              <input
-                type="checkbox"
-                checked={skipEnsConfirmChecked}
-                onChange={(e) => setSkipEnsConfirmChecked(e.target.checked)}
-                className="h-3.5 w-3.5 accent-emerald-500"
-              />
-              <span>이번 세션에서는 확인창 생략 (버튼에 가격 계속 표시)</span>
-            </label>
+            {ensConfirmModal.forceConfirm ? (
+              <div className="rounded border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                캐릭터 1컷 통합 시트(역추출 캡셔닝 포함)는 매회 차감 동의가 필요합니다.
+              </div>
+            ) : (
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={skipEnsConfirmChecked}
+                  onChange={(e) => setSkipEnsConfirmChecked(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-emerald-500"
+                />
+                <span>이번 세션에서는 확인창 생략 (버튼에 가격 계속 표시)</span>
+              </label>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
