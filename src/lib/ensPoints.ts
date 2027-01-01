@@ -36,6 +36,9 @@ export const ENS_ACTION_COSTS = {
   vid_ultra_720p: 3000,
   VOICE_CHAPTER_3000: 200,
   tts_novel_chapter: 200,
+  char_sheet_flash: 100,
+  char_sheet_pro: 200,
+  char_sheet_ultra: 300,
 } as const;
 
 export type EnsActionKey = keyof typeof ENS_ACTION_COSTS;
