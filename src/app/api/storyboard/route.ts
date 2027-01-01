@@ -2056,9 +2056,16 @@ async function captionMasterSheetWithFlashLlamaVision(
     rawResult = await runVision();
   } catch (err) {
     const lower = (err instanceof Error ? err.message : String(err)).toLowerCase();
-    if (lower.includes('agree') || lower.includes('license') || lower.includes('accept')) {
+    if (lower.includes('agree') || lower.includes('license') || lower.includes('accept') || lower.includes('5016')) {
       budget.consume('cf_ai_llama_vision_agree');
-      await ai.run(FLASH_VISION_CAPTION_MODEL, { prompt: 'agree' });
+      try {
+        await ai.run(FLASH_VISION_CAPTION_MODEL, { prompt: 'agree' });
+      } catch (agreeErr) {
+        const agreeMsg = (agreeErr instanceof Error ? agreeErr.message : String(agreeErr)).toLowerCase();
+        if (!agreeMsg.includes('5016') && !agreeMsg.includes('thank you for agreeing')) {
+          throw agreeErr;
+        }
+      }
       rawResult = await runVision();
     } else {
       throw err;
