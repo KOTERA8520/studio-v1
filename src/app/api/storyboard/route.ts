@@ -1,4 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readBindingOrEnv } from '@/lib/ensPoints';
+import {
+  CHAR_SHEET_ENS_COST,
+  FLASH_VISION_CAPTION_MODEL,
+  IMAGE_MODEL_ROUTES,
+  makeEmptyDna,
+  normalizeDnaFields,
+  type CharacterDnaFields,
+} from '@/lib/storyboardConfig';
 import {
   IMAGE_STYLE_OPTIONS,
   type ImageResolution,
@@ -477,12 +486,10 @@ const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
 };
 
 const BFL_ENDPOINTS: Record<Tier, string> = {
-  FLASH: 'https://api.bfl.ai/v1/flux-2-klein-4b',
-  PRO: 'https://api.bfl.ai/v1/flux-kontext-pro',
-  ULTRA: 'https://api.bfl.ai/v1/flux-pro-1.1-ultra',
+  FLASH: IMAGE_MODEL_ROUTES.FLASH.endpoint,
+  PRO: IMAGE_MODEL_ROUTES.PRO.endpoint,
+  ULTRA: IMAGE_MODEL_ROUTES.ULTRA.endpoint,
 };
-
-const BFL_PRO_LEGACY_ENDPOINT = 'https://api.bfl.ai/v1/flux-pro-1.1';
 
 const TIER_FALLBACK_CHAIN: Record<Tier, Tier[]> = {
   FLASH: ['FLASH'],
@@ -490,27 +497,55 @@ const TIER_FALLBACK_CHAIN: Record<Tier, Tier[]> = {
   ULTRA: ['ULTRA'],
 };
 
-function getBflFlashEndpoint(): string {
+interface CloudflareAiBinding {
+  run(model: string, inputs: Record<string, unknown>): Promise<unknown>;
+}
+
+function getCloudflareAiBinding(req?: NextRequest): CloudflareAiBinding | null {
+  if (req) {
+    const bound = readBindingOrEnv(req, 'AI');
+    if (bound && typeof bound === 'object' && typeof (bound as CloudflareAiBinding).run === 'function') {
+      return bound as CloudflareAiBinding;
+    }
+  }
   try {
-    const ctx = (globalThis as any)[Symbol.for('__cloudflare-request-context__')];
-    const cfVal = ctx?.env?.BFL_FLASH_ENDPOINT;
-    if (typeof cfVal === 'string' && cfVal.trim().startsWith('https://')) {
-      return cfVal.trim();
+    const ctx = (globalThis as Record<PropertyKey, unknown>)[
+      Symbol.for('__cloudflare-request-context__')
+    ] as { env?: Record<string, unknown> } | undefined;
+    const ai = ctx?.env?.AI;
+    if (ai && typeof ai === 'object' && typeof (ai as CloudflareAiBinding).run === 'function') {
+      return ai as CloudflareAiBinding;
     }
   } catch {
     // ignore
   }
-  const envVal = process.env.BFL_FLASH_ENDPOINT;
-  if (typeof envVal === 'string' && envVal.trim().startsWith('https://')) {
-    return envVal.trim();
+  return null;
+}
+
+function bytesToBase64Chunked(bytes: Uint8Array): string {
+  const CHUNK = 8192;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+    bin += String.fromCharCode(...slice);
   }
-  return BFL_ENDPOINTS.FLASH;
+  return btoa(bin);
+}
+
+function dataUrlToByteArray(dataUrl: string): number[] {
+  const base64 = dataUrl.replace(/^data:image\/[^;]+;base64,/, '').trim();
+  const bin = atob(base64);
+  const bytes = new Array<number>(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
 }
 
 const GEMINI_RELAY_ENDPOINT = 'https://gemini-relay-wine.vercel.app/api/gemini';
 const GEMINI_STORYBOARD_MODELS: Record<'PRO' | 'ULTRA', string> = {
   PRO: 'gemini-3.8-flash',
-  ULTRA: 'gemini-helium',
+  ULTRA: 'gemini-4-helium',
 };
 
 const GROQ_MODELS: Record<Tier, string> = {
@@ -1851,7 +1886,6 @@ interface BflGenerationResult {
 }
 
 function resolveEndpointForTier(tier: Tier): string {
-  if (tier === 'FLASH') return getBflFlashEndpoint();
   return BFL_ENDPOINTS[tier];
 }
 
@@ -1878,25 +1912,7 @@ function buildBflPayload(input: {
   const aspectRatio = isLandscapeSlot ? '16:9' : '9:16';
   const useRef = Boolean(rawRefB64) && refStrengthMode !== 'none';
 
-  // ULTRA (flux-pro-1.1-ultra): image_prompt + image_prompt_strength로 화풍/캐릭터 잠금 유지
-  if (tier === 'ULTRA' || endpoint.includes('ultra')) {
-    return {
-      prompt,
-      aspect_ratio: aspectRatio,
-      safety_tolerance: 2,
-      output_format: 'jpeg',
-      ...(safeSeed ? { seed: safeSeed } : {}),
-      ...(useRef
-        ? {
-            image_prompt: rawRefB64,
-            image_prompt_strength: refStrengthMode === 'relaxed' ? 0.24 : 0.34,
-          }
-        : {}),
-    };
-  }
-
-  // PRO (flux-kontext-pro) 또는 aspect_ratio 지원 커스텀 FLASH
-  if (endpoint.includes('kontext') || (tier === 'FLASH' && endpoint !== BFL_ENDPOINTS.FLASH)) {
+  if (tier === 'ULTRA' || endpoint.includes('kontext')) {
     return {
       prompt,
       aspect_ratio: aspectRatio,
@@ -1907,20 +1923,6 @@ function buildBflPayload(input: {
     };
   }
 
-  // Legacy flux-pro-1.1 (width/height + image_prompt)
-  if (endpoint === BFL_PRO_LEGACY_ENDPOINT) {
-    return {
-      prompt,
-      width: size.width,
-      height: size.height,
-      safety_tolerance: 2,
-      output_format: 'jpeg',
-      ...(safeSeed ? { seed: safeSeed } : {}),
-      ...(useRef ? { image_prompt: rawRefB64 } : {}),
-    };
-  }
-
-  // 기본 FLASH (flux-2-klein-4b)
   return {
     prompt,
     width: size.width,
@@ -1930,6 +1932,253 @@ function buildBflPayload(input: {
     ...(safeSeed ? { seed: safeSeed } : {}),
     ...(useRef ? { input_image: rawRefB64 } : {}),
   };
+}
+
+async function generateImageWithCloudflareSchnell(
+  prompt: string,
+  budget: SubrequestBudget,
+  options: { seed?: number; numSteps?: number; req?: NextRequest } = {},
+): Promise<BflGenerationResult> {
+  const ai = getCloudflareAiBinding(options.req);
+  if (!ai) {
+    throw new Error('Cloudflare Workers AI 바인딩(env.AI)이 연결되지 않았습니다. wrangler.jsonc의 ai 바인딩을 확인해 주세요.');
+  }
+  budget.consume('cf_ai_flux_1_schnell');
+  const route = IMAGE_MODEL_ROUTES.FLASH;
+  const raw = (await ai.run(route.model, {
+    prompt: prompt.slice(0, 2000),
+    num_steps: options.numSteps ?? 4,
+    ...(options.seed ? { seed: options.seed } : {}),
+  })) as { image?: string } | Uint8Array | ArrayBuffer;
+
+  let b64 = '';
+  if (raw && typeof raw === 'object' && 'image' in raw && typeof raw.image === 'string') {
+    b64 = raw.image;
+  } else if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
+    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    b64 = bytesToBase64Chunked(bytes);
+  }
+  if (!b64) {
+    throw new Error('Cloudflare flux-1-schnell 응답에 이미지 데이터가 없습니다.');
+  }
+  const imageUrl = b64.startsWith('data:') ? b64 : `data:image/jpeg;base64,${b64}`;
+  return {
+    imageUrl,
+    requestedTier: 'FLASH',
+    effectiveTier: 'FLASH',
+    endpointUsed: route.model,
+    fallbackApplied: false,
+    pollCount: 0,
+  };
+}
+
+function buildMasterCharacterSheetPrompt(
+  name: string,
+  spec: CompiledCharacterSheetSpec,
+  styleProfile: StyleProfile,
+): string {
+  const safeName = stripKoreanAndClean(name) || 'the character';
+  const mediumLabel = styleProfile.isPhoto
+    ? 'clean studio character turnaround reference sheet photograph'
+    : `${styleProfile.anchor}, clean character turnaround reference sheet illustration`;
+  const genderLock =
+    spec.gender === 'FEMALE'
+      ? 'adult woman, unmistakably feminine anatomy and face, zero facial hair, not male'
+      : spec.gender === 'MALE'
+        ? 'adult man, unmistakably masculine anatomy and face, not female'
+        : 'consistent adult character proportions';
+  return [
+    `MANDATORY ART STYLE: ${styleProfile.anchor}. ${styleProfile.tokens}.`,
+    `ONE SINGLE ${mediumLabel} for ${safeName} (${genderLock}) on plain solid off-white textured studio background with thin clean divider lines.`,
+    'STRICT 2-COLUMN INTEGRATED LAYOUT:',
+    `- LEFT HALF: two side-by-side full-body standing figures head-to-toe in neutral pose wearing exclusively ${spec.wardrobeEn}; far-left figure is FULL-BODY FRONT VIEW with INTENTIONALLY BLANK FEATURELESS SKIN-TONED FACE (no eyes, no nose, no mouth, mannequin proportion guide only); inner-left figure is FULL-BODY REAR BACK VIEW showing back of hairstyle and outfit tailoring down to shoes.`,
+    '- RIGHT HALF stacked vertically: UPPER-RIGHT is LARGE CLOSE-UP FACE FRONT PORTRAIT looking straight at camera with crisp eyes, eyebrows, nose, lips, jawline, and hair; LOWER-RIGHT is LARGE CLOSE-UP 90-DEGREE SIDE PROFILE PORTRAIT with exact matching bone structure, nose bridge, chin, ear, and hairstyle.',
+    `Character identity: ${spec.identityEn}. Wearing exclusively ${spec.wardrobeEn}.`,
+    `STRICT MEDIUM LOCK: ${styleProfile.antiDrift}. Zero text, zero letters, zero labels, zero watermarks.`,
+  ].join(' ');
+}
+
+const MASTER_SHEET_CAPTION_GUARDRAIL = [
+  '당신은 캐릭터 레퍼런스 시트 역추출 캡셔닝 전문가입니다.',
+  '[필수 가드레일] 좌측 전신 앞면의 비어 있는(무안면) 얼굴은 의도된 비율/실루엣 가이드이므로 결함으로 해석하지 말고, 얼굴·표정·헤어 디테일은 우측 정면/측면 기준으로 추출하세요.',
+  '체형·전신 의상·신발은 좌측 전신 앞/뒷면 기준으로 추출하고, 화풍과 고정 시각 요소까지 모두 한국어로 요약하세요.',
+  '반드시 아래 6개 키만 가진 순수 JSON 객체로 답하세요:',
+  '{"genderAge":"성별·나이","faceFeatures":"얼굴형·눈·코·입 특징","hairStyleColor":"헤어스타일·색상","bodyBuild":"체형","signatureOutfit":"시그니처 의상·색상","artStyle":"화풍 및 고정 시각 요소"}',
+].join('\n');
+
+function parseDnaJsonWithFallback(rawText: string): CharacterDnaFields {
+  const cleaned = String(rawText || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    const target = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+    return normalizeDnaFields(JSON.parse(target) as Record<string, unknown>);
+  } catch {
+    const pick = (patterns: RegExp[]): string => {
+      for (const re of patterns) {
+        const m = cleaned.match(re);
+        if (m?.[1]?.trim()) return m[1].trim();
+      }
+      return '';
+    };
+    return {
+      genderAge: pick([/성별[·/\s]*나이\s*[:：-]\s*(.+)/]),
+      faceFeatures: pick([/얼굴형[^:：-]*[:：-]\s*(.+)/, /얼굴\s*[:：-]\s*(.+)/]),
+      hairStyleColor: pick([/헤어[^:：-]*[:：-]\s*(.+)/, /머리\s*[:：-]\s*(.+)/]),
+      bodyBuild: pick([/체형\s*[:：-]\s*(.+)/]),
+      signatureOutfit: pick([/(?:시그니처\s*)?의상[^:：-]*[:：-]\s*(.+)/, /복장\s*[:：-]\s*(.+)/]),
+      artStyle: pick([/화풍[^:：-]*[:：-]\s*(.+)/]),
+    };
+  }
+}
+
+async function captionMasterSheetWithFlashLlamaVision(
+  imageDataUrl: string,
+  budget: SubrequestBudget,
+  req?: NextRequest,
+): Promise<{ dnaKo: CharacterDnaFields; engine: string }> {
+  const ai = getCloudflareAiBinding(req);
+  if (!ai) {
+    throw new Error('Cloudflare Workers AI 바인딩(env.AI)이 없어 FLASH 역추출 캡셔닝을 실행할 수 없습니다.');
+  }
+  const imageBytes = dataUrlToByteArray(imageDataUrl);
+  const runVision = async () => {
+    budget.consume('cf_ai_llama_vision_caption');
+    return await ai.run(FLASH_VISION_CAPTION_MODEL, {
+      prompt: MASTER_SHEET_CAPTION_GUARDRAIL,
+      image: imageBytes,
+      max_tokens: 700,
+    });
+  };
+  let rawResult: unknown;
+  try {
+    rawResult = await runVision();
+  } catch (err) {
+    const lower = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    if (lower.includes('agree') || lower.includes('license') || lower.includes('accept')) {
+      budget.consume('cf_ai_llama_vision_agree');
+      await ai.run(FLASH_VISION_CAPTION_MODEL, { prompt: 'agree' });
+      rawResult = await runVision();
+    } else {
+      throw err;
+    }
+  }
+  const text =
+    typeof rawResult === 'string'
+      ? rawResult
+      : String((rawResult as { response?: unknown })?.response ?? JSON.stringify(rawResult ?? ''));
+  return { dnaKo: parseDnaJsonWithFallback(text), engine: FLASH_VISION_CAPTION_MODEL };
+}
+
+async function captionMasterSheetWithGemini(
+  tier: 'PRO' | 'ULTRA',
+  imageDataUrl: string,
+  budget: SubrequestBudget,
+): Promise<{ dnaKo: CharacterDnaFields; engine: string }> {
+  const apiKeys = getGeminiApiKeysForStoryboard();
+  const model = GEMINI_STORYBOARD_MODELS[tier];
+  if (apiKeys.length === 0) {
+    return { dnaKo: makeEmptyDna(), engine: `${model}_no_key` };
+  }
+  const mimeMatch = imageDataUrl.match(/^data:(image\/[^;]+);base64,/);
+  const mimeType = mimeMatch?.[1] || 'image/jpeg';
+  const base64Data = imageDataUrl.replace(/^data:image\/[^;]+;base64,/, '').trim();
+  const path = `v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const url = `${GEMINI_RELAY_ENDPOINT}?path=${encodeURIComponent(path)}`;
+  budget.consume(`gemini_vision_caption_${tier}`);
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKeys[0] },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: MASTER_SHEET_CAPTION_GUARDRAIL },
+            { inline_data: { mime_type: mimeType, data: base64Data } },
+          ],
+        },
+      ],
+      generationConfig: { temperature: 0.1, maxOutputTokens: 800, responseMimeType: 'application/json' },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Gemini 비전 캡셔닝 실패 (${model}, HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  return { dnaKo: parseDnaJsonWithFallback(text), engine: model };
+}
+
+async function extractCharacterDnaByMode(
+  mode: Tier,
+  imageDataUrl: string,
+  budget: SubrequestBudget,
+  req?: NextRequest,
+): Promise<{ dnaKo: CharacterDnaFields; engine: string }> {
+  if (mode === 'FLASH') {
+    return await captionMasterSheetWithFlashLlamaVision(imageDataUrl, budget, req);
+  }
+  return await captionMasterSheetWithGemini(mode, imageDataUrl, budget);
+}
+
+async function translateDnaKoToEn(
+  dnaKo: CharacterDnaFields,
+  budget: SubrequestBudget,
+): Promise<CharacterDnaFields> {
+  const groqKey = getGroqApiKey();
+  const hasKo = Object.values(dnaKo).some((v) => /[가-힣]/.test(String(v || '')));
+  if (!hasKo || !groqKey || !budget.canConsume(1)) {
+    return normalizeDnaFields({
+      genderAge: stripKoreanAndClean(dnaKo.genderAge),
+      faceFeatures: stripKoreanAndClean(dnaKo.faceFeatures),
+      hairStyleColor: stripKoreanAndClean(dnaKo.hairStyleColor),
+      bodyBuild: stripKoreanAndClean(dnaKo.bodyBuild),
+      signatureOutfit: stripKoreanAndClean(dnaKo.signatureOutfit),
+      artStyle: stripKoreanAndClean(dnaKo.artStyle),
+    });
+  }
+  try {
+    budget.consume('groq_translate_dna_ko_to_en');
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(9000),
+      body: JSON.stringify({
+        model: 'llama-3.1-8b-instant',
+        temperature: 0.1,
+        max_tokens: 450,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Translate each Korean visual character DNA field into concise literal English descriptors for FLUX image models. Output strict JSON with keys: genderAge, faceFeatures, hairStyleColor, bodyBuild, signatureOutfit, artStyle. Zero Korean characters.',
+          },
+          { role: 'user', content: JSON.stringify(dnaKo) },
+        ],
+      }),
+    });
+    if (!res.ok) return dnaKo;
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const raw = String(data.choices?.[0]?.message?.content || '').replace(/```json|```/gi, '').trim();
+    const parsed = JSON.parse(raw) as Partial<Record<keyof CharacterDnaFields, unknown>>;
+    return {
+      genderAge: stripKoreanAndClean(String(parsed.genderAge ?? dnaKo.genderAge)),
+      faceFeatures: stripKoreanAndClean(String(parsed.faceFeatures ?? dnaKo.faceFeatures)),
+      hairStyleColor: stripKoreanAndClean(String(parsed.hairStyleColor ?? dnaKo.hairStyleColor)),
+      bodyBuild: stripKoreanAndClean(String(parsed.bodyBuild ?? dnaKo.bodyBuild)),
+      signatureOutfit: stripKoreanAndClean(String(parsed.signatureOutfit ?? dnaKo.signatureOutfit)),
+      artStyle: stripKoreanAndClean(String(parsed.artStyle ?? dnaKo.artStyle)),
+    };
+  } catch {
+    return dnaKo;
+  }
 }
 
 async function generateCutImageWithBfl(
@@ -1944,10 +2193,12 @@ async function generateCutImageWithBfl(
     forceFreshStaging?: boolean;
     isCharacterSheet?: boolean;
     moderationRetried?: boolean;
+    req?: NextRequest;
   } = {},
 ): Promise<BflGenerationResult> {
+  const isCfFlash = IMAGE_MODEL_ROUTES[tier].provider === 'cloudflare_ai';
   const apiKey = getBflApiKey();
-  if (!apiKey) {
+  if (!isCfFlash && !apiKey) {
     throw new Error('BFL_API_KEY 환경변수가 설정되지 않았습니다.');
   }
 
@@ -1994,6 +2245,14 @@ async function generateCutImageWithBfl(
       ? Math.floor(options.seed)
       : undefined;
 
+  if (isCfFlash) {
+    return await generateImageWithCloudflareSchnell(cleanPrompt, budget, {
+      seed: safeSeed,
+      numSteps: options.isCharacterSheet ? 6 : 4,
+      req: options.req,
+    });
+  }
+
   const fallbackTiers = TIER_FALLBACK_CHAIN[tier] || [tier];
   let submitJson: {
     id?: string;
@@ -2004,16 +2263,10 @@ async function generateCutImageWithBfl(
   let endpointUsed = resolveEndpointForTier(tier);
   let lastErrMsg = '';
 
-  // 티어 폴백 체인 순회 (FLASH 실패 시 PRO → ULTRA로 스타일·레퍼런스 유지하며 자동 전환)
   tierLoop: for (const candidateTier of fallbackTiers) {
     if (!budget.canConsume(2)) break;
 
-    const endpointsToTry =
-      candidateTier === 'PRO'
-        ? options.isCharacterSheet && rawRefB64
-          ? [resolveEndpointForTier('PRO'), BFL_PRO_LEGACY_ENDPOINT]
-          : [BFL_PRO_LEGACY_ENDPOINT, resolveEndpointForTier('PRO')]
-        : [resolveEndpointForTier(candidateTier)];
+    const endpointsToTry = [resolveEndpointForTier(candidateTier)];
 
     for (const endpoint of endpointsToTry) {
       // 400/422 시 레퍼런스를 즉시 삭제하지 않고, 먼저 'normal' → 'relaxed'(호환 키/강도 완화) 시도 후에만 폴백
@@ -2259,12 +2512,19 @@ export async function POST(req: NextRequest) {
             rawAction === 'IMAGE' ||
             rawAction === 'CUT'
           ? 'CUT_IMAGE'
-          : rawAction === 'CHARACTER_SHEET' ||
-              rawAction === 'GENERATE_CHARACTER_SHEET'
-            ? 'CHARACTER_SHEET'
-            : rawAction === 'EXTRACT_CHARACTERS'
-              ? 'EXTRACT_CHARACTERS'
-              : rawAction;
+          : rawAction === 'CHARACTER_MASTER_SHEET' ||
+              rawAction === 'GENERATE_MASTER_SHEET'
+            ? 'CHARACTER_MASTER_SHEET'
+            : rawAction === 'RECAPTION_CHARACTER'
+              ? 'RECAPTION_CHARACTER'
+              : rawAction === 'TRANSLATE_CHARACTER_DNA'
+                ? 'TRANSLATE_CHARACTER_DNA'
+                : rawAction === 'CHARACTER_SHEET' ||
+                    rawAction === 'GENERATE_CHARACTER_SHEET'
+                  ? 'CHARACTER_SHEET'
+                  : rawAction === 'EXTRACT_CHARACTERS'
+                    ? 'EXTRACT_CHARACTERS'
+                    : rawAction;
 
     if (normalizedAction === 'SCENARIOS') {
       const chapterObj = (
@@ -2385,6 +2645,7 @@ export async function POST(req: NextRequest) {
           seed: sheetSeed,
           forceFreshStaging: sheetType === 'bodyBack' && Boolean(refB64),
           isCharacterSheet: true,
+          req,
         },
       );
       return NextResponse.json({
@@ -2405,10 +2666,119 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (normalizedAction === 'CHARACTER_MASTER_SHEET') {
+      const budget = new SubrequestBudget(30);
+      const resolution: ImageResolution =
+        body.resolution === '720p' ? '720p' : '360p';
+      const charName =
+        String(bodyObj.characterName ?? 'Character').trim() || 'Character';
+      const charRole = String(bodyObj.role ?? '').trim();
+      const identityPrompt = String(bodyObj.identityPrompt ?? '').trim();
+      const wardrobePrompt = String(bodyObj.wardrobePrompt ?? '').trim();
+      const backendPromptLock = String(bodyObj.backendPromptLock ?? '').trim();
+      const seedNum = Number(bodyObj.seed);
+      const sheetSeed =
+        Number.isFinite(seedNum) && seedNum > 0
+          ? Math.floor(seedNum)
+          : undefined;
+
+      const compiledSpec = await compileCharacterSheetSpecWithGroq(
+        {
+          name: charName,
+          role: charRole,
+          identityPrompt,
+          wardrobePrompt,
+          backendPromptLock,
+        },
+        budget,
+      );
+      const sheetStyleProfile = getStyleProfile(body.imageStyleId);
+      const sheetPrompt = buildMasterCharacterSheetPrompt(
+        charName,
+        compiledSpec,
+        sheetStyleProfile,
+      );
+
+      const generated = await generateCutImageWithBfl(
+        tier,
+        resolution,
+        `[LANDSCAPE_16_9] ${sheetPrompt}`,
+        budget,
+        {
+          imageStyleId: body.imageStyleId,
+          seed: sheetSeed,
+          isCharacterSheet: true,
+          req,
+        },
+      );
+
+      let imageDataUrl = generated.imageUrl;
+      if (!imageDataUrl.startsWith('data:') && budget.canConsume(1)) {
+        budget.consume('fetch_master_sheet_for_caption');
+        const imgRes = await fetch(imageDataUrl);
+        if (imgRes.ok) {
+          const bytes = new Uint8Array(await imgRes.arrayBuffer());
+          const mime = imgRes.headers.get('content-type') || 'image/jpeg';
+          imageDataUrl = `data:${mime};base64,${bytesToBase64Chunked(bytes)}`;
+        }
+      }
+
+      const { dnaKo, engine: captionEngine } = await extractCharacterDnaByMode(
+        tier,
+        imageDataUrl,
+        budget,
+        req,
+      );
+      const dnaEn = await translateDnaKoToEn(dnaKo, budget);
+
+      return NextResponse.json({
+        imageUrl: generated.imageUrl,
+        imageDataUrl,
+        dnaKo,
+        dnaEn,
+        captionEngine,
+        ensCost: CHAR_SHEET_ENS_COST[tier],
+        tier: generated.effectiveTier,
+        requestedTier: generated.requestedTier,
+        endpointUsed: generated.endpointUsed,
+        resolution,
+        usedPrompt: sheetPrompt,
+        subrequestsUsed: budget.getUsed(),
+      });
+    }
+
+    if (normalizedAction === 'RECAPTION_CHARACTER') {
+      const budget = new SubrequestBudget(10);
+      const imageDataUrl = String(bodyObj.imageDataUrl ?? '').trim();
+      if (!imageDataUrl) {
+        return NextResponse.json(
+          { error: '재묘사할 캐릭터 시트 이미지가 없습니다.' },
+          { status: 400 },
+        );
+      }
+      const { dnaKo, engine: captionEngine } = await extractCharacterDnaByMode(
+        tier,
+        imageDataUrl,
+        budget,
+        req,
+      );
+      const dnaEn = await translateDnaKoToEn(dnaKo, budget);
+      return NextResponse.json({ dnaKo, dnaEn, captionEngine });
+    }
+
+    if (normalizedAction === 'TRANSLATE_CHARACTER_DNA') {
+      const budget = new SubrequestBudget(5);
+      const dnaKo = normalizeDnaFields(
+        (bodyObj.dnaKo ?? {}) as Record<string, unknown>,
+      );
+      const dnaEn = await translateDnaKoToEn(dnaKo, budget);
+      return NextResponse.json({ dnaKo, dnaEn });
+    }
+
     if (normalizedAction === 'CUT_IMAGE') {
       const budget = new SubrequestBudget(42);
       const resolution: ImageResolution =
-        body.resolution === '360p' ? '360p' : '720p';
+        body.resolution === '720p' ? '720p' : '360p';
       const rawPrompt = String(body.prompt || body.visualPrompt || '').trim();
       const beatText = String(bodyObj.beatText ?? '').trim();
       const dialogueText = String(bodyObj.dialogue ?? '').trim();
@@ -2440,7 +2810,11 @@ export async function POST(req: NextRequest) {
             : 0;
       const variationIndex = regenNonce > 0 ? (regenNonce % 4) + 1 : 0;
 
-      const referenceImageBase64 = '';
+      const referenceImageBase64 =
+        typeof bodyObj.referenceImageBase64 === 'string'
+          ? bodyObj.referenceImageBase64
+          : '';
+      const explicitDnaEn = String(bodyObj.characterDnaEn ?? '').trim();
 
       if (!rawPrompt && !beatText) {
         return NextResponse.json(
@@ -2481,7 +2855,11 @@ export async function POST(req: NextRequest) {
         budget,
       );
 
-      const englishRoster = translateCharacterRosterToEnglish(characterRoster);
+      const englishRoster = explicitDnaEn
+        ? stripKoreanAndClean(explicitDnaEn)
+        : !/[가-힣]/.test(characterRoster) && characterRoster.trim()
+          ? stripKoreanAndClean(characterRoster)
+          : translateCharacterRosterToEnglish(characterRoster);
       const actionLeadPrompt = compiled.prompt;
       const rosterAnchor = englishRoster
         ? `DISTINCT CHARACTERS (never clone faces, preserve exact contrasting ages and outfits): ${englishRoster}. `
@@ -2515,6 +2893,7 @@ export async function POST(req: NextRequest) {
           seed: activeSeed,
           forceFreshStaging,
           isCharacterSheet: false,
+          req,
         },
       );
 
@@ -2545,6 +2924,7 @@ export async function POST(req: NextRequest) {
             referenceImageBase64,
             seed: activeSeed,
             forceFreshStaging: true,
+            req,
           },
         );
         imageHash = await computeImageContentHash(generated.imageUrl, budget);
