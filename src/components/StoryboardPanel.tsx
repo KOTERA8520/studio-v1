@@ -10,9 +10,11 @@ import {
   DEFAULT_STORYBOARD_RESOLUTION,
   IMAGE_MODEL_ROUTES,
   hasAnyDnaValue,
+  hasMissingDnaFields,
   makeEmptyDna,
   normalizeDnaFields,
   serializeDnaEnForPrompt,
+  serializeDnaKoForSpec,
   type CharacterDnaFieldKey,
   type CharacterDnaFields,
 } from '@/lib/storyboardConfig';
@@ -924,12 +926,13 @@ export function StoryboardPanel({
     masterRegenCountRef.current[char.id] = regenNo;
     const variationNonce = (Date.now() % 900000) + regenNo * 13;
     const charSeed = ((char.seed || makeStableCharSeed(`${projectTitle}:${char.name}`)) + variationNonce) % 2147483000;
-    const finalIdentity = s1.mergedIdentity;
-    const finalWardrobe = s1.mergedWardrobe;
+    const dnaContext = serializeDnaKoForSpec(char.character_dna_ko);
+    const finalIdentity = [dnaContext, s1.mergedIdentity].filter(Boolean).join(' | ');
+    const finalWardrobe = [char.character_dna_ko?.topOuterOutfit, char.character_dna_ko?.bottomShoesOutfit, s1.mergedWardrobe].filter(Boolean).join(' | ');
 
     setCharGeneratingKey(`${char.id}:MASTER`);
     setCharErrorMap((prev) => ({ ...prev, [`${char.id}:MASTER`]: '', [`${char.id}:RECAPTION`]: '' }));
-    setStatusNote(`[${char.name}] 1/5 영문 스펙 1회 잠금 컴파일 중... (참조: ${refSummary})`);
+    setStatusNote(`[${char.name}] 1/5 9항목 DNA 기반 영문 스펙 1회 잠금 중... (참조: ${refSummary})`);
 
     const plan: Array<{ type: CharSheetType; title: string }> = [
       { type: 'faceFront', title: '1. FRONT FACE' },
@@ -961,6 +964,7 @@ export function StoryboardPanel({
             role: char.role,
             identityPrompt: finalIdentity,
             wardrobePrompt: finalWardrobe,
+            dnaKo: hasAnyDnaValue(char.character_dna_ko) ? char.character_dna_ko : undefined,
           }),
         });
         const specJson = (await specRes.json().catch(() => ({}))) as { spec?: CompiledCharSpec | null };
@@ -995,7 +999,7 @@ export function StoryboardPanel({
             tier: targetTier,
             resolution: '360p',
             seed: charSeed + idx * 131,
-            variationNonce: variationNonce + idx,
+            variationNonce,
             referenceImageBase64: useRef || undefined,
           }),
         });
@@ -1006,7 +1010,7 @@ export function StoryboardPanel({
         if (step.type === 'faceFront') {
           faceFrontRefB64 = snap;
           if (targetTier === 'FLASH' && snap) {
-            setStatusNote(`[${char.name}] 정면 시각 특징 브릿지 추출 중 (llama-vision)...`);
+            setStatusNote(`[${char.name}] 정면 특징 실측 브릿지 중 (llama-vision)...`);
             try {
               const lockRes = await fetch('/api/storyboard', {
                 method: 'POST',
@@ -1018,18 +1022,40 @@ export function StoryboardPanel({
                 const prevSpec: CompiledCharSpec = lockedSpec;
                 lockedSpec = {
                   gender: prevSpec.gender,
-                  identityEn: `${lockJson.visualLockEn}. ${prevSpec.identityEn}`,
+                  identityEn: `${prevSpec.identityEn}. Portrait match: ${lockJson.visualLockEn}`,
                   wardrobeEn: prevSpec.wardrobeEn,
                   isDressLike: prevSpec.isDressLike,
                 };
               }
             } catch {
-              // 브릿지 추출 실패 시 기존 1회 잠금 스펙으로 계속 진행
+              // keep compiled spec
             }
           }
         }
         if (step.type === 'bodyFront') {
           bodyFrontRefB64 = snap;
+          if (targetTier === 'FLASH' && snap) {
+            setStatusNote(`[${char.name}] 전신 앞→뒤 복장 2단 실측 브릿지 중...`);
+            try {
+              const bLockRes = await fetch('/api/storyboard', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: 'VISION_LOCK_BODY', imageDataUrl: snap }),
+              });
+              const bLockJson = (await bLockRes.json().catch(() => ({}))) as { outfitLockEn?: string };
+              if (bLockRes.ok && bLockJson.outfitLockEn && lockedSpec) {
+                const prevSpec: CompiledCharSpec = lockedSpec;
+                lockedSpec = {
+                  gender: prevSpec.gender,
+                  identityEn: prevSpec.identityEn,
+                  wardrobeEn: `${bLockJson.outfitLockEn}. ${prevSpec.wardrobeEn}`,
+                  isDressLike: prevSpec.isDressLike,
+                };
+              }
+            } catch {
+              // keep compiled wardrobe
+            }
+          }
           if (targetTier === 'FLASH' && finalSrc) {
             try {
               const img = await loadCanvasImage(finalSrc);
@@ -1041,7 +1067,7 @@ export function StoryboardPanel({
                 ctx.drawImage(img, 0, 0);
                 ctx.fillStyle = '#d6d3ce';
                 ctx.beginPath();
-                ctx.ellipse(img.width * 0.5, img.height * 0.125, img.width * 0.085, img.height * 0.075, 0, 0, Math.PI * 2);
+                ctx.ellipse(img.width * 0.5, img.height * 0.142, img.width * 0.095, img.height * 0.088, 0, 0, Math.PI * 2);
                 ctx.fill();
                 finalSrc = c.toDataURL('image/jpeg', 0.9);
               }
@@ -1324,7 +1350,7 @@ export function StoryboardPanel({
       { type: 'bodyBack', title: '4. FULL BODY BACK' },
     ];
     const missingSteps = plan.filter((st) => !(snaps[st.type] || char.sheets[st.type]?.imageUrl));
-    const needsDna = !hasAnyDnaValue(char.character_dna_ko);
+    const needsDna = hasMissingDnaFields(char.character_dna_ko);
     const targetTier = effectiveImageTier;
     let chargeReceipt: string | undefined;
 
@@ -1575,6 +1601,55 @@ export function StoryboardPanel({
       setStatusNote(`[${char.name}] 한글 DNA 확정 및 내부 영문 캐시 저장 완료.`);
     } catch (err) {
       setStatusNote(err instanceof Error ? `확정 오류: ${err.message}` : 'DNA 확정 실패');
+    } finally {
+      setCharGeneratingKey('');
+    }
+  };
+
+  const handleAutoFillCharacterDna = async (char: CharacterBibleItem) => {
+    setCharGeneratingKey(`${char.id}:AUTOFILL`);
+    setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: '' }));
+    setStatusNote(`[${char.name}] 비어 있는 한글 DNA 항목을 AI가 자동 채우는 중 (0엔스)...`);
+    try {
+      const s1 = buildStage1IdentityAndWardrobe(char);
+      const res = await fetch('/api/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'AUTO_FILL_CHAR_DNA',
+          characterName: char.name,
+          role: char.role,
+          identityPrompt: s1.mergedIdentity,
+          wardrobePrompt: s1.mergedWardrobe,
+          styleName: selectedStyleId,
+          existingDnaKo: normalizeDnaFields(char.character_dna_ko),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        dnaKo?: CharacterDnaFields;
+        dnaEn?: CharacterDnaFields;
+        error?: string;
+      };
+      if (!res.ok || !data.dnaKo) throw new Error(data.error || `빈칸 채우기 실패 (HTTP ${res.status})`);
+      setCharacters((prev) =>
+        prev.map((item) =>
+          item.id !== char.id
+            ? item
+            : {
+                ...item,
+                character_dna_ko: normalizeDnaFields(data.dnaKo),
+                character_dna_en: normalizeDnaFields(data.dnaEn),
+                isDirty: false,
+                confirmed: true,
+                confirmedAt: new Date().toISOString(),
+              },
+        ),
+      );
+      setStatusNote(`✓ [${char.name}] 9항목 한글 DNA 빈칸 채움 및 영문 번역 저장 완료! (0엔스)`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI 빈칸 채움 실패';
+      setCharErrorMap((prev) => ({ ...prev, [`${char.id}:RECAPTION`]: msg }));
+      setStatusNote(`AI 빈칸 채움 오류: ${msg}`);
     } finally {
       setCharGeneratingKey('');
     }
@@ -2326,7 +2401,7 @@ export function StoryboardPanel({
       .map((ch) => {
         const outfitOverride = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || '';
         const mergedEn: CharacterDnaFields = outfitOverride
-          ? { ...normalizeDnaFields(ch.character_dna_en), signatureOutfit: outfitOverride }
+          ? { ...normalizeDnaFields(ch.character_dna_en), topOuterOutfit: outfitOverride }
           : normalizeDnaFields(ch.character_dna_en);
         return serializeDnaEnForPrompt(ch.name, mergedEn);
       })
@@ -3720,7 +3795,7 @@ export function StoryboardPanel({
                           {charGeneratingKey === `${ch.id}:RECAPTION` ? '분석중...' : '한글DNA 다시묘사'}
                         </button>
                       </div>
-                      {(CHAR_SHEET_LABELS.some((s) => !(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) || !hasAnyDnaValue(ch.character_dna_ko)) && (
+                      {(CHAR_SHEET_LABELS.some((s) => !(charSnapshotsMap[ch.id]?.[s.key] || ch.sheets[s.key]?.imageUrl)) || hasMissingDnaFields(ch.character_dna_ko)) && (
                         <div className="px-1.5 pb-1.5">
                           <button
                             type="button"
@@ -3750,7 +3825,7 @@ export function StoryboardPanel({
                       <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950 p-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="font-bold text-emerald-300">한글 캐릭터 DNA</span>
+                            <span className="font-bold text-emerald-300">한글 캐릭터 DNA (9항목)</span>
                             {ch.captionEngine && (
                               <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[9px] text-slate-400">
                                 추출: {ch.captionEngine}
@@ -3762,22 +3837,32 @@ export function StoryboardPanel({
                               </span>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            disabled={!ch.isDirty || charGeneratingKey !== ''}
-                            onClick={() => void handleConfirmCharacterDna(ch)}
-                            className={`rounded px-3 py-1 text-[11px] font-extrabold transition ${
-                              ch.isDirty
-                                ? 'animate-pulse bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-lg hover:bg-amber-300'
-                                : 'cursor-default border border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
-                            }`}
-                          >
-                            {charGeneratingKey === `${ch.id}:CONFIRM`
-                              ? '번역·확정중...'
-                              : ch.isDirty
-                                ? '● 확정 (영문 번역 저장)'
-                                : '✓ 확정됨'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={charGeneratingKey !== ''}
+                              onClick={() => void handleAutoFillCharacterDna(ch)}
+                              className="rounded border border-cyan-500/70 bg-cyan-950/80 px-2.5 py-1 text-[10px] font-extrabold text-cyan-200 hover:bg-cyan-900 disabled:opacity-40"
+                            >
+                              {charGeneratingKey === `${ch.id}:AUTOFILL` ? '채우는중...' : '✨ AI 빈칸 채움 (0엔스)'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!ch.isDirty || charGeneratingKey !== ''}
+                              onClick={() => void handleConfirmCharacterDna(ch)}
+                              className={`rounded px-3 py-1 text-[11px] font-extrabold transition ${
+                                ch.isDirty
+                                  ? 'animate-pulse bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-lg hover:bg-amber-300'
+                                  : 'cursor-default border border-emerald-700/70 bg-emerald-950/60 text-emerald-300'
+                              }`}
+                            >
+                              {charGeneratingKey === `${ch.id}:CONFIRM`
+                                ? '번역·확정중...'
+                                : ch.isDirty
+                                  ? '● 확정 (영문 번역 저장)'
+                                  : '✓ 확정됨'}
+                            </button>
+                          </div>
                         </div>
                         {charErrorMap[`${ch.id}:RECAPTION`] && (
                           <div className="rounded border border-rose-500/60 bg-rose-950/50 px-2.5 py-1.5 text-[10px] font-semibold text-rose-200">
