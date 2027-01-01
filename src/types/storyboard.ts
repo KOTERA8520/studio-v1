@@ -133,19 +133,26 @@ export interface CharacterSheetSlotState {
 
 export type CharacterDnaFieldKey =
   | 'genderAge'
+  | 'ethnicityTone'
   | 'faceFeatures'
   | 'hairStyleColor'
+  | 'groomingProps'
   | 'bodyBuild'
-  | 'signatureOutfit'
+  | 'topOuterOutfit'
+  | 'bottomShoesOutfit'
   | 'artStyle';
 
 export interface CharacterDnaFields {
   genderAge: string;
+  ethnicityTone: string;
   faceFeatures: string;
   hairStyleColor: string;
+  groomingProps: string;
   bodyBuild: string;
-  signatureOutfit: string;
+  topOuterOutfit: string;
+  bottomShoesOutfit: string;
   artStyle: string;
+  signatureOutfit?: string;
 }
 
 export interface CharacterBibleEntry {
