@@ -2331,10 +2331,10 @@ async function generateCutImageWithBfl(
       : undefined;
 
   if (isCfFlash) {
-    const styleLead = `${profile.anchor}, ${profile.tokens}.`;
-    const styleTail = `${profile.antiDrift}.`;
-    const coreBudget = Math.max(400, 1920 - styleLead.length - styleTail.length - 4);
-    const cfPriorityPrompt = `${styleLead} ${strippedCore.slice(0, coreBudget)} ${styleTail}`.slice(0, 1980);
+    const ultraShortStyle = profile.id === 'art_oil'
+      ? 'Masterpiece oil painting, heavy visible impasto paint texture, rich oil brushstrokes on canvas.'
+      : `${profile.anchor}, ${profile.tokens.slice(0, 120)}.`;
+    const cfPriorityPrompt = `${ultraShortStyle} ${strippedCore}`.replace(/\s+/g, ' ').slice(0, 1980);
     return await generateImageWithCloudflareSchnell(cfPriorityPrompt, budget, {
       seed: safeSeed,
       numSteps: options.isCharacterSheet ? 6 : 4,
@@ -3189,15 +3189,15 @@ export async function POST(req: NextRequest) {
       const hasPluralInBeat = pluralSpyWords.some((k) => beatLower.includes(k));
       const isObjectBeat = !hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat && objectOnlyWords.some((k) => beatLower.includes(k));
       const beatCastLock = isObjectBeat
-        ? 'OBJECT AND ENVIRONMENT CLOSE-UP ONLY: focus strictly on the device, sensor, red warning light, or environment described in the beat with zero people fighting.'
+        ? 'STILL-LIFE OBJECT ONLY: extreme macro close-up of the mechanical device, glowing crimson sensor light, screen, or control panel with zero people.'
         : hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat
-          ? 'SOLO FEMALE SUBJECT ONLY: depict 1 distinct woman ONLY matching the Korean beat (no men in frame).'
+          ? 'SUBJECT: exactly 1 woman alone, solo female focus.'
           : hasMaleInBeat && !hasFemaleInBeat && !hasPluralInBeat
-            ? 'SOLO MALE SUBJECT ONLY: depict 1 distinct man ONLY matching the Korean beat.'
+            ? 'SUBJECT: exactly 1 man alone, solo male focus.'
             : hasFemaleInBeat && (hasMaleInBeat || hasPluralInBeat)
-              ? 'EXACT CAST LOCK: depict 1 man and 1 woman together clearly distinct (never two men, never same-gender clones).'
+              ? 'SUBJECT: exactly two people, 1 man and 1 woman together, completely contrasting genders and clothing.'
               : hasPluralInBeat
-                ? 'EXACT CAST LOCK: depict 1 man and 1 woman together matching the two spies in the story.'
+                ? 'SUBJECT: exactly two people, 1 man and 1 woman spies together.'
                 : '';
       const actionLeadPrompt = compiled.prompt;
       const rosterAnchor = englishRoster
@@ -3207,8 +3207,14 @@ export async function POST(req: NextRequest) {
         ? `${actorPropBinding.bindingDirective} `
         : '';
       const candidCue = englishRoster ? 'Candid mid-action narrative moment, natural off-guard body language, never posing for a portrait. ' : '';
-      const effectiveRosterAnchor = isObjectBeat ? 'STILL-LIFE DEVICE AND ENVIRONMENT DETAIL SHOT ONLY. ' : rosterAnchor;
-      const lockedPrompt = `${beatCastLock ? `${beatCastLock} ` : ''}${propAnchor}${isObjectBeat ? '' : candidCue}${actionLeadPrompt} ${effectiveRosterAnchor}`;
+      const deterministicActorTokens = isObjectBeat
+        ? 'MACRO HARDWARE DETAIL: red glowing security alarm sensor light, metallic electronic device surface, circuit wires, zero human presence.'
+        : explicitDnaEn
+          ? `[IDENTITY CORE: ${stripKoreanAndClean(explicitDnaEn)}]`
+          : rosterAnchor;
+      const lockedPrompt = isObjectBeat
+        ? `${beatCastLock} ${deterministicActorTokens} ${actionLeadPrompt}`
+        : `${deterministicActorTokens} ${beatCastLock} ${actionLeadPrompt}`;
 
       // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
       let activeSeed = computeDecoupledSeed({
