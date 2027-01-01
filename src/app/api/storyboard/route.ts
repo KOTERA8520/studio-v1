@@ -1870,7 +1870,7 @@ async function compileEnglishVisualPromptWithGroq(
             temperature: input.variationIndex > 0 ? 0.65 : 0.25,
             max_tokens: 340,
             messages: [
-              { role: 'system', content: sys },
+              { role: 'system', content: sp ? ['You are a visual storyboard director writing ONE vivid English scene description for FLUX.', 'HIGHEST PRIORITY 1 - EXACT BEAT MATCH: Depict ONLY the specific event, subject, and emotion written in EXACT KOREAN BEAT TO DEPICT. Never reuse a fight/confrontation pose from neighboring cuts or general Action if the Korean beat itself describes a solo character reaction, a glowing red security sensor, a door, or an object.', 'HIGHEST PRIORITY 2 - EXACT GENDER & CAST COUNT: Strictly obey female vs male character genders mentioned in the Korean beat (if a woman like Sophia/her is alone, depict 1 woman ONLY; if a man and woman interact, depict 1 man and 1 woman clearly distinguishable, NEVER two men).', !sp.isPhoto ? `HIGHEST PRIORITY 3 - ART MEDIUM: Strictly describe ${sp.anchor} (${sp.tokens}). NEVER mention camera lenses, mm focal lengths, DSLR, film grain, or photography.` : `HIGHEST PRIORITY 3 - CINEMA MEDIUM: Strictly describe ${sp.anchor}.`, 'SAFETY RULE: Keep all action PG-13 cinematic (no blood, gore, artery, piercing, stabbing, wounds).', 'Convert the beat into ONE literal English visual scene description (45 to 80 words) with full-bleed rich environment background matching the scene mood.', 'CRITICAL NO-HALLUCATED-WEAPON RULE: Never draw weapons unless explicitly named in the Korean beat itself.', 'CRITICAL REGEN RULE: When Variation is greater than 0, invent a noticeably different viewpoint, distance, and staging while keeping the beat accurate.', 'Output ONLY plain English descriptive sentences. Zero Korean, zero quotes, zero markdown.'].join(' ') : sys },
               { role: 'user', content: usr },
             ],
           }),
@@ -2331,7 +2331,10 @@ async function generateCutImageWithBfl(
       : undefined;
 
   if (isCfFlash) {
-    const cfPriorityPrompt = `${strippedCore.slice(0, 1500)} Art style: ${profile.anchor}. ${profile.tokens}`.slice(0, 1950);
+    const styleLead = `${profile.anchor}, ${profile.tokens}.`;
+    const styleTail = `${profile.antiDrift}.`;
+    const coreBudget = Math.max(400, 1920 - styleLead.length - styleTail.length - 4);
+    const cfPriorityPrompt = `${styleLead} ${strippedCore.slice(0, coreBudget)} ${styleTail}`.slice(0, 1980);
     return await generateImageWithCloudflareSchnell(cfPriorityPrompt, budget, {
       seed: safeSeed,
       numSteps: options.isCharacterSheet ? 6 : 4,
@@ -3176,6 +3179,26 @@ export async function POST(req: NextRequest) {
         : !/[가-힣]/.test(characterRoster) && characterRoster.trim()
           ? stripKoreanAndClean(characterRoster)
           : translateCharacterRosterToEnglish(characterRoster);
+      const beatLower = beatText.toLowerCase();
+      const femaleCueWords = ['소피아', '그녀', '여인', '여자', '여성', '아내', '딸', '어머니', '엄마', '소녀', '숙녀', '미녀', '누나', '언니', '여동생', 'sophia', 'sofia', 'woman', 'female'];
+      const maleCueWords = ['줄리앙', '그가', '그는', '그의', '남자', '남성', '남편', '아버지', '아빠', '아들', '소년', '형사', '회장', '실장', '팀장', '부장', '마동식', '동식', 'julian', 'man', 'male'];
+      const pluralSpyWords = ['두 스파이', '둘이', '함께', '서로', '마주'];
+      const objectOnlyWords = ['시스템', '센서', '경보', '붉은 빛', '불빛', '모니터', '화면', '해독기', '자물쇠', '잠금장치', '음성 암호'];
+      const hasFemaleInBeat = femaleCueWords.some((k) => beatLower.includes(k));
+      const hasMaleInBeat = maleCueWords.some((k) => beatLower.includes(k));
+      const hasPluralInBeat = pluralSpyWords.some((k) => beatLower.includes(k));
+      const isObjectBeat = !hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat && objectOnlyWords.some((k) => beatLower.includes(k));
+      const beatCastLock = isObjectBeat
+        ? 'OBJECT AND ENVIRONMENT CLOSE-UP ONLY: focus strictly on the device, sensor, red warning light, or environment described in the beat with zero people fighting.'
+        : hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat
+          ? 'SOLO FEMALE SUBJECT ONLY: depict 1 distinct woman ONLY matching the Korean beat (no men in frame).'
+          : hasMaleInBeat && !hasFemaleInBeat && !hasPluralInBeat
+            ? 'SOLO MALE SUBJECT ONLY: depict 1 distinct man ONLY matching the Korean beat.'
+            : hasFemaleInBeat && (hasMaleInBeat || hasPluralInBeat)
+              ? 'EXACT CAST LOCK: depict 1 man and 1 woman together clearly distinct (never two men, never same-gender clones).'
+              : hasPluralInBeat
+                ? 'EXACT CAST LOCK: depict 1 man and 1 woman together matching the two spies in the story.'
+                : '';
       const actionLeadPrompt = compiled.prompt;
       const rosterAnchor = englishRoster
         ? `DISTINCT CHARACTERS (never clone faces, preserve exact contrasting ages and outfits): ${englishRoster}. `
@@ -3184,7 +3207,8 @@ export async function POST(req: NextRequest) {
         ? `${actorPropBinding.bindingDirective} `
         : '';
       const candidCue = englishRoster ? 'Candid mid-action narrative moment, natural off-guard body language, never posing for a portrait. ' : '';
-      const lockedPrompt = `${propAnchor}${candidCue}${actionLeadPrompt} ${rosterAnchor}`;
+      const effectiveRosterAnchor = isObjectBeat ? 'STILL-LIFE DEVICE AND ENVIRONMENT DETAIL SHOT ONLY. ' : rosterAnchor;
+      const lockedPrompt = `${beatCastLock ? `${beatCastLock} ` : ''}${propAnchor}${isObjectBeat ? '' : candidCue}${actionLeadPrompt} ${effectiveRosterAnchor}`;
 
       // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
       let activeSeed = computeDecoupledSeed({
