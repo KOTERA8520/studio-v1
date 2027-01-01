@@ -2366,10 +2366,49 @@ export function StoryboardPanel({
     const slotLine = allCutLines[slotIdx] || '';
     const beatOnly = slotLine.toLowerCase();
     const cutFullContext = `${allCutLines.join(' ')} ${cut.dialogue || ''} ${cut.actionDesc || ''} ${cut.visualPrompt || ''}`.toLowerCase();
-    const matchesCharInText = (ch: CharacterBibleItem, text: string) => {
-      const full = ch.name.trim().toLowerCase();
+    const romanizeKo = (src: string) => {
+      const CHO = ['g','kk','n','d','tt','r','m','b','pp','s','ss','','j','jj','ch','k','t','p','h'];
+      const JUNG = ['a','ae','ya','yae','eo','e','yeo','ye','o','wa','wae','oe','yo','u','wo','we','wi','yu','eu','ui','i'];
+      const JONG = ['','g','kk','gs','n','nj','nh','d','l','lg','lm','lb','ls','lt','lp','lh','m','b','bs','s','ss','ng','j','ch','k','t','p','h'];
+      let out = '';
+      for (const ch of src) {
+        const code = ch.charCodeAt(0);
+        if (code >= 0xac00 && code <= 0xd7a3) {
+          const idx = code - 0xac00;
+          out += CHO[Math.floor(idx / 588)] + JUNG[Math.floor((idx % 588) / 28)] + JONG[idx % 28];
+        } else {
+          out += ch;
+        }
+      }
+      return out.toLowerCase().split('ph').join('p').split('f').join('p').split('v').join('b').split('z').join('j').split('c').join('k').split('l').join('r');
+    };
+    const EN_KO_ALIASES: Array<[string, string]> = [
+      ['sofia', '소피아'], ['sophia', '소피아'], ['julian', '줄리앙'], ['julien', '줄리앙'],
+      ['berkova', '베르코바'], ['lucas', '루카스'], ['elena', '엘레나'], ['marcus', '마르쿠스'],
+      ['arthur', '아서'], ['victor', '빅터'], ['claire', '클레어'], ['emma', '엠마'],
+      ['olivia', '올리비아'], ['daniel', '다니엘'], ['michael', '마이클'], ['david', '데이비드'],
+      ['thomas', '토마스'], ['louis', '루이'], ['pierre', '피에르'], ['marie', '마리'],
+      ['chloe', '클로에'], ['isabelle', '이자벨'], ['anna', '안나'], ['ivan', '이반'],
+      ['alex', '알렉스'], ['leo', '레오'],
+    ];
+    const latinText = romanizeKo(text);
+    const matchesCharInText = (ch: CharacterBibleItem, rawTargetText: string) => {
+      const normRaw = Array.from(ch.name.trim().toLowerCase().normalize('NFD')).filter((c) => c.charCodeAt(0) < 0x0300 || c.charCodeAt(0) > 0x036f).join('');
+      const full = normRaw;
       const givenName = full.length >= 3 ? full.slice(1) : full;
-      return (Boolean(full) && text.includes(full)) || (givenName.length >= 2 && text.includes(givenName));
+      if ((Boolean(full) && rawTargetText.includes(full)) || (givenName.length >= 2 && rawTargetText.includes(givenName))) {
+        return true;
+      }
+      const tokens = full.split(' ').map((t) => t.trim()).filter((t) => t.length >= 2);
+      for (const tok of tokens) {
+        if (rawTargetText.includes(tok)) return true;
+        for (const [enKey, koKey] of EN_KO_ALIASES) {
+          if (tok.includes(enKey) && rawTargetText.includes(koKey)) return true;
+        }
+        const normTok = romanizeKo(tok);
+        if (normTok.length >= 3 && latinText.includes(normTok)) return true;
+      }
+      return false;
     };
     const hasPersonCueInBeat = ['남자', '여자', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물', '고개', '얼굴', '미소', '마주', '시선', '눈빛', '손끝', '가슴', '흉골', '숨', '걸음', '목소리', '거물', '수트', '정장'].some((k) => beatOnly.includes(k));
     const isMacroObjectOnlyBeat = ['구두', '신발', '하수구', '고인 빗물', '물웅덩이', '시계', '전화기', '보도블록'].some((k) => beatOnly.includes(k)) && !hasPersonCueInBeat;
@@ -2411,7 +2450,8 @@ export function StoryboardPanel({
       activeCharsForBeat
         .map((ch) => {
           const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
-          const idDesc = ch.identityPrompt.trim() || 'Korean lead character, consistent facial structure';
+          const koDnaFallback = serializeDnaKoForSpec(ch.character_dna_ko);
+          const idDesc = koDnaFallback || ch.identityPrompt.trim() || 'distinct character, consistent facial structure';
           return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
         })
         .join('; ');
