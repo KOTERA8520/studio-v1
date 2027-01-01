@@ -2251,7 +2251,8 @@ async function generateCutImageWithBfl(
       : undefined;
 
   if (isCfFlash) {
-    return await generateImageWithCloudflareSchnell(cleanPrompt, budget, {
+    const cfPriorityPrompt = `${strippedCore.slice(0, 1500)} Art style: ${profile.anchor}. ${profile.tokens}`.slice(0, 1950);
+    return await generateImageWithCloudflareSchnell(cfPriorityPrompt, budget, {
       seed: safeSeed,
       numSteps: options.isCharacterSheet ? 6 : 4,
       req: options.req,
