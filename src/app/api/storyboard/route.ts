@@ -1947,8 +1947,6 @@ async function generateImageWithCloudflareSchnell(
   const route = IMAGE_MODEL_ROUTES.FLASH;
   const raw = (await ai.run(route.model, {
     prompt: prompt.slice(0, 2000),
-    num_steps: options.numSteps ?? 4,
-    ...(options.seed ? { seed: options.seed } : {}),
   })) as { image?: string } | Uint8Array | ArrayBuffer;
 
   let b64 = '';
