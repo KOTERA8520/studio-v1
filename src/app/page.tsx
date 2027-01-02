@@ -481,6 +481,8 @@ interface ProjectWorkspaceData {
   storyboards: StoryboardItem[];
   selectedSceneIdx: number;
   videoClipsByScene: Record<number, VideoClipUnit[]>;
+  storyboardChapter?: number;
+  shortformChapter?: number;
   shortformPromptsByChapter?: Record<number, { clips: any[]; confirmed?: boolean; confirmedAt?: string; updatedAt?: string }>;
 }
 
@@ -1483,6 +1485,8 @@ const [driveConnected, setDriveConnected] = useState(false);
   const [isSeriesTitleConfirmed, setIsSeriesTitleConfirmed] = useState(false);
 
   const [currentChapter, setCurrentChapter] = useState(1);
+  const [storyboardChapter, setStoryboardChapter] = useState(1);
+  const [shortformChapter, setShortformChapter] = useState(1);
   const [chapterVersion, setChapterVersion] = useState(1);
   const [novelContent, setNovelContent] = useState('');
   const [chapterArchive, setChapterArchive] = useState<Record<number, ChapterArchiveEntry>>({});
@@ -1581,14 +1585,14 @@ const [driveConnected, setDriveConnected] = useState(false);
     }
   };
 
-  const refreshProjectWebtoonCoverPool = async (liveImgs: string[] = []) => {
+  const refreshProjectWebtoonCoverPool = async (liveImgs: string[] = [], liveChapterNo?: number) => {
     const projTitle = resolveProjectDisplayTitle({
       title: '무제',
       selectedSeriesTitle,
       customTitleInput,
     });
     const scanned = await collectProjectConfirmedWebtoonImages(projTitle, TOTAL_CHAPTERS);
-    mergeAndSetCoverPool(scanned, liveImgs, currentChapter);
+    mergeAndSetCoverPool(scanned, liveImgs, liveChapterNo ?? storyboardChapter);
   };
 
   useEffect(() => {
@@ -1597,11 +1601,11 @@ const [driveConnected, setDriveConnected] = useState(false);
   }, [isHydrated, activeProjectId, selectedSeriesTitle, customTitleInput, activeStage, currentChapter]);
 
   const handleWebtoonCoverImages = (imgs: string[]) => {
-    void refreshProjectWebtoonCoverPool(imgs);
+    void refreshProjectWebtoonCoverPool(imgs, storyboardChapter);
   };
 
   const handleShortformCoverImages = (imgs: string[]) => {
-    void refreshProjectWebtoonCoverPool(imgs);
+    void refreshProjectWebtoonCoverPool(imgs, shortformChapter);
   };
 
   useEffect(() => {
@@ -1997,6 +2001,16 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
     setIsCustomTitleMode(norm.isCustomTitleMode);
     setIsSeriesTitleConfirmed(norm.isSeriesTitleConfirmed);
     setCurrentChapter(norm.currentChapter);
+    setStoryboardChapter(
+      typeof norm.storyboardChapter === 'number' && norm.storyboardChapter >= 1
+        ? norm.storyboardChapter
+        : norm.currentChapter
+    );
+    setShortformChapter(
+      typeof norm.shortformChapter === 'number' && norm.shortformChapter >= 1
+        ? norm.shortformChapter
+        : norm.currentChapter
+    );
     setChapterVersion(norm.chapterVersion);
     setNovelContent(norm.novelContent);
     setChapterArchive(norm.chapterArchive);
@@ -2055,6 +2069,8 @@ const hasConfirmedChapter1OrMore = Object.entries(chapterArchive).some(
       isCustomTitleMode,
       isSeriesTitleConfirmed,
       currentChapter,
+      storyboardChapter,
+      shortformChapter,
       chapterVersion,
       novelContent,
       chapterArchive,
@@ -3154,6 +3170,8 @@ const handleGenerateOutline = async (
 
     if (mode === 'RESTART_FROM_1') {
       setCurrentChapter(1);
+      setStoryboardChapter(1);
+      setShortformChapter(1);
       setChapterVersion(1);
       setNovelContent('');
       setChapterArchive({});
@@ -4843,7 +4861,7 @@ const handleGenerateNovel = async (
                   현재 프로젝트: 《{currentProjectTitle}》
                 </span>
                 <span className="text-[11px] bg-slate-800 text-slate-200 px-2 py-0.5 rounded font-semibold">
-                  제{currentChapter}장 / 총 {TOTAL_CHAPTERS}장
+                  제{activeStage === 'STORYBOARD' ? storyboardChapter : activeStage === 'VIDEO' ? shortformChapter : currentChapter}장 / 총 {TOTAL_CHAPTERS}장
                 </span>
                 {isSeriesTitleConfirmed && (
                   <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded">
@@ -6639,7 +6657,7 @@ const handleGenerateNovel = async (
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h2 className="font-bold text-blue-400 text-xs sm:text-base break-keep">
-                        2단계: 웹툰 스튜디오 (제{currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+                        2단계: 웹툰 스튜디오 (제{storyboardChapter}장 / 총 {TOTAL_CHAPTERS}장)
                       </h2>
                       {isSeriesTitleConfirmed && (
                         <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded max-w-full truncate">
@@ -6686,7 +6704,7 @@ const handleGenerateNovel = async (
             ) : (
               <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <h2 className="font-bold text-blue-400 text-sm">
-                  2단계: 웹툰 스튜디오 (제{currentChapter}장)
+                  2단계: 웹툰 스튜디오 (제{storyboardChapter}장)
                 </h2>
                 <span className="text-[11px] bg-slate-800 px-2 py-0.5 rounded text-slate-400">
                   {storyboards.length}컷
@@ -6697,7 +6715,8 @@ const handleGenerateNovel = async (
             <StoryboardPanel
               projectTitle={currentProjectTitle}
               globalTier={selectedTier}
-              initialChapterNumber={currentChapter}
+              initialChapterNumber={storyboardChapter}
+              onChapterChange={(ch) => setStoryboardChapter(Math.max(1, Math.min(TOTAL_CHAPTERS, ch)))}
               protagonistSetting={protagonist}
               stage1Characters={getActiveWorldAndCharContext().activePkg?.characters || []}
               onConfirmedImagesChange={handleWebtoonCoverImages}
@@ -6782,7 +6801,7 @@ const handleGenerateNovel = async (
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h2 className="font-bold text-amber-300 text-xs sm:text-base break-keep">
-                        3단계: 숏폼영상 스튜디오 ({currentChapter}장 / 총 {TOTAL_CHAPTERS}장)
+                        3단계: 숏폼영상 스튜디오 ({shortformChapter}장 / 총 {TOTAL_CHAPTERS}장)
                       </h2>
                       {isSeriesTitleConfirmed && (
                         <span className="text-[10px] bg-amber-950/80 text-amber-300 border border-amber-600/60 px-2 py-0.5 rounded max-w-full truncate">
@@ -6826,17 +6845,17 @@ const handleGenerateNovel = async (
             )}
             <ShortformStudioPanel
               projectTitle={currentProjectTitle}
-              chapterNumber={currentChapter}
+              chapterNumber={shortformChapter}
               onCoverImagesChange={handleShortformCoverImages}
               globalTier={selectedTier}
               balanceEns={ensBalance}
               driveConnected={driveConnected}
               layoutMode={viewLayout}
               isChairman={isChairman}
-              novelContent={chapterArchive[currentChapter]?.content?.trim() || novelContent.trim() || ''}
-              shortformPromptsEntry={shortformPromptsByChapter[currentChapter] || null}
+              novelContent={chapterArchive[shortformChapter]?.content?.trim() || (shortformChapter === currentChapter ? novelContent.trim() : '') || ''}
+              shortformPromptsEntry={shortformPromptsByChapter[shortformChapter] || null}
               allChaptersPromptsMap={shortformPromptsByChapter}
-              onChangeChapter={(ch) => handleSwitchChapter(ch)}
+              onChangeChapter={(ch) => setShortformChapter(Math.max(1, Math.min(TOTAL_CHAPTERS, ch)))}
               onSaveChapterPrompts={(ch, nextClips, confirmed) => {
                 setShortformPromptsByChapter((prev) => ({
                   ...prev,
@@ -6854,7 +6873,7 @@ const handleGenerateNovel = async (
               onNeedEnsCharge={(msg) => { setIsEnsChargeOpen(true); if (msg) { openFriendlyPopup(msg, selectedTier, undefined, '💎 엔스포인트 안내'); } }}
               onSaveToDrive={() =>
                 void handleSaveToGoogleDriveProjectFolder(
-                  `${currentProjectTitle} · 제${currentChapter}장 숏폼 프롬프트 저장`
+                  `${currentProjectTitle} · 제${shortformChapter}장 숏폼 프롬프트 저장`
                 )
               }
               onNotice={(msg) => setDriveNotice(msg)}
@@ -8115,7 +8134,7 @@ const handleGenerateNovel = async (
         studioContext={{
           activeStage,
           projectTitle: currentProjectTitle,
-          currentChapter,
+          currentChapter: activeStage === 'STORYBOARD' ? storyboardChapter : activeStage === 'VIDEO' ? shortformChapter : currentChapter,
           genre,
           selectedTier,
         }}
