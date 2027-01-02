@@ -181,6 +181,9 @@ function buildDeterministicCharSpec(
     ['파란눈', '벽안', 'blueeye', 'blueeyes'].some((k) => compact.includes(k)) ? 'blue eyes' : '',
     ['녹색눈', 'greeneye', 'greeneyes'].some((k) => compact.includes(k)) ? 'green eyes' : '',
     ['갈색머리', 'brownhair'].some((k) => compact.includes(k)) ? 'brown hair' : '',
+    ['적갈색', '붉은갈색', '와인색머리', 'auburn', 'reddishbrown', 'redhair'].some((k) => compact.includes(k)) ? 'auburn reddish-brown hair' : '',
+    ['갈색눈', 'browneye', 'browneyes'].some((k) => compact.includes(k)) ? 'brown eyes' : '',
+    ['헤이즐', 'hazel'].some((k) => compact.includes(k)) ? 'hazel eyes' : '',
   ].filter(Boolean);
   const originEn = [matchedOrigin?.en || '', ...traitHints].filter(Boolean).join(', ');
   const genderNoun = gender === 'FEMALE' ? 'woman' : gender === 'MALE' ? 'man' : 'person';
@@ -1130,7 +1133,7 @@ function getSlotCameraDirective(
 
   const singleFrameCue = isPhotoStyle
     ? 'Single continuous full-bleed 16:9 widescreen cinema frame filling the entire canvas edge-to-edge.'
-    : 'Single continuous full-bleed 16:9 widescreen illustrated digital artwork filling the entire canvas edge-to-edge.';
+    : 'Single continuous full-bleed 16:9 widescreen artwork filling the entire canvas edge-to-edge.';
 
   if (mentionsObjectOnly && (safeSlot === 1 || !hasCharacters)) {
     return `${singleFrameCue} CAMERA: Tight close-up detail shot focusing directly on the physical object, texture, and atmosphere described.`;
@@ -1753,6 +1756,12 @@ const BEAT_SCENE_LEXICON: Array<{ keys: string[]; en: string }> = [
   { keys: ['고개를 드는', '미소'], en: 'sudden tense facial reaction as a forced polite smile cracks under pressure' },
   { keys: ['복도'], en: 'long dimly lit corridor' },
   { keys: ['차 안', '자동차', '리무진', '차량'], en: 'interior of a dark luxury sedan' },
+  { keys: ['센서', '경고등', '적외선'], en: 'glowing red electronic security sensor device mounted on a dark metallic wall' },
+  { keys: ['경보장치', '경보기', '경보', '알람', '사이렌'], en: 'security alarm indicator light flashing crimson on a metal panel' },
+  { keys: ['시스템', '제어판', '패널', '버튼'], en: 'high-tech metallic control panel console with illuminated buttons and indicator LEDs' },
+  { keys: ['모니터', '화면', '디스플레이'], en: 'glowing surveillance monitor screen displaying alert graphics in a dark room' },
+  { keys: ['해독기', '자물쇠', '잠금장치', '도어락'], en: 'precision electronic door lock and keypad hardware close-up' },
+  { keys: ['회로', '배선', '전선'], en: 'exposed dark electronic circuit wires and metallic housing close-up' },
 ];
 
 function translateKoreanSceneFallback(koText: string): string {
@@ -1806,7 +1815,8 @@ async function compileEnglishVisualPromptWithGroq(
     hasCharacters,
   );
   const safeAction = input.actionDesc.includes('현장 행동') ? '' : input.actionDesc;
-  const sceneEnFallback = translateKoreanSceneFallback(`${input.beatText} ${safeAction}`);
+  const beatOnlyEnFallback = translateKoreanSceneFallback(input.beatText || '');
+  const sceneEnFallback = beatOnlyEnFallback || (hasCharacters ? translateKoreanSceneFallback(safeAction) : '');
   const rosterEnFallback = translateCharacterRosterToEnglish(input.characterRoster || '');
   const combined = `${input.beatText} ${input.dialogue || ''} ${safeAction} ${input.expressionDesc} ${input.cameraAngle} ${input.rawPrompt}`;
   if (!groqKey || !/[가-힣]/.test(combined) || !budget.canConsume(1)) {
@@ -1835,10 +1845,12 @@ async function compileEnglishVisualPromptWithGroq(
 
   const usr = [
     `VISUAL STYLE MODE (HIGHEST PRIORITY - MANDATORY): ${sp ? `${sp.anchor} | REQUIRED TEXTURE/LINE/COLOR: ${sp.tokens} | LIGHTING: ${sp.lighting} | ${sp.antiDrift}` : (input.styleAnchor || 'Polished modern Korean webtoon digital illustration')}`,
-    `Chapter Context: ${input.sceneContext || 'Dramatic narrative scene'}`,
+    hasCharacters && input.sceneContext ? `Scene Setting Hint: ${String(input.sceneContext).slice(0, 320)}` : '',
     `Cut #${input.cutIndex}, Beat ${input.slotIndex + 1}/3, Regeneration Variation #${input.variationIndex}`,
     slotCameraRule,
-    `6-Axis Direction -> Dialogue: ${input.dialogue || '-'} | Action: ${safeAction || '-'} | Expression: ${input.expressionDesc || '-'} | Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`,
+    hasCharacters
+      ? `Secondary Mood Hints (NEVER override EXACT KOREAN BEAT): Expression: ${input.expressionDesc || '-'} | Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`
+      : `Object/Setting Mood -> Camera: ${input.cameraAngle || '-'} | SFX: ${input.sfx || '-'} | BGM Mood: ${input.bgmMood || '-'}`,
     sceneEnFallback ? `MANDATORY SCENE ELEMENTS (DO NOT IGNORE): ${sceneEnFallback}` : '',
     input.actorPropBinding.bindingDirective
       ? `MANDATORY ACTOR-PROP BINDING: ${input.actorPropBinding.bindingDirective}`
@@ -1971,11 +1983,30 @@ async function generateImageWithCloudflareSchnell(
   if (!ai) {
     throw new Error('Cloudflare Workers AI 바인딩(env.AI)이 연결되지 않았습니다. wrangler.jsonc의 ai 바인딩을 확인해 주세요.');
   }
-  budget.consume('cf_ai_flux_1_schnell');
   const route = IMAGE_MODEL_ROUTES.FLASH;
-  const raw = (await ai.run(route.model, {
-    prompt: prompt.slice(0, 2000),
-  })) as { image?: string } | Uint8Array | ArrayBuffer;
+  const safeSteps = Math.max(4, Math.min(8, Math.floor(options.numSteps ?? 4)));
+  const safeSeed =
+    typeof options.seed === 'number' && Number.isFinite(options.seed) && options.seed > 0
+      ? Math.floor(options.seed)
+      : undefined;
+  const clippedPrompt = prompt.slice(0, 1400);
+  const inputs: Record<string, unknown> = {
+    prompt: clippedPrompt,
+    steps: safeSteps,
+    ...(safeSeed ? { seed: safeSeed } : {}),
+  };
+  let raw: { image?: string } | Uint8Array | ArrayBuffer;
+  budget.consume('cf_ai_flux_1_schnell');
+  try {
+    raw = (await ai.run(route.model, inputs)) as { image?: string } | Uint8Array | ArrayBuffer;
+  } catch (firstErr) {
+    if (!safeSeed || !budget.canConsume(1)) throw firstErr;
+    budget.consume('cf_ai_flux_1_schnell_retry_noseed');
+    raw = (await ai.run(route.model, {
+      prompt: clippedPrompt,
+      steps: safeSteps,
+    })) as { image?: string } | Uint8Array | ArrayBuffer;
+  }
 
   let b64 = '';
   if (raw && typeof raw === 'object' && 'image' in raw && typeof raw.image === 'string') {
@@ -2331,10 +2362,58 @@ async function generateCutImageWithBfl(
       : undefined;
 
   if (isCfFlash) {
-    const ultraShortStyle = profile.id === 'art_oil'
-      ? 'Masterpiece oil painting, heavy visible impasto paint texture, rich oil brushstrokes on canvas.'
-      : `${profile.anchor}, ${profile.tokens.slice(0, 120)}.`;
-    const cfPriorityPrompt = `${ultraShortStyle} ${strippedCore}`.replace(/\s+/g, ' ').slice(0, 1980);
+    const CF_HIGH_WEIGHT_STYLE_MAP: Record<string, { lead: string; tail: string }> = {
+      webtoon_kr: { lead: 'Modern Korean 2D webtoon manhwa digital illustration, crisp tapered black ink lineart, clean cel shading, glossy highlights.', tail: 'Strictly 2D Korean webtoon drawing, flat cel colors, not photo, not 3D.' },
+      webtoon_noir: { lead: 'Stark 2D Korean noir ink webtoon illustration, heavy solid black shadow blocks, sharp crosshatching, high-contrast ink art.', tail: 'Strictly 2D inked noir manhwa art, not photo.' },
+      manga_shonen: { lead: 'Dynamic 2D Japanese shonen manga illustration, bold G-pen ink lines, screentone halftones, kinetic speed lines.', tail: 'Strictly 2D shonen manga ink art, not photo.' },
+      manga_shojo: { lead: 'Delicate 2D shojo romance manga illustration, ultra-fine ink lineart, shimmering pastel highlights, luminous dreamy eyes.', tail: 'Strictly 2D shojo manga drawing, airy pastel tones, not photo.' },
+      comic_graphic: { lead: 'Heavy-inked Western graphic novel comic art, thick brush-ink outlines, vintage halftone dots, matte printed color plates.', tail: 'Strictly 2D printed graphic novel artwork, not photo.' },
+      chibi_sd: { lead: 'Cute super-deformed 2D chibi cartoon illustration, 2-head-tall proportions, oversized sparkling eyes, bright candy flat colors.', tail: 'Strictly cute 2D chibi proportions, not realistic, not photo.' },
+      anime_cinema: { lead: 'Theatrical Japanese 2D anime feature film keyframe, cel-shaded characters, lush painted sky and glowing atmospheric bloom.', tail: 'Strictly 2D theatrical anime art, not live-action photo.' },
+      anime_retro: { lead: '1990s hand-painted vintage cel animation anime frame, sharp classic lineart, muted analog NTSC palette, painted gouache backdrop.', tail: 'Strictly 1990s 2D cel anime, not 3D, not photo.' },
+      anime_dark: { lead: 'Gothic dark fantasy 2D anime illustration, razor-sharp angular linework, deep obsidian shadows, glowing ember accents.', tail: 'Strictly 2D dark fantasy anime art, not photo.' },
+      anime_slice: { lead: 'Bright healing 2D slice-of-life anime illustration, gentle clean lineart, translucent sunlit pastel colors, breezy atmosphere.', tail: 'Strictly bright 2D anime illustration, not dark noir, not photo.' },
+      anime_scifi: { lead: 'Futuristic 2D sci-fi mecha anime illustration, sharp panel line detail, electric cyan rim reflections, sleek cel shading.', tail: 'Strictly 2D sci-fi anime artwork, not photo.' },
+      anime_ghibli_like: { lead: 'Hand-painted pastoral 2D anime film frame, lush gouache brushwork, soft organic lines, warm nostalgic daylight.', tail: 'Strictly hand-painted gouache 2D anime, not 3D, not photo.' },
+      cinema_35mm: { lead: 'Authentic 35mm live-action feature film still photograph, organic Kodak film grain, natural skin texture, shallow cinema bokeh.', tail: 'Strictly photorealistic live-action 35mm movie still, not drawing.' },
+      cinema_thriller: { lead: 'Cold live-action psychological thriller film still photograph, desaturated teal-slate shadows, gritty realistic facial tension.', tail: 'Strictly photorealistic live-action thriller cinema, not illustration.' },
+      cinema_documentary: { lead: 'Raw unstaged photojournalistic documentary photograph, candid handheld framing, natural available ambient light, unretouched realism.', tail: 'Strictly candid real-world photograph, not illustration.' },
+      cinema_neon: { lead: 'Atmospheric night live-action cinema photograph, wet rain-slick asphalt mirroring vibrant cyan and magenta neon signs.', tail: 'Strictly photorealistic night photograph, not illustration.' },
+      cinema_period: { lead: 'Lavish live-action historical period drama film still photograph, woven authentic costumes, warm flickering candlelight chiaroscuro.', tail: 'Strictly photorealistic live-action historical film still, not drawing.' },
+      cinema_hdr: { lead: 'Ultra-crisp IMAX live-action blockbuster VFX film still photograph, sweeping epic scale, sharp micro-textures, balanced HDR light.', tail: 'Strictly photorealistic blockbuster cinema still, not cartoon.' },
+      art_watercolor: { lead: 'Traditional hand-painted WATERCOLOR painting on textured cold-press cotton paper, translucent wet-on-wet pigment washes, soft bleeding blooms, visible paper grain.', tail: 'Strictly wet watercolor painting on textured paper, NOT photography, NOT digital cel shading, NOT 3D.' },
+      art_oil: { lead: 'Traditional museum-grade OIL PAINTING on stretched linen canvas, thick sculpted impasto palette-knife brushstrokes, visible raised oil paint ridges, rich layered Rembrandt chiaroscuro pigments.', tail: 'Render unmistakably as a hand-painted canvas oil painting with thick visible brushstrokes and impasto texture, NOT photography, NOT webtoon, NOT digital art, NOT 3D.' },
+      art_ink: { lead: 'Traditional East Asian monochrome sumi-e ink wash painting on fibrous hanji rice paper, expressive calligraphy brush strokes, organic ink bleed, vast poetic negative space.', tail: 'Strictly monochrome sumi-e ink painting on rice paper, NOT full-color digital art, NOT photography.' },
+      art_concept: { lead: 'AAA film matte-painting digital concept art, sweeping atmospheric perspective, painterly textured brushwork, grand environmental scale.', tail: 'Strictly painterly concept art matte painting, visible brushstrokes, not raw photograph.' },
+      art_pastel: { lead: 'Cozy hand-drawn CHALK SOFT PASTEL illustration on toothy toned paper, powdery dry-brush grain, gentle rounded matte color blocks.', tail: 'Strictly powdery chalk soft pastel artwork, NOT photography, NOT glossy digital art.' },
+      genre_cyberpunk: { lead: 'Stylized futuristic cyberpunk neon digital illustration, towering holographic megacity, cybernetic techwear, vivid magenta and cyan glow.', tail: 'Strictly stylized cyberpunk neon digital painting.' },
+      genre_postapoc: { lead: 'Gritty ruined post-apocalyptic survival concept painting, crumbling overgrown concrete towers, thick amber dust haze, weathered gear.', tail: 'Strictly desolate painterly post-apocalyptic illustration.' },
+      genre_occult: { lead: 'Eerie supernatural occult mystery dark illustration, swirling ghostly fog, uncanny pale glow, haunting gothic shadows.', tail: 'Strictly haunting supernatural dark illustration.' },
+      genre_wuxia: { lead: 'Epic Eastern wuxia martial fantasy painting, flowing silk robes, sweeping sword qi trails, misty karst ink mountains.', tail: 'Strictly flowing Eastern wuxia fantasy painting, not photo.' },
+      genre_3d_clay: { lead: 'Stylized 3D animated CGI clay render, charming sculpted rounded miniature geometry, matte subsurface scattering materials, studio global illumination.', tail: 'Strictly stylized sculpted 3D CGI render, NOT flat 2D drawing, NOT raw photo.' },
+    };
+    const isTraditionalArt = ['art_oil', 'art_watercolor', 'art_ink', 'art_pastel'].includes(profile.id);
+    const conflictRegex = isPhotoStyle
+      ? /\b(cartoon|anime|webtoon|manhwa|cel[\s-]?shading|oil\s+painting|watercolor|sumi-e|impasto|2D\s+illustration)\b/gi
+      : isTraditionalArt
+        ? /\b(photorealistic|photojournalistic|photograph(?:y)?|live[\s-]?action|35mm(?:\s+film)?|DSLR|kodak|film\s+grain|camera\s+lens(?:es)?|digital\s+artwork|digital\s+illustration|illustrated\s+digital|webtoon|manhwa|anime|cel[\s-]?shading|comic\s+panel|3D\s+CGI)\b/gi
+        : /\b(photorealistic|photojournalistic|photograph(?:y)?|live[\s-]?action|35mm(?:\s+film)?|DSLR|kodak|film\s+grain|camera\s+lens(?:es)?)\b/gi;
+    const cleanCore = strippedCore
+      .replace(/art\s*style\s*:\s*[^,;)\]]+/gi, ' ')
+      .replace(conflictRegex, ' ')
+      .replace(/,\s*,+/g, ', ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const stylePack = CF_HIGH_WEIGHT_STYLE_MAP[profile.id] || { lead: `${profile.anchor}. ${profile.tokens}.`, tail: `${profile.antiDrift}.` };
+    const cfRegenCue = options.forceFreshStaging
+      ? 'FRESH NEW COMPOSITION: completely different camera angle, framing distance, and spatial staging.'
+      : '';
+    const maxCoreLen = Math.max(240, 1340 - stylePack.lead.length - stylePack.tail.length - cfRegenCue.length - 12);
+    const cfPriorityPrompt = [stylePack.lead, cfRegenCue, cleanCore.slice(0, maxCoreLen), stylePack.tail]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     return await generateImageWithCloudflareSchnell(cfPriorityPrompt, budget, {
       seed: safeSeed,
       numSteps: options.isCharacterSheet ? 6 : 4,
@@ -2540,6 +2619,9 @@ async function computeImageContentHash(
   imageUrl: string,
   budget: SubrequestBudget,
 ): Promise<string> {
+  if (imageUrl.startsWith('data:')) {
+    return await sha256Hex(imageUrl.slice(0, 65536));
+  }
   if (budget.canConsume(1)) {
     try {
       budget.consume('image_content_hash');
@@ -3144,11 +3226,27 @@ export async function POST(req: NextRequest) {
 
       const styleProfile = getStyleProfile(body.imageStyleId);
 
+      const beatLower = beatText.toLowerCase();
+      const femaleCueWords = ['소피아', '그녀', '여인', '여자', '여성', '아내', '딸', '어머니', '엄마', '소녀', '숙녀', '미녀', '누나', '언니', '여동생'];
+      const maleCueWords = ['줄리앙', '그가', '그는', '그의', '남자', '남성', '남편', '아버지', '아빠', '아들', '소년', '형사', '회장', '실장', '팀장', '부장', '마동식', '동식'];
+      const pluralSpyWords = ['두 스파이', '둘이', '함께', '서로', '마주'];
+      const objectOnlyWords = ['시스템', '센서', '경보장치', '경보기', '경보', '알람', '사이렌', '붉은 빛', '불빛', '경고등', '모니터', '화면', '해독기', '자물쇠', '잠금장치', '잠금', '버튼', '패널', '제어판', '음성 암호', '회로', '배선', '도어락', '구두', '신발', '하수구', '빗물', '물웅덩이', '보도블록'];
+      const hasFemaleInBeat = femaleCueWords.some((k) => beatLower.includes(k)) || /\b(sophia|sofia|woman|female|lady|she|her)\b/i.test(beatLower);
+      const hasMaleInBeat = maleCueWords.some((k) => beatLower.includes(k)) || /\b(julian|julien|man|male|he|his)\b/i.test(beatLower);
+      const hasPluralInBeat = pluralSpyWords.some((k) => beatLower.includes(k));
+      const isObjectBeat = !hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat && objectOnlyWords.some((k) => beatLower.includes(k));
+      const effectiveDnaEnForBeat = isObjectBeat ? '' : explicitDnaEn.replace(/,?\s*art\s*style\s*:\s*[^,;)\]]+/gi, '').trim();
+      const effectiveRosterForBeat = isObjectBeat ? '' : characterRoster;
+      const effectiveActionForBeat = isObjectBeat ? '' : actionDesc;
+      const effectiveDialogueForBeat = isObjectBeat ? '' : dialogueText;
+      const effectiveSceneContext = isObjectBeat ? '' : sceneContext;
+      const effectiveRefB64 = isObjectBeat ? '' : referenceImageBase64;
+
       // 1) 화자/행위자-소품 주체 바인딩 구조화
       const actorPropBinding = extractActorPropBindings(
         beatText,
-        actionDesc,
-        characterRoster,
+        effectiveActionForBeat,
+        effectiveRosterForBeat,
       );
 
       // 2) 영문 연출 프롬프트 컴파일 (화풍·6대연출안·오프라인 한영 백업 포함)
@@ -3156,38 +3254,30 @@ export async function POST(req: NextRequest) {
         {
           rawPrompt,
           beatText,
-          dialogue: dialogueText,
-          actionDesc,
+          dialogue: effectiveDialogueForBeat,
+          actionDesc: effectiveActionForBeat,
           expressionDesc,
           cameraAngle,
           sfx: sfxText,
           bgmMood: bgmMoodText,
           styleAnchor: styleProfile.anchor,
           styleProfile,
-          sceneContext,
+          sceneContext: effectiveSceneContext,
           cutIndex,
           slotIndex,
           variationIndex,
-          characterRoster,
+          characterRoster: effectiveRosterForBeat,
           actorPropBinding,
         },
         budget,
       );
 
-      const englishRoster = explicitDnaEn
-        ? stripKoreanAndClean(explicitDnaEn)
-        : !/[가-힣]/.test(characterRoster) && characterRoster.trim()
-          ? stripKoreanAndClean(characterRoster)
-          : translateCharacterRosterToEnglish(characterRoster);
-      const beatLower = beatText.toLowerCase();
-      const femaleCueWords = ['소피아', '그녀', '여인', '여자', '여성', '아내', '딸', '어머니', '엄마', '소녀', '숙녀', '미녀', '누나', '언니', '여동생', 'sophia', 'sofia', 'woman', 'female'];
-      const maleCueWords = ['줄리앙', '그가', '그는', '그의', '남자', '남성', '남편', '아버지', '아빠', '아들', '소년', '형사', '회장', '실장', '팀장', '부장', '마동식', '동식', 'julian', 'man', 'male'];
-      const pluralSpyWords = ['두 스파이', '둘이', '함께', '서로', '마주'];
-      const objectOnlyWords = ['시스템', '센서', '경보', '붉은 빛', '불빛', '모니터', '화면', '해독기', '자물쇠', '잠금장치', '음성 암호'];
-      const hasFemaleInBeat = femaleCueWords.some((k) => beatLower.includes(k));
-      const hasMaleInBeat = maleCueWords.some((k) => beatLower.includes(k));
-      const hasPluralInBeat = pluralSpyWords.some((k) => beatLower.includes(k));
-      const isObjectBeat = !hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat && objectOnlyWords.some((k) => beatLower.includes(k));
+      const englishRoster = effectiveDnaEnForBeat
+        ? stripKoreanAndClean(effectiveDnaEnForBeat)
+        : !/[가-힣]/.test(effectiveRosterForBeat) && effectiveRosterForBeat.trim()
+          ? stripKoreanAndClean(effectiveRosterForBeat)
+          : translateCharacterRosterToEnglish(effectiveRosterForBeat);
+      // (성별 및 오브젝트 단독 비트 판별은 Groq 컴파일 이전 단계에서 단어 경계 정규식으로 사전 처리 완료)
       const beatCastLock = isObjectBeat
         ? 'STILL-LIFE OBJECT ONLY: extreme macro close-up of the mechanical device, glowing crimson sensor light, screen, or control panel with zero people.'
         : hasFemaleInBeat && !hasMaleInBeat && !hasPluralInBeat
@@ -3208,13 +3298,11 @@ export async function POST(req: NextRequest) {
         : '';
       const candidCue = englishRoster ? 'Candid mid-action narrative moment, natural off-guard body language, never posing for a portrait. ' : '';
       const deterministicActorTokens = isObjectBeat
-        ? 'MACRO HARDWARE DETAIL: red glowing security alarm sensor light, metallic electronic device surface, circuit wires, zero human presence.'
-        : explicitDnaEn
-          ? `[IDENTITY CORE: ${stripKoreanAndClean(explicitDnaEn)}]`
+        ? 'STILL-LIFE MACRO OBJECT DETAIL: uninhabited scene focusing strictly on the exact physical object, environment surface, texture, and lighting described in the beat, zero human presence.'
+        : effectiveDnaEnForBeat
+          ? `[IDENTITY CORE: ${stripKoreanAndClean(effectiveDnaEnForBeat)}]`
           : rosterAnchor;
-      const lockedPrompt = isObjectBeat
-        ? `${beatCastLock} ${deterministicActorTokens} ${actionLeadPrompt}`
-        : `${deterministicActorTokens} ${beatCastLock} ${actionLeadPrompt}`;
+      const lockedPrompt = `${beatCastLock} ${deterministicActorTokens} ${actionLeadPrompt}`;
 
       // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
       let activeSeed = computeDecoupledSeed({
@@ -3235,7 +3323,7 @@ export async function POST(req: NextRequest) {
         budget,
         {
           imageStyleId: body.imageStyleId,
-          referenceImageBase64,
+          referenceImageBase64: effectiveRefB64,
           seed: activeSeed,
           forceFreshStaging,
           isCharacterSheet: false,
@@ -3267,7 +3355,7 @@ export async function POST(req: NextRequest) {
           budget,
           {
             imageStyleId: body.imageStyleId,
-            referenceImageBase64,
+            referenceImageBase64: effectiveRefB64,
             seed: activeSeed,
             forceFreshStaging: true,
             req,
