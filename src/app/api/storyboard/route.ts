@@ -3788,7 +3788,7 @@ export async function POST(req: NextRequest) {
       const availableCharacters = Array.isArray(bodyObj.availableCharacterNames)
         ? bodyObj.availableCharacterNames
             .map((item) => {
-              const o = item && typeof item === 'object' ? (item as Record<string, unknown>) : { name: item };
+              const o: Record<string, unknown> = item && typeof item === 'object' ? (item as Record<string, unknown>) : { name: item };
               return {
                 name: String(o.name ?? '').trim(),
                 role: String(o.role ?? '').trim(),
