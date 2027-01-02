@@ -12,6 +12,9 @@ import {
   IMAGE_STYLE_OPTIONS,
   type ImageResolution,
   type StoryboardCut,
+  type SlotSceneType,
+  type SlotShotSize,
+  type SlotVisualSpec,
   type StoryboardScenario,
   type SubtitleStyle,
   type Tier,
@@ -1543,6 +1546,193 @@ function computeDecoupledSeed(input: {
   return Math.max(1, Math.floor(mixed));
 }
 
+const VALID_SLOT_SCENE_TYPES: ReadonlyArray<SlotSceneType> = ['SOLO', 'TWO_SHOT', 'GROUP', 'OBJECT', 'ENVIRONMENT'];
+const VALID_SLOT_SHOT_SIZES: ReadonlyArray<SlotShotSize> = ['EXTREME_WIDE', 'WIDE', 'MEDIUM', 'CLOSE_UP', 'MACRO'];
+
+function normalizeSlotVisualSpec(raw: unknown): SlotVisualSpec | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const settingEn = sanitizeVisualPromptTokens(String(obj.settingEn ?? ''));
+  const actionEn = sanitizeVisualPromptTokens(String(obj.actionEn ?? ''));
+  if (!settingEn && !actionEn) return null;
+  const rawScene = String(obj.sceneType ?? '').trim().toUpperCase() as SlotSceneType;
+  const rawShot = String(obj.shotSize ?? '').trim().toUpperCase() as SlotShotSize;
+  const namesRaw = Array.isArray(obj.activeCharacterNames) ? obj.activeCharacterNames : [];
+  const activeCharacterNames = namesRaw
+    .map((n) => String(n ?? '').trim())
+    .filter((n) => n.length > 0)
+    .slice(0, 4);
+  const sceneType: SlotSceneType = VALID_SLOT_SCENE_TYPES.includes(rawScene)
+    ? rawScene
+    : activeCharacterNames.length === 0
+      ? 'OBJECT'
+      : activeCharacterNames.length === 1
+        ? 'SOLO'
+        : activeCharacterNames.length === 2
+          ? 'TWO_SHOT'
+          : 'GROUP';
+  const shotSize: SlotShotSize = VALID_SLOT_SHOT_SIZES.includes(rawShot)
+    ? rawShot
+    : sceneType === 'OBJECT'
+      ? 'MACRO'
+      : 'WIDE';
+  const cameraAngleEn = sanitizeVisualPromptTokens(String(obj.cameraAngleEn ?? 'three-quarter dynamic angle')) || 'three-quarter dynamic angle';
+  const fxEn = sanitizeVisualPromptTokens(String(obj.fxEn ?? ''));
+  const propOwnerEn = sanitizeVisualPromptTokens(String(obj.propOwnerEn ?? ''));
+  return {
+    sceneType,
+    shotSize,
+    cameraAngleEn,
+    activeCharacterNames: sceneType === 'OBJECT' || sceneType === 'ENVIRONMENT' ? [] : activeCharacterNames,
+    settingEn: settingEn || 'rich atmospheric interior environment',
+    actionEn: actionEn || 'tense narrative moment',
+    ...(fxEn ? { fxEn } : {}),
+    ...(propOwnerEn ? { propOwnerEn } : {}),
+  };
+}
+
+function hydrateScenarioSlotSpecs(
+  parsedScenarios: Array<{ cuts?: Array<{ slotSpecs?: unknown }> }>,
+  scenarios: StoryboardScenario[],
+): StoryboardScenario[] {
+  return scenarios.map((sc, sIdx) => {
+    const rawCuts = Array.isArray(parsedScenarios[sIdx]?.cuts) ? parsedScenarios[sIdx].cuts! : [];
+    return {
+      ...sc,
+      cuts: sc.cuts.map((cut, cIdx) => {
+        const rawSpecs = Array.isArray(rawCuts[cIdx]?.slotSpecs) ? (rawCuts[cIdx].slotSpecs as unknown[]) : [];
+        const normalizedSpecs = [0, 1, 2].map((idx) => normalizeSlotVisualSpec(rawSpecs[idx]));
+        return normalizedSpecs.some(Boolean) ? { ...cut, slotSpecs: normalizedSpecs } : cut;
+      }),
+    };
+  });
+}
+
+function buildPromptFromSlotSpec(
+  spec: SlotVisualSpec,
+  compactIdentityRaw: string,
+  variationIndex: number,
+  isPhotoStyle: boolean,
+): string {
+  const isUninhabited = spec.sceneType === 'OBJECT' || spec.sceneType === 'ENVIRONMENT';
+  const shotCue =
+    spec.shotSize === 'EXTREME_WIDE'
+      ? 'EXTREME WIDE ESTABLISHING SHOT showing vast full environment, tiny full-body figures if present, rich depth and atmosphere.'
+      : spec.shotSize === 'WIDE'
+        ? 'WIDE FULL-SCENE SHOT showing complete environment background, full bodies or waist-up posture, hands, action/magic effects, and spatial distance — NOT a portrait headshot, NOT a bust.'
+        : spec.shotSize === 'MEDIUM'
+          ? 'MEDIUM WAIST-UP ACTION SHOT showing body language, hands, active props/effects, and full surrounding setting — NOT a face portrait.'
+          : spec.shotSize === 'MACRO'
+            ? 'STILL-LIFE MACRO DETAIL SHOT focusing strictly on physical objects, surface textures, lighting, and atmosphere.'
+            : 'DRAMATIC CLOSE-UP SHOT capturing intense gesture or emotion framed cleanly inside rich atmospheric surroundings.';
+  const castCue = isUninhabited
+    ? 'UNINHABITED SCENE: zero people, zero faces, zero human silhouettes.'
+    : spec.sceneType === 'SOLO'
+      ? 'SUBJECT COUNT: exactly 1 single character in frame.'
+      : spec.sceneType === 'TWO_SHOT'
+        ? 'SUBJECT COUNT: exactly 2 distinct contrasting characters interacting clearly inside the scene.'
+        : 'SUBJECT COUNT: group scene with distinct characters staged clearly across the environment.';
+  const regenCue =
+    variationIndex > 0
+      ? REGEN_VARIATION_DIRECTIVES[(variationIndex - 1) % REGEN_VARIATION_DIRECTIVES.length]
+      : '';
+  const cleanId = isUninhabited
+    ? ''
+    : stripKoreanAndClean(compactIdentityRaw.replace(/,?\s*art\s*style\s*:\s*[^,;)\]]+/gi, '')).slice(0, 260);
+  const mediaSuffix = isPhotoStyle ? 'Natural cinema staging.' : 'Dynamic storytelling composition filling the full 16:9 frame edge-to-edge.';
+  return [
+    shotCue,
+    castCue,
+    regenCue,
+    `CAMERA ANGLE: ${spec.cameraAngleEn}.`,
+    `SETTING: ${spec.settingEn}.`,
+    `ACTION: ${spec.actionEn}.`,
+    spec.fxEn ? `ATMOSPHERE & FX: ${spec.fxEn}.` : '',
+    spec.propOwnerEn ? `PROP OWNERSHIP: ${spec.propOwnerEn}.` : '',
+    cleanId ? `CHARACTER APPEARANCE: ${cleanId}.` : '',
+    mediaSuffix,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+async function compileSlotSpecFromKoreanBeatWithGroq(
+  input: {
+    beatText: string;
+    styleProfile: StyleProfile;
+    availableCharacters: Array<{ name: string; role: string; genderAge: string }>;
+    cutIndex: number;
+    slotIndex: number;
+    variationIndex: number;
+  },
+  budget: SubrequestBudget,
+): Promise<SlotVisualSpec | null> {
+  const groqKey = getGroqApiKey();
+  if (!groqKey || !input.beatText.trim() || !budget.canConsume(1)) return null;
+  const charHint =
+    input.availableCharacters.length > 0
+      ? input.availableCharacters.map((c) => `${c.name}(${c.role || '-'}, ${c.genderAge || '-'})`).join(', ')
+      : 'none';
+  const preferredShot =
+    input.slotIndex === 0 ? 'WIDE' : input.slotIndex === 1 ? 'MEDIUM' : 'WIDE';
+  const sys = [
+    'You convert ONE Korean webtoon subtitle beat into a strict English visual scene graph JSON.',
+    'Output ONLY a valid JSON object with keys: sceneType (SOLO|TWO_SHOT|GROUP|OBJECT|ENVIRONMENT), shotSize (EXTREME_WIDE|WIDE|MEDIUM|CLOSE_UP|MACRO), cameraAngleEn, activeCharacterNames (array of exact names from the roster, empty [] if OBJECT/ENVIRONMENT), settingEn, actionEn, fxEn, propOwnerEn.',
+    'CRITICAL RULES:',
+    '1. Depict ONLY what is explicitly written in the Korean beat. Zero invented fights or extra characters.',
+    '2. If the beat describes an object, alarm, sensor, machine, door, weather, or empty place with no people acting, set sceneType to OBJECT or ENVIRONMENT and activeCharacterNames to [].',
+    '3. If the beat mentions two people, a rival, a villain, standoff, or interaction (e.g. 두 사람, 서로, 대치, 반격, 마주), set sceneType to TWO_SHOT.',
+    '4. NEVER default to a face close-up or portrait bust! Use WIDE or MEDIUM showing full environment, posture, hands, and effects (use MACRO only for OBJECT).',
+    '5. Zero Korean characters in settingEn, actionEn, cameraAngleEn, fxEn, propOwnerEn. PG-13 safe wording only (no gore/blood/stabbing).',
+  ].join(' ');
+  const usr = [
+    `Beat (Korean): ${input.beatText}`,
+    `Cut #${input.cutIndex}, Slot ${input.slotIndex + 1}/3 (preferred shotSize: ${preferredShot}), Variation: ${input.variationIndex}`,
+    `Registered Characters: ${charHint}`,
+    `Style Medium: ${input.styleProfile.isPhoto ? 'live-action cinema' : input.styleProfile.anchor}`,
+  ].join(' | ');
+  const models = ['llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
+  for (const model of models) {
+    if (!budget.canConsume(1)) break;
+    try {
+      budget.consume(`groq_slotspec_${model}`);
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          model,
+          temperature: input.variationIndex > 0 ? 0.55 : 0.15,
+          max_tokens: 340,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: usr },
+          ],
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json().catch(() => null)) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      } | null;
+      const contentRaw = String(data?.choices?.[0]?.message?.content || '');
+      const thinkEnd = contentRaw.indexOf('</think>');
+      const cleaned = (thinkEnd >= 0 ? contentRaw.slice(thinkEnd + 8) : contentRaw)
+        .replace(/```json/gi, '')
+        .replace(/```/g, '')
+        .trim();
+      const spec = normalizeSlotVisualSpec(JSON.parse(cleaned));
+      if (spec) return spec;
+    } catch {
+      // try next model
+    }
+  }
+  return null;
+}
+
 function buildFallbackScenarios(
   chapterTitle: string,
   chapterContent: string,
@@ -1640,6 +1830,7 @@ async function generateScenariosWithGemini(
     '- 3/3 슬롯: 반전·위협·다음 컷으로 이끄는 여운 (32~60자). "...갑자기/그때" 상투어 금지.',
     '- visualPrompt는 영문으로, 해당 컷에 실제 등장하는 인물 수(1명 단독, 2명 대면, 또는 사물 클로즈업)와 행위자·소품 소유권(누가 무엇을 들고 있는지), 배경·행동을 구체적으로 적으세요.',
     '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요.',
+    '- 각 컷마다 반드시 slotSpecs 배열(정확히 3개, subtitles 3줄과 1:1 대응)을 함께 출력하세요. 유저에게 보이는 모든 한국어 필드는 한국어로 유지하고, slotSpecs 내부만 영문 그림 설계표로 작성하세요: {"sceneType":"SOLO|TWO_SHOT|GROUP|OBJECT|ENVIRONMENT","shotSize":"EXTREME_WIDE|WIDE|MEDIUM|CLOSE_UP|MACRO","cameraAngleEn":"...","activeCharacterNames":["정확한한글이름"],"settingEn":"배경공간영문","actionEn":"인물행동포즈영문","fxEn":"효과빛분위기영문","propOwnerEn":"소품소유자영문"}. 기본은 WIDE/MEDIUM으로 배경·몸·손·마법을 모두 보여주고(얼굴 증명사진 금지), 사물/환경 단독 컷은 OBJECT/ENVIRONMENT + activeCharacterNames: []로 지정하세요.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 순수 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
   ].join('\n');
@@ -1779,7 +1970,7 @@ async function generateScenariosWithGemini(
         cuts,
       };
     });
-    return { scenarios, source: 'gemini', modelUsed };
+    return { scenarios: hydrateScenarioSlotSpecs(parsed.scenarios, scenarios), source: 'gemini', modelUsed };
   } catch {
     return {
       scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
@@ -1821,6 +2012,7 @@ async function generateScenariosWithGroq(
     '- 3/3 슬롯: 반전·새 위협·다음 컷 훅 (32~60자). "...갑자기/그때" 상투어 금지.',
     '- visualPrompt는 영문으로, 해당 컷에 필요한 인물 수(단독 샷, 2인 대치, 또는 사물 인서트)와 행위자·소품 소유권(누가 무엇을 들고 있는지), 배경·행동을 적으세요.',
     '- 연속 컷의 cameraAngle은 순수 한국어(와이드 샷, 익스트림 클로즈업, 오버더숄더 샷, 로우앵글 샷, 사물 인서트 샷, 백샷)로 매 컷 다르게 교차하세요. 영문 금지.',
+    '- 각 컷마다 반드시 slotSpecs 배열(정확히 3개, subtitles 3줄과 1:1 대응)을 함께 출력하세요. 유저에게 보이는 모든 한국어 필드는 한국어로 유지하고, slotSpecs 내부만 영문 그림 설계표로 작성하세요: {"sceneType":"SOLO|TWO_SHOT|GROUP|OBJECT|ENVIRONMENT","shotSize":"EXTREME_WIDE|WIDE|MEDIUM|CLOSE_UP|MACRO","cameraAngleEn":"...","activeCharacterNames":["정확한한글이름"],"settingEn":"배경공간영문","actionEn":"인물행동포즈영문","fxEn":"효과빛분위기영문","propOwnerEn":"소품소유자영문"}. 기본은 WIDE/MEDIUM으로 배경·몸·손·마법을 모두 보여주고(얼굴 증명사진 금지), 사물/환경 단독 컷은 OBJECT/ENVIRONMENT + activeCharacterNames: []로 지정하세요.',
     '위 장 원문을 시간순 5등분하여 웹툰 시나리오 3안(긴장형, 감정형, 전개형)을 JSON으로만 출력하세요.',
     '출력 형식: {"scenarios":[{"id":"tension","title":"시나리오 1 · 긴장형","summary":"...","cuts":[{"index":1,"visualPrompt":"...","dialogue":"...","actionDesc":"...","expressionDesc":"...","cameraAngle":"...","sfx":"...","bgmMood":"...","subtitles":[{"text":"..."},{"text":"..."},{"text":"..."}],"subtitleText":"..."}]}]}',
   ].join('\n');
@@ -1993,7 +2185,7 @@ async function generateScenariosWithGroq(
       };
     });
 
-    return { scenarios, source: 'groq', modelUsed };
+    return { scenarios: hydrateScenarioSlotSpecs(parsed.scenarios, scenarios), source: 'groq', modelUsed };
   } catch {
     return {
       scenarios: buildFallbackScenarios(chapterTitle, chapterContent),
@@ -2777,7 +2969,7 @@ async function generateCutImageWithBfl(
       cinema_period: { lead: 'Lavish live-action historical period drama film still photograph, woven authentic costumes, warm flickering candlelight chiaroscuro.', tail: 'Strictly photorealistic live-action historical film still, not drawing.' },
       cinema_hdr: { lead: 'Ultra-crisp IMAX live-action blockbuster VFX film still photograph, sweeping epic scale, sharp micro-textures, balanced HDR light.', tail: 'Strictly photorealistic blockbuster cinema still, not cartoon.' },
       art_watercolor: { lead: 'Traditional hand-painted WATERCOLOR painting on textured cold-press cotton paper, translucent wet-on-wet pigment washes, soft bleeding blooms, visible paper grain.', tail: 'Strictly wet watercolor painting on textured paper, NOT photography, NOT digital cel shading, NOT 3D.' },
-      art_oil: { lead: 'Traditional museum-grade OIL PAINTING on stretched linen canvas, thick sculpted impasto palette-knife brushstrokes, visible raised oil paint ridges, rich layered Rembrandt chiaroscuro pigments.', tail: 'Render unmistakably as a hand-painted canvas oil painting with thick visible brushstrokes and impasto texture, NOT photography, NOT webtoon, NOT digital art, NOT 3D.' },
+      art_oil: { lead: 'Dynamic narrative OIL PAINTING scene on canvas, bold visible impasto brushstrokes, rich oil paint texture, vivid storytelling composition.', tail: 'Hand-painted canvas oil painting with thick visible brushstrokes, wide scene framing showing full environment and bodies, NOT a portrait headshot, NOT a bust, NOT photography, NOT 3D.' },
       art_ink: { lead: 'Traditional East Asian monochrome sumi-e ink wash painting on fibrous hanji rice paper, expressive calligraphy brush strokes, organic ink bleed, vast poetic negative space.', tail: 'Strictly monochrome sumi-e ink painting on rice paper, NOT full-color digital art, NOT photography.' },
       art_concept: { lead: 'AAA film matte-painting digital concept art, sweeping atmospheric perspective, painterly textured brushwork, grand environmental scale.', tail: 'Strictly painterly concept art matte painting, visible brushstrokes, not raw photograph.' },
       art_pastel: { lead: 'Cozy hand-drawn CHALK SOFT PASTEL illustration on toothy toned paper, powdery dry-brush grain, gentle rounded matte color blocks.', tail: 'Strictly powdery chalk soft pastel artwork, NOT photography, NOT glossy digital art.' },
@@ -3591,6 +3783,20 @@ export async function POST(req: NextRequest) {
         body.resolution === '720p' ? '720p' : '360p';
       const rawPrompt = String(body.prompt || body.visualPrompt || '').trim();
       const beatText = String(bodyObj.beatText ?? '').trim();
+      const incomingSlotSpec = normalizeSlotVisualSpec(bodyObj.slotSpec);
+      const slotSpecStale = Boolean(bodyObj.slotSpecStale);
+      const availableCharacters = Array.isArray(bodyObj.availableCharacterNames)
+        ? bodyObj.availableCharacterNames
+            .map((item) => {
+              const o = item && typeof item === 'object' ? (item as Record<string, unknown>) : { name: item };
+              return {
+                name: String(o.name ?? '').trim(),
+                role: String(o.role ?? '').trim(),
+                genderAge: String(o.genderAge ?? '').trim(),
+              };
+            })
+            .filter((c) => Boolean(c.name))
+        : [];
       const dialogueText = String(bodyObj.dialogue ?? '').trim();
       const actionDesc = String(bodyObj.actionDesc ?? '').trim();
       const expressionDesc = String(bodyObj.expressionDesc ?? '').trim();
@@ -3635,6 +3841,26 @@ export async function POST(req: NextRequest) {
 
       const styleProfile = getStyleProfile(body.imageStyleId);
 
+      let activeSlotSpec: SlotVisualSpec | null = null;
+      let slotSpecSource: 'cached_slot_spec' | 'groq_slot_spec' | 'legacy_fallback' = 'legacy_fallback';
+      if (incomingSlotSpec && !slotSpecStale) {
+        activeSlotSpec = incomingSlotSpec;
+        slotSpecSource = 'cached_slot_spec';
+      } else if (beatText) {
+        activeSlotSpec = await compileSlotSpecFromKoreanBeatWithGroq(
+          {
+            beatText,
+            styleProfile,
+            availableCharacters,
+            cutIndex,
+            slotIndex,
+            variationIndex,
+          },
+          budget,
+        );
+        if (activeSlotSpec) slotSpecSource = 'groq_slot_spec';
+      }
+
       const beatLower = beatText.toLowerCase();
       const femaleCueWords = ['소피아', '그녀', '여인', '여자', '여성', '아내', '딸', '어머니', '엄마', '소녀', '숙녀', '미녀', '누나', '언니', '여동생'];
       const maleCueWords = ['줄리앙', '그가', '그는', '그의', '남자', '남성', '남편', '아버지', '아빠', '아들', '소년', '형사', '회장', '실장', '팀장', '부장', '마동식', '동식'];
@@ -3649,17 +3875,32 @@ export async function POST(req: NextRequest) {
       const effectiveActionForBeat = isObjectBeat ? '' : actionDesc;
       const effectiveDialogueForBeat = isObjectBeat ? '' : dialogueText;
       const effectiveSceneContext = isObjectBeat ? '' : sceneContext;
-      const effectiveRefB64 = isObjectBeat ? '' : referenceImageBase64;
+      const finalIsObjectBeat = activeSlotSpec
+        ? activeSlotSpec.sceneType === 'OBJECT' || activeSlotSpec.sceneType === 'ENVIRONMENT'
+        : isObjectBeat;
+      const finalRefB64 = finalIsObjectBeat ? '' : referenceImageBase64;
 
-      // 1) 화자/행위자-소품 주체 바인딩 구조화
-      const actorPropBinding = extractActorPropBindings(
+      // 1) 화자/행위자-소품 주체 바인딩 구조화 (slotSpec 활성 시 정규식 추측 우회)
+      const actorPropBinding = activeSlotSpec
+        ? { bindingDirective: activeSlotSpec.propOwnerEn ? `STRICT PROP OWNERSHIP: ${activeSlotSpec.propOwnerEn}` : '' }
+        : extractActorPropBindings(
         beatText,
         effectiveActionForBeat,
         effectiveRosterForBeat,
       );
 
-      // 2) 영문 연출 프롬프트 컴파일 (화풍·6대연출안·오프라인 한영 백업 포함)
-      const compiled = await compileEnglishVisualPromptWithGroq(
+      // 2) 영문 연출 프롬프트 컴파일 (slotSpec 있으면 0회 추가호출로 즉시 조립, 미존재 시에만 레거시 폴백)
+      const compiled = activeSlotSpec
+        ? {
+            prompt: buildPromptFromSlotSpec(
+              activeSlotSpec,
+              finalIsObjectBeat ? '' : effectiveDnaEnForBeat || effectiveRosterForBeat,
+              variationIndex,
+              styleProfile.isPhoto,
+            ),
+            compiler: 'groq' as const,
+          }
+        : await compileEnglishVisualPromptWithGroq(
         {
           rawPrompt,
           beatText,
@@ -3711,7 +3952,9 @@ export async function POST(req: NextRequest) {
         : effectiveDnaEnForBeat
           ? `[IDENTITY CORE: ${stripKoreanAndClean(effectiveDnaEnForBeat)}]`
           : rosterAnchor;
-      const lockedPrompt = `${beatCastLock} ${deterministicActorTokens} ${actionLeadPrompt}`;
+      const lockedPrompt = activeSlotSpec
+        ? compiled.prompt
+        : `${beatCastLock} ${deterministicActorTokens} ${actionLeadPrompt}`;
 
       // 3) 컷·슬롯·재생성 논스 기반 시드 디커플링
       let activeSeed = computeDecoupledSeed({
@@ -3732,7 +3975,7 @@ export async function POST(req: NextRequest) {
         budget,
         {
           imageStyleId: body.imageStyleId,
-          referenceImageBase64: effectiveRefB64,
+          referenceImageBase64: finalRefB64,
           seed: activeSeed,
           forceFreshStaging,
           isCharacterSheet: false,
@@ -3764,7 +4007,7 @@ export async function POST(req: NextRequest) {
           budget,
           {
             imageStyleId: body.imageStyleId,
-            referenceImageBase64: effectiveRefB64,
+            referenceImageBase64: finalRefB64,
             seed: activeSeed,
             forceFreshStaging: true,
             req,
@@ -3779,7 +4022,9 @@ export async function POST(req: NextRequest) {
         imageHash,
         regenNonce,
         usedPrompt: lockedPrompt,
-        promptCompiler: compiled.compiler,
+        promptCompiler: activeSlotSpec ? slotSpecSource : compiled.compiler,
+        slotSpec: activeSlotSpec,
+        slotSpecSource,
         actorPropLock: actorPropBinding.bindingDirective || null,
         tier: generated.effectiveTier,
         requestedTier: generated.requestedTier,
