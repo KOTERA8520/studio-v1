@@ -49,6 +49,20 @@ export interface CutSubtitleItem {
   tensionTag?: '긴장' | '감정' | '전개' | '나레이션';
 }
 
+export type SlotSceneType = 'SOLO' | 'TWO_SHOT' | 'GROUP' | 'OBJECT' | 'ENVIRONMENT';
+export type SlotShotSize = 'EXTREME_WIDE' | 'WIDE' | 'MEDIUM' | 'CLOSE_UP' | 'MACRO';
+
+export interface SlotVisualSpec {
+  sceneType: SlotSceneType;
+  shotSize: SlotShotSize;
+  cameraAngleEn: string;
+  activeCharacterNames: string[];
+  settingEn: string;
+  actionEn: string;
+  fxEn?: string;
+  propOwnerEn?: string;
+}
+
 export interface StoryboardCut {
   index: number;
   visualPrompt: string;
@@ -60,6 +74,7 @@ export interface StoryboardCut {
   bgmMood: string;
   subtitles?: CutSubtitleItem[];
   slotVisualPrompts?: [string, string, string];
+  slotSpecs?: Array<SlotVisualSpec | null>;
   subtitleText: string;
   subtitleStyle: SubtitleStyle;
   status: CutGenerationStatus;
