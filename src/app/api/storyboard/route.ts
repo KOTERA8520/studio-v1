@@ -654,9 +654,10 @@ async function reserveCfNeurons(
   req: NextRequest | undefined,
   cost: number,
   label: string,
+  utcKeyOverride?: string,
 ): Promise<{ utcDate: string; cost: number; store: CfNeuronStore }> {
   const store = resolveCfNeuronStore(req);
-  const utcDate = getUtcDateKey();
+  const utcDate = utcKeyOverride || getUtcDateKey();
   const nowIso = new Date().toISOString();
   const intCost = Math.max(0, Math.trunc(cost));
   const blockMsg = (cur: number) =>
@@ -759,6 +760,159 @@ async function lockCfNeuronsAtDailyLimit(store: CfNeuronStore, utcDate: string):
     }
   } catch {
     // memory lock already set
+  }
+}
+
+function getCfFallbackSecret(req: NextRequest | undefined, name: string): string {
+  if (req) {
+    const bound = readBindingOrEnv(req, name);
+    if (typeof bound === 'string' && bound.trim()) return bound.trim();
+  }
+  try {
+    const ctx = (globalThis as Record<PropertyKey, unknown>)[
+      Symbol.for('__cloudflare-request-context__')
+    ] as { env?: Record<string, unknown> } | undefined;
+    const cfVal = ctx?.env?.[name];
+    if (typeof cfVal === 'string' && cfVal.trim()) return cfVal.trim();
+  } catch {
+    // ignore
+  }
+  const envVal = process.env[name];
+  return typeof envVal === 'string' ? envVal.trim() : '';
+}
+
+async function runWorkersAiAccount2Rest(
+  accountId2: string,
+  apiToken2: string,
+  model: string,
+  inputs: Record<string, unknown>,
+  budget: SubrequestBudget,
+): Promise<
+  | { ok: true; data: { image?: string; response?: string } | Uint8Array }
+  | { ok: false; reason: string; is4006: boolean }
+> {
+  if (!budget.canConsume(1)) {
+    return { ok: false, reason: 'SUBREQUEST_BUDGET_EXHAUSTED', is4006: false };
+  }
+  budget.consume('cf_ai_fallback_account_2');
+  const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId2)}/ai/run/${model}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiToken2}`,
+      'Content-Type': 'application/json',
+    },
+    signal: AbortSignal.timeout(25000),
+    body: JSON.stringify(inputs),
+  });
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.ok && contentType.startsWith('image/')) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { ok: true, data: bytes };
+  }
+  const text = await res.text().catch(() => '');
+  let parsed: {
+    success?: boolean;
+    result?: { image?: string; response?: string };
+    errors?: Array<{ code?: number; message?: string }>;
+  } | null = null;
+  try {
+    parsed = JSON.parse(text) as typeof parsed;
+  } catch {
+    parsed = null;
+  }
+  if (res.ok && parsed && parsed.success !== false && parsed.result) {
+    return { ok: true, data: parsed.result };
+  }
+  const errDetail =
+    parsed?.errors?.map((e) => `${e.code ?? ''}:${e.message ?? ''}`).join(', ') ||
+    text.slice(0, 180) ||
+    `HTTP_${res.status}`;
+  return {
+    ok: false,
+    reason: errDetail,
+    is4006: isCf4006QuotaError(errDetail),
+  };
+}
+
+async function runCfAiWithAccount2Fallback(
+  req: NextRequest | undefined,
+  ai: CloudflareAiBinding,
+  model: string,
+  inputs: Record<string, unknown>,
+  budget: SubrequestBudget,
+  cost: number,
+  label: string,
+): Promise<unknown> {
+  const utcDate = getUtcDateKey();
+  let primaryErr: unknown = null;
+  let primaryRes: { utcDate: string; cost: number; store: CfNeuronStore } | null = null;
+
+  try {
+    primaryRes = await reserveCfNeurons(req, cost, label, utcDate);
+    budget.consume(label);
+    return await ai.run(model, inputs);
+  } catch (err) {
+    primaryErr = err;
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const isCapReached = errMsg.startsWith('CF_NEURON_LIMIT_REACHED:');
+    if (!isCapReached && primaryRes) {
+      if (isCf4006QuotaError(err)) {
+        await lockCfNeuronsAtDailyLimit(primaryRes.store, primaryRes.utcDate);
+      } else {
+        await refundCfNeurons(primaryRes);
+        throw err;
+      }
+    } else if (!isCapReached) {
+      throw err;
+    }
+    console.warn('[CF_AI_FALLBACK] primary unavailable (4006/cap) -> checking account_2', { model, label });
+  }
+
+  const accountId2 = getCfFallbackSecret(req, 'CF_ACCOUNT_ID_2');
+  const apiToken2 = getCfFallbackSecret(req, 'CF_API_TOKEN_2');
+  if (!accountId2 || !apiToken2) {
+    console.warn('[CF_AI_FALLBACK] account_2 secrets missing -> returning primary error', { model, label });
+    throw primaryErr;
+  }
+
+  let fbRes: { utcDate: string; cost: number; store: CfNeuronStore } | null = null;
+  try {
+    fbRes = await reserveCfNeurons(req, cost, `${label}_acct2`, `${utcDate}:acct2`);
+  } catch {
+    throw new Error(
+      `CF_NEURON_LIMIT_REACHED: 오늘(${utcDate} UTC) Cloudflare AI 1번·2번 계정 안전 상한(각 ${CF_NEURON_DAILY_SAFE_LIMIT}, 합산 ${CF_NEURON_DAILY_SAFE_LIMIT * 2} Neurons)에 모두 도달했습니다. 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`,
+    );
+  }
+
+  try {
+    const fb = await runWorkersAiAccount2Rest(accountId2, apiToken2, model, inputs, budget);
+    if (fb.ok) {
+      console.warn('[CF_AI_FALLBACK] switched to account_2 succeeded', { model, label });
+      return fb.data;
+    }
+    console.warn('[CF_AI_FALLBACK] account_2 failed', { model, label, is4006: fb.is4006 });
+    if (fb.is4006) {
+      await lockCfNeuronsAtDailyLimit(fbRes.store, fbRes.utcDate);
+      throw new Error(
+        `CF_NEURON_4006_LOCKED: 오늘(${utcDate} UTC) Cloudflare AI 1번·2번 계정 일일 무료 한도(각 10,000 Neurons)가 모두 소진되었습니다. 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`,
+      );
+    }
+    await refundCfNeurons(fbRes);
+    throw primaryErr;
+  } catch (fbErr) {
+    const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+    if (fbMsg.startsWith('CF_NEURON_4006_LOCKED:') || fbMsg.startsWith('CF_NEURON_LIMIT_REACHED:')) {
+      throw fbErr;
+    }
+    if (isCf4006QuotaError(fbErr)) {
+      await lockCfNeuronsAtDailyLimit(fbRes.store, fbRes.utcDate);
+      throw new Error(
+        `CF_NEURON_4006_LOCKED: 오늘(${utcDate} UTC) Cloudflare AI 1번·2번 계정 일일 무료 한도(각 10,000 Neurons)가 모두 소진되었습니다. 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`,
+      );
+    }
+    await refundCfNeurons(fbRes);
+    throw primaryErr;
   }
 }
 
@@ -2204,38 +2358,37 @@ async function generateImageWithCloudflareSchnell(
     steps: safeSteps,
     ...(safeSeed ? { seed: safeSeed } : {}),
   };
-  const neuronRes = await reserveCfNeurons(options.req, CF_NEURON_COST_IMAGE, 'flux-1-schnell');
   let raw: { image?: string } | Uint8Array | ArrayBuffer;
-  budget.consume('cf_ai_flux_1_schnell');
   try {
-    raw = (await ai.run(route.model, inputs)) as { image?: string } | Uint8Array | ArrayBuffer;
+    raw = (await runCfAiWithAccount2Fallback(
+      options.req,
+      ai,
+      route.model,
+      inputs,
+      budget,
+      CF_NEURON_COST_IMAGE,
+      'cf_ai_flux_1_schnell',
+    )) as { image?: string } | Uint8Array | ArrayBuffer;
   } catch (firstErr) {
-    if (isCf4006QuotaError(firstErr)) {
-      await lockCfNeuronsAtDailyLimit(neuronRes.store, neuronRes.utcDate);
-      throw new Error(
-        `CF_NEURON_4006_LOCKED: Cloudflare AI 일일 무료 한도 소진(4006) 감지 — 오늘(${neuronRes.utcDate} UTC) 누적값을 ${CF_NEURON_DAILY_SAFE_LIMIT} Neurons로 고정해 추가 호출을 차단했습니다. 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`,
-      );
-    }
-    if (!safeSeed || !budget.canConsume(1)) {
-      await refundCfNeurons(neuronRes);
+    const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+    if (
+      isCf4006QuotaError(firstErr) ||
+      firstMsg.startsWith('CF_NEURON_LIMIT_REACHED:') ||
+      firstMsg.startsWith('CF_NEURON_4006_LOCKED:') ||
+      !safeSeed ||
+      !budget.canConsume(1)
+    ) {
       throw firstErr;
     }
-    budget.consume('cf_ai_flux_1_schnell_retry_noseed');
-    try {
-      raw = (await ai.run(route.model, {
-        prompt: clippedPrompt,
-        steps: safeSteps,
-      })) as { image?: string } | Uint8Array | ArrayBuffer;
-    } catch (retryErr) {
-      if (isCf4006QuotaError(retryErr)) {
-        await lockCfNeuronsAtDailyLimit(neuronRes.store, neuronRes.utcDate);
-        throw new Error(
-          `CF_NEURON_4006_LOCKED: Cloudflare AI 일일 무료 한도 소진(4006) 감지 — 오늘(${neuronRes.utcDate} UTC) 누적값을 ${CF_NEURON_DAILY_SAFE_LIMIT} Neurons로 고정해 추가 호출을 차단했습니다. 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`,
-        );
-      }
-      await refundCfNeurons(neuronRes);
-      throw retryErr;
-    }
+    raw = (await runCfAiWithAccount2Fallback(
+      options.req,
+      ai,
+      route.model,
+      { prompt: clippedPrompt, steps: safeSteps },
+      budget,
+      CF_NEURON_COST_IMAGE,
+      'cf_ai_flux_1_schnell_retry_noseed',
+    )) as { image?: string } | Uint8Array | ArrayBuffer;
   }
 
   let b64 = '';
@@ -2379,24 +2532,19 @@ async function captionMasterSheetWithFlashLlamaVision(
   }
   const imageBytes = dataUrlToByteArray(imageDataUrl);
   const runVision = async () => {
-    const neuronRes = await reserveCfNeurons(req, CF_NEURON_COST_TEXT, 'llama-vision-caption');
-    budget.consume('cf_ai_llama_vision_caption');
-    try {
-      return await ai.run(FLASH_VISION_CAPTION_MODEL, {
+    return await runCfAiWithAccount2Fallback(
+      req,
+      ai,
+      FLASH_VISION_CAPTION_MODEL,
+      {
         prompt: MASTER_SHEET_CAPTION_GUARDRAIL,
         image: imageBytes,
         max_tokens: 700,
-      });
-    } catch (err) {
-      if (isCf4006QuotaError(err)) {
-        await lockCfNeuronsAtDailyLimit(neuronRes.store, neuronRes.utcDate);
-        throw new Error(
-          `CF_NEURON_4006_LOCKED: Cloudflare AI 일일 무료 한도 소진(4006) 감지 — 오늘(${neuronRes.utcDate} UTC) 누적값을 ${CF_NEURON_DAILY_SAFE_LIMIT} Neurons로 고정해 추가 호출을 차단했습니다.`,
-        );
-      }
-      await refundCfNeurons(neuronRes);
-      throw err;
-    }
+      },
+      budget,
+      CF_NEURON_COST_TEXT,
+      'cf_ai_llama_vision_caption',
+    );
   };
   let rawResult: unknown;
   try {
@@ -3246,26 +3394,24 @@ export async function POST(req: NextRequest) {
       if (!ai) return NextResponse.json({ outfitLockEn: '', engine: 'no_ai_binding' });
       const bodyLockPrompt = 'Describe ONLY the exact visible clothing and footwear in this full-body image in ONE concise English phrase (max 28 words): exact outer vest/jacket color and fabric, exact inner shirt color/sleeves, exact trousers/skirt color and style, exact shoes color. Ignore hands and background.';
       const imageBytes = dataUrlToByteArray(imageDataUrl);
-      let bodyNeuronRes: { utcDate: string; cost: number; store: CfNeuronStore } | null = null;
       try {
-        bodyNeuronRes = await reserveCfNeurons(req, CF_NEURON_COST_TEXT, 'llama-vision-lock-body');
-        budget.consume('cf_ai_vision_lock_body');
-        const rawResult = await ai.run(FLASH_VISION_CAPTION_MODEL, {
-          prompt: bodyLockPrompt,
-          image: imageBytes,
-          max_tokens: 100,
-        });
+        const rawResult = await runCfAiWithAccount2Fallback(
+          req,
+          ai,
+          FLASH_VISION_CAPTION_MODEL,
+          {
+            prompt: bodyLockPrompt,
+            image: imageBytes,
+            max_tokens: 100,
+          },
+          budget,
+          CF_NEURON_COST_TEXT,
+          'cf_ai_vision_lock_body',
+        );
         const rawText = typeof rawResult === 'string' ? rawResult : String((rawResult as { response?: unknown })?.response ?? '');
         const cleaned = stripKoreanAndClean(rawText.replace(/\*\*/g, '').replace(/\n+/g, ' ')).slice(0, 220);
         return NextResponse.json({ outfitLockEn: cleaned, engine: FLASH_VISION_CAPTION_MODEL });
-      } catch (bodyErr) {
-        if (bodyNeuronRes) {
-          if (isCf4006QuotaError(bodyErr)) {
-            await lockCfNeuronsAtDailyLimit(bodyNeuronRes.store, bodyNeuronRes.utcDate);
-          } else {
-            await refundCfNeurons(bodyNeuronRes);
-          }
-        }
+      } catch {
         return NextResponse.json({ outfitLockEn: '', engine: `${FLASH_VISION_CAPTION_MODEL}_error` });
       }
     }
@@ -3283,24 +3429,19 @@ export async function POST(req: NextRequest) {
       const lockPrompt = 'Describe ONLY the visible face, hair, and shirt collar in ONE concise English phrase (max 28 words): hair color and hairstyle, face shape, facial hair or clean-shaven, and exact upper shirt color. Do not mention hands, objects, or background.';
       const imageBytes = dataUrlToByteArray(imageDataUrl);
       const runLock = async () => {
-        const neuronRes = await reserveCfNeurons(req, CF_NEURON_COST_TEXT, 'llama-vision-lock-face');
-        budget.consume('cf_ai_vision_lock_face');
-        try {
-          return await ai.run(FLASH_VISION_CAPTION_MODEL, {
+        return await runCfAiWithAccount2Fallback(
+          req,
+          ai,
+          FLASH_VISION_CAPTION_MODEL,
+          {
             prompt: lockPrompt,
             image: imageBytes,
             max_tokens: 120,
-          });
-        } catch (err) {
-          if (isCf4006QuotaError(err)) {
-            await lockCfNeuronsAtDailyLimit(neuronRes.store, neuronRes.utcDate);
-            throw new Error(
-              `CF_NEURON_4006_LOCKED: Cloudflare AI 일일 무료 한도 소진(4006) 감지 — 오늘(${neuronRes.utcDate} UTC) 누적값을 ${CF_NEURON_DAILY_SAFE_LIMIT} Neurons로 고정해 추가 호출을 차단했습니다.`,
-            );
-          }
-          await refundCfNeurons(neuronRes);
-          throw err;
-        }
+          },
+          budget,
+          CF_NEURON_COST_TEXT,
+          'cf_ai_vision_lock_face',
+        );
       };
       try {
         let rawResult: unknown;
