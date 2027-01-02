@@ -873,10 +873,8 @@ async function runCfAiWithAccount2Fallback(
   const accountId2 = getCfFallbackSecret(req, 'CF_ACCOUNT_ID_2');
   const apiToken2 = getCfFallbackSecret(req, 'CF_API_TOKEN_2');
   if (!accountId2 || !apiToken2) {
-    const diag = `(2번 계정 시크릿 상태: ID=${accountId2 ? 'OK' : 'MISSING'}, TOKEN=${apiToken2 ? 'OK' : 'MISSING'})`;
-    console.warn('[CF_AI_FALLBACK] account_2 secrets missing -> returning primary error', { model, label, hasId: Boolean(accountId2), hasToken: Boolean(apiToken2) });
-    const baseMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-    throw new Error(`${baseMsg} ${diag}`);
+    console.warn('[CF_AI_FALLBACK] account_2 secrets missing', { model, label, hasId: Boolean(accountId2), hasToken: Boolean(apiToken2) });
+    throw new Error(`[2번계정 시크릿 누락: ID=${accountId2 ? 'OK' : 'MISSING'}, TOKEN=${apiToken2 ? 'OK' : 'MISSING'}]`);
   }
 
   let fbRes: { utcDate: string; cost: number; store: CfNeuronStore } | null = null;
@@ -902,10 +900,14 @@ async function runCfAiWithAccount2Fallback(
       );
     }
     await refundCfNeurons(fbRes);
-    throw primaryErr;
+    throw new Error(`[2번계정 REST 실패: ${fb.reason.slice(0, 160)}]`);
   } catch (fbErr) {
     const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
-    if (fbMsg.startsWith('CF_NEURON_4006_LOCKED:') || fbMsg.startsWith('CF_NEURON_LIMIT_REACHED:')) {
+    if (
+      fbMsg.startsWith('CF_NEURON_4006_LOCKED:') ||
+      fbMsg.startsWith('CF_NEURON_LIMIT_REACHED:') ||
+      fbMsg.startsWith('[2번계정 REST 실패:')
+    ) {
       throw fbErr;
     }
     if (isCf4006QuotaError(fbErr)) {
@@ -915,7 +917,7 @@ async function runCfAiWithAccount2Fallback(
       );
     }
     await refundCfNeurons(fbRes);
-    throw primaryErr;
+    throw new Error(`[2번계정 예외: ${fbMsg.slice(0, 160)}]`);
   }
 }
 
