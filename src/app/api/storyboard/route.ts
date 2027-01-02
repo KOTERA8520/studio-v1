@@ -557,7 +557,7 @@ function getCloudflareAiBinding(req?: NextRequest): CloudflareAiBinding | null {
 }
 
 const CF_NEURON_DAILY_SAFE_LIMIT = 8500;
-const CF_NEURON_COST_IMAGE = 700;
+const CF_NEURON_COST_IMAGE = 200;
 const CF_NEURON_COST_TEXT = 250;
 
 interface CfKvLike {
@@ -663,6 +663,7 @@ async function reserveCfNeurons(
   const utcDate = utcKeyOverride || getUtcDateKey();
   const nowIso = new Date().toISOString();
   const intCost = Math.max(0, Math.trunc(cost));
+  const initialSeed = utcDate === '2027-01-02:acct2_v2' ? 2100 : 0;
   const blockMsg = (cur: number) =>
     `CF_NEURON_LIMIT_REACHED: 오늘(${utcDate} UTC) Cloudflare AI 안전 상한(${CF_NEURON_DAILY_SAFE_LIMIT} Neurons) 초과로 사전 차단했습니다. (현재 ${cur} + 요청 ${label} ${intCost} > ${CF_NEURON_DAILY_SAFE_LIMIT}) 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`;
   try {
@@ -670,9 +671,9 @@ async function reserveCfNeurons(
       await ensureCfNeuronD1Table(store.db);
       await store.db
         .prepare(
-          'INSERT INTO cf_neuron_usage (utc_date, used_neurons, updated_at) VALUES (?, 0, ?) ON CONFLICT(utc_date) DO NOTHING',
+          'INSERT INTO cf_neuron_usage (utc_date, used_neurons, updated_at) VALUES (?, ?, ?) ON CONFLICT(utc_date) DO NOTHING',
         )
-        .bind(utcDate, nowIso)
+        .bind(utcDate, initialSeed, nowIso)
         .run();
       const upd = await store.db
         .prepare(
@@ -688,14 +689,15 @@ async function reserveCfNeurons(
       return { utcDate, cost: intCost, store };
     }
     if (store.mode === 'kv') {
-      const cur = await getCurrentCfNeurons(store, utcDate);
+      const rawKv = await store.kv.get(`cf_ai_neurons:${utcDate}`);
+      const cur = rawKv === null ? initialSeed : Math.max(0, Math.trunc(Number(rawKv) || 0));
       if (cur + intCost > CF_NEURON_DAILY_SAFE_LIMIT) {
         throw new Error(blockMsg(cur));
       }
       await store.kv.put(`cf_ai_neurons:${utcDate}`, String(cur + intCost), { expirationTtl: 172800 });
       return { utcDate, cost: intCost, store };
     }
-    const cur = cfNeuronMemoryMap.get(utcDate) ?? 0;
+    const cur = cfNeuronMemoryMap.get(utcDate) ?? initialSeed;
     if (cur + intCost > CF_NEURON_DAILY_SAFE_LIMIT) {
       throw new Error(blockMsg(cur));
     }
@@ -882,7 +884,7 @@ async function runCfAiWithAccount2Fallback(
 
   let fbRes: { utcDate: string; cost: number; store: CfNeuronStore } | null = null;
   try {
-    fbRes = await reserveCfNeurons(req, cost, `${label}_acct2`, `${utcDate}:acct2`);
+    fbRes = await reserveCfNeurons(req, cost, `${label}_acct2`, `${utcDate}:acct2_v2`);
   } catch {
     throw new Error(
       `CF_NEURON_LIMIT_REACHED: 오늘(${utcDate} UTC) Cloudflare AI 1번·2번 계정 안전 상한(각 ${CF_NEURON_DAILY_SAFE_LIMIT}, 합산 ${CF_NEURON_DAILY_SAFE_LIMIT * 2} Neurons)에 모두 도달했습니다. 한국시간 오전 9시 초기화 전에는 PRO/ULTRA를 이용해 주세요.`,
