@@ -48,6 +48,7 @@ interface StoryboardPanelProps {
   onEnsChange?: (nextBalance: number, nextEarned: number, canUseUltra: boolean) => void;
   onNeedEnsCharge?: (msg?: string) => void;
   onConfirmedImagesChange?: (images: string[]) => void;
+  onChapterChange?: (chapterNumber: number) => void;
 }
 
 interface CutSubtitleEntry {
@@ -372,6 +373,7 @@ export function StoryboardPanel({
   onEnsChange,
   onNeedEnsCharge,
   onConfirmedImagesChange,
+  onChapterChange,
 }: StoryboardPanelProps) {
   const masterRegenCountRef = useRef<Record<string, number>>({});
 
@@ -3604,7 +3606,11 @@ export function StoryboardPanel({
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={selectedChapterNum}
-            onChange={(e) => setSelectedChapterNum(Number(e.target.value))}
+            onChange={(e) => {
+              const nextCh = Number(e.target.value);
+              setSelectedChapterNum(nextCh);
+              onChapterChange?.(nextCh);
+            }}
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs"
           >
             {chapterList.map((ch) => (
