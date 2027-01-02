@@ -444,6 +444,7 @@ export function StoryboardPanel({
     actionKey: string,
     memo: string,
     forceConfirm = false,
+    skipConfirm = false,
   ): Promise<{ ok: boolean; receiptKey?: string; costEns?: number }> => {
     try {
       const userRes = await fetch('/api/da', { method: 'GET', credentials: 'include' });
@@ -471,7 +472,7 @@ export function StoryboardPanel({
       // ignore balance preview failure
     }
 
-    if (expectedCost > 0) {
+    if (expectedCost > 0 && !skipConfirm) {
       const agreed = await askEnsSpendConfirm(memo, expectedCost, currentBalance, forceConfirm);
       if (!agreed) {
         setStatusNote('사용자가 취소하여 엔스가 차감되지 않았습니다.');
@@ -2344,6 +2345,7 @@ export function StoryboardPanel({
     overrideTier?: Tier,
     overrideRes?: ImageResolution,
     isRegen = false,
+    skipConfirm = false,
   ) => {
     const dirtyChars = characters.filter((c) => c.isDirty);
     if (dirtyChars.length > 0) {
@@ -2526,6 +2528,8 @@ export function StoryboardPanel({
       const charge = await checkLoginAndEnsBeforeImage(
         `img_${targetTier.toLowerCase()}_${targetRes}`,
         `웹툰컷(${targetTier}/${targetRes})`,
+        false,
+        skipConfirm,
       );
       if (!charge.ok) {
         setSlotStatusMap((prev) => {
@@ -2729,6 +2733,9 @@ export function StoryboardPanel({
     } catch (err) {
       await refundEnsReceipt(cutReceiptKey, `웹툰컷 생성 실패(컷 #${cut.index})`);
       const msg = err instanceof Error ? err.message : '생성 실패';
+      if (msg.includes('4006') || msg.includes('안전 상한') || msg.includes('일일 무료 한도')) {
+        pendingQueue.current = [];
+      }
       setSlotErrorMap((prev) => {
         const cur = prev[slotKey] ?? ['', '', ''];
         const next: [string, string, string] = [...cur] as [string, string, string];
@@ -2754,11 +2761,12 @@ export function StoryboardPanel({
     cutIdx: number,
     slotIdx: number,
     isRegen = false,
+    skipConfirm = false,
   ) => {
     const task = async () => {
       activeQueueCount.current += 1;
       try {
-        await runSlotGeneration(scenarioIdx, cutIdx, slotIdx, undefined, undefined, isRegen);
+        await runSlotGeneration(scenarioIdx, cutIdx, slotIdx, undefined, undefined, isRegen, skipConfirm);
       } finally {
         activeQueueCount.current -= 1;
         const next = pendingQueue.current.shift();
@@ -2772,9 +2780,53 @@ export function StoryboardPanel({
     }
   };
 
-  const enqueueCutRegeneration = (scenarioIdx: number, cutIdx: number) => {
+  const enqueueCutRegeneration = async (scenarioIdx: number, cutIdx: number) => {
+    const sc = scenariosRef.current[scenarioIdx];
+    const cut = sc?.cuts[cutIdx];
+    if (!sc || !cut) return;
+    const totalCost = currentUnitImgCost * 3;
+    try {
+      const userRes = await fetch('/api/da', { method: 'GET', credentials: 'include' });
+      const userJson = (await userRes.json().catch(() => null)) as { driveConnected?: boolean; isChairman?: boolean } | null;
+      if (!userRes.ok || (!userJson?.driveConnected && !userJson?.isChairman)) {
+        setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
+        setAuthPopupOpen(true);
+        return;
+      }
+    } catch {
+      setAuthPopupMsg('아직 작업실에 입장하지 않으셨습니다. 작업실에 먼저 입장해 주시기 바랍니다.');
+      setAuthPopupOpen(true);
+      return;
+    }
+    let currentBalance: number | null = null;
+    try {
+      const balRes = await fetch('/api/ens', { cache: 'no-store', credentials: 'include' });
+      const balJson = (await balRes.json().catch(() => null)) as { loggedIn?: boolean; balanceEns?: number } | null;
+      if (balRes.ok && balJson?.loggedIn && typeof balJson.balanceEns === 'number') {
+        currentBalance = balJson.balanceEns;
+      }
+    } catch {
+      // ignore balance preview failure
+    }
+    if (currentBalance !== null && currentBalance < totalCost) {
+      const lackMsg = `엔스포인트가 부족합니다. (필요 ${totalCost.toLocaleString()}엔스 / 보유 ${currentBalance.toLocaleString()}엔스)`;
+      setStatusNote(lackMsg);
+      onNeedEnsCharge?.(lackMsg);
+      return;
+    }
+    const agreed = await askEnsSpendConfirm(
+      `컷 #${cut.index} 전체 재생성 (3슬롯 일괄)`,
+      totalCost,
+      currentBalance,
+      false,
+    );
+    if (!agreed) {
+      setStatusNote('사용자가 취소하여 엔스가 차감되지 않았습니다.');
+      return;
+    }
+    setStatusNote(`컷 #${cut.index} 전체 3슬롯 자동 연속 생성 시작 (총 ${totalCost.toLocaleString()}엔스 · 실패 슬롯 자동 환불)...`);
     [0, 1, 2].forEach((slotIdx) =>
-      enqueueSlotGeneration(scenarioIdx, cutIdx, slotIdx, true),
+      enqueueSlotGeneration(scenarioIdx, cutIdx, slotIdx, true, true),
     );
   };
 
@@ -4413,7 +4465,7 @@ export function StoryboardPanel({
                         disabled={cut.status === 'GENERATING'}
                         onClick={(e) => {
                           e.stopPropagation();
-                          enqueueCutRegeneration(activeScenarioIdx, cIdx);
+                          void enqueueCutRegeneration(activeScenarioIdx, cIdx);
                         }}
                         className="whitespace-nowrap rounded border border-slate-600 bg-slate-800 px-1.5 py-1.5 font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-50"
                       >
