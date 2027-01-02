@@ -2368,6 +2368,7 @@ export function StoryboardPanel({
 
     const allCutLines = getCutSubtitleLines(cut);
     const slotLine = allCutLines[slotIdx] || '';
+    const slotSpecForSend = ((cut as StoryboardCut & { slotSpecs?: Array<Record<string, unknown> | null> }).slotSpecs?.[slotIdx]) ?? null;
     const beatOnly = slotLine.toLowerCase();
     const cutFullContext = `${allCutLines.join(' ')} ${cut.dialogue || ''} ${cut.actionDesc || ''} ${cut.visualPrompt || ''}`.toLowerCase();
     const romanizeKo = (src: string) => {
@@ -2541,11 +2542,62 @@ export function StoryboardPanel({
         return;
       }
       cutReceiptKey = charge.receiptKey;
+      const specSceneType = String(slotSpecForSend?.sceneType ?? '').toUpperCase();
+      const specIsUninhabited = specSceneType === 'OBJECT' || specSceneType === 'ENVIRONMENT';
+      const specCharNames = Array.isArray(slotSpecForSend?.activeCharacterNames)
+        ? (slotSpecForSend!.activeCharacterNames as unknown[]).map((n) => String(n || '').trim()).filter(Boolean)
+        : [];
+      const specChars = specCharNames.length > 0
+        ? characters.filter((ch) => specCharNames.some((nm) => matchesCharInText(ch, nm.toLowerCase()))).slice(0, 2)
+        : [];
+      const finalCharsForSend = specIsUninhabited
+        ? []
+        : specChars.length > 0
+          ? specChars
+          : activeCharsForBeat;
+      const sendDnaEn = finalCharsForSend
+        .filter((ch) => hasAnyDnaValue(ch.character_dna_en))
+        .map((ch) => {
+          const outfitOverride = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || '';
+          const hasKoOverride = /[가-힣]/.test(outfitOverride);
+          const baseEn = normalizeDnaFields(ch.character_dna_en);
+          return serializeDnaEnForPrompt(ch.name, {
+            ...baseEn,
+            topOuterOutfit: outfitOverride && !hasKoOverride ? outfitOverride : baseEn.topOuterOutfit,
+            artStyle: '',
+          });
+        })
+        .join('; ');
+      const sendRoster = specIsUninhabited
+        ? ''
+        : sendDnaEn ||
+          finalCharsForSend
+            .map((ch) => {
+              const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
+              const koDnaFallback = serializeDnaKoForSpec({ ...normalizeDnaFields(ch.character_dna_ko), artStyle: '' });
+              return `${ch.name} (${koDnaFallback || ch.identityPrompt.trim() || 'distinct character'})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
+            })
+            .join('; ');
+      const sendRefCandidate = !specIsUninhabited && allowRefForTier && finalCharsForSend.length > 0
+        ? finalCharsForSend.find((ch) => ch.sheets.faceFront?.confirmed && Boolean(charSnapshotsMap[ch.id]?.faceFront)) ||
+          finalCharsForSend.find((ch) => Boolean(charSnapshotsMap[ch.id]?.faceFront)) ||
+          finalCharsForSend.find((ch) => Boolean(charSnapshotsMap[ch.id]?.masterSheet))
+        : undefined;
+      const sendRefB64 = sendRefCandidate
+        ? charSnapshotsMap[sendRefCandidate.id]?.faceFront || charSnapshotsMap[sendRefCandidate.id]?.masterSheet || ''
+        : '';
       const res = await fetch('/api/storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'CUT_IMAGE',
+          slotSpec: slotSpecForSend || undefined,
+          slotSpecStale: !slotSpecForSend,
+          availableCharacterNames: characters.map((ch) => ({
+            name: ch.name,
+            role: ch.role,
+            genderAge: ch.character_dna_ko?.genderAge || '',
+          })),
           prompt: slotPrompt,
           visualPrompt: slotPrompt,
           beatText: slotLine,
@@ -2560,18 +2612,19 @@ export function StoryboardPanel({
           slotIndex: slotIdx,
           regenNonce: nextRegenNonce,
           prevImageHash: prevImageHash || undefined,
-          characterRoster,
-          characterDnaEn: characterDnaEn || undefined,
+          characterRoster: sendRoster,
+          characterDnaEn: sendDnaEn || undefined,
           seed: ((primaryCharSeed ?? makeStableCharSeed(`${projectTitle}:${currentChapter.chapterNumber}:${cut.index}`)) + (slotIdx + 1) * 104729 + nextRegenNonce * 15485863 + (Date.now() % 99991)) % 2147483647,
           imageStyleId: selectedStyleId,
           tier: targetTier,
           resolution: targetRes,
-          referenceImageBase64: faceFrontRefB64 || undefined,
+          referenceImageBase64: sendRefB64 || undefined,
         }),
       });
       const data = (await res.json()) as {
         imageUrl?: string;
         imageHash?: string;
+        slotSpec?: Record<string, unknown> | null;
         usedPrompt?: string;
         error?: string;
         code?: string;
@@ -2655,6 +2708,25 @@ export function StoryboardPanel({
       }
       if (typeof data?.imageHash === 'string' && data.imageHash) {
         slotHashRef.current[slotUniqueKey] = data.imageHash;
+      }
+      if (data?.slotSpec && typeof data.slotSpec === 'object') {
+        setScenarios((prev) =>
+          prev.map((s, sI) =>
+            sI !== scenarioIdx
+              ? s
+              : {
+                  ...s,
+                  cuts: s.cuts.map((c, cI) => {
+                    if (cI !== cutIdx) return c;
+                    const curSpecs = Array.isArray((c as StoryboardCut & { slotSpecs?: Array<unknown> }).slotSpecs)
+                      ? [...((c as StoryboardCut & { slotSpecs?: Array<unknown> }).slotSpecs || [])]
+                      : [null, null, null];
+                    curSpecs[slotIdx] = data.slotSpec;
+                    return { ...c, slotSpecs: curSpecs } as StoryboardCut;
+                  }),
+                },
+          ),
+        );
       }
 
       setSlotImagesMap((prev) => {
@@ -2891,10 +2963,21 @@ export function StoryboardPanel({
                   text,
                 }));
 
+                const nextSlotSpecs = Array.isArray((c as StoryboardCut & { slotSpecs?: Array<unknown> }).slotSpecs)
+                  ? [...((c as StoryboardCut & { slotSpecs?: Array<unknown> }).slotSpecs || [])]
+                  : [null, null, null];
+                if (patch.slotText !== undefined) {
+                  nextSlotSpecs[targetSlot] = null;
+                } else if (patch.subtitleText !== undefined) {
+                  nextSlotSpecs[0] = null;
+                  nextSlotSpecs[1] = null;
+                  nextSlotSpecs[2] = null;
+                }
                 return {
                   ...c,
                   subtitleText: nextSubtitleText,
                   subtitles: nextSubtitles,
+                  slotSpecs: nextSlotSpecs,
                   subtitleStyle: { ...c.subtitleStyle, ...(patch.style ?? {}) },
                 } as StoryboardCut;
               }),
@@ -4325,7 +4408,7 @@ export function StoryboardPanel({
                                       return { ...prev, [slotKey]: next };
                                     });
                                   }}
-                                  className="h-full w-full object-cover object-top"
+                                  className="h-full w-full object-cover object-center"
                                 />
                                 </>
                               ) : (
