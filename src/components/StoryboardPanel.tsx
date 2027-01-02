@@ -2411,12 +2411,11 @@ export function StoryboardPanel({
       return false;
     };
     const hasPersonCueInBeat = ['남자', '여자', '여성', '남성', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물', '고개', '얼굴', '미소', '마주', '시선', '눈빛', '손끝', '가슴', '흉골', '숨결', '숨을', '걸음', '목소리', '거물', '수트', '정장'].some((k) => beatOnly.includes(k)) || /\b(woman|female|man|male|she|her|he|his)\b/i.test(beatOnly);
-    const isMacroObjectOnlyBeat = ['센서', '경보장치', '경보기', '경보', '알람', '사이렌', '시스템', '모니터', '화면', '해독기', '자물쇠', '잠금장치', '잠금', '버튼', '패널', '제어판', '붉은 빛', '불빛', '경고등', '회로', '배선', '도어락', '보안장치', '음성 암호', '구두', '신발', '하수구', '고인 빗물', '물웅덩이', '시계', '전화기', '보도블록'].some((k) => beatOnly.includes(k)) && !hasPersonCueInBeat && directBeatMatchesSafe(characters, beatOnly);
+    const isMacroObjectOnlyBeat = ['센서', '경보장치', '경보기', '경보', '알람', '사이렌', '시스템', '모니터', '화면', '해독기', '자물쇠', '잠금장치', '잠금', '버튼', '패널', '제어판', '붉은 빛', '불빛', '경고등', '회로', '배선', '도어락', '보안장치', '음성 암호', '구두', '신발', '하수구', '고인 빗물', '물웅덩이', '시계', '전화기', '보도블록'].some((k) => beatOnly.includes(k)) && !hasPersonCueInBeat && !characters.some((ch) => matchesCharInText(ch, beatOnly));
     const prevCut = cutIdx > 0 ? sc.cuts[cutIdx - 1] : null;
     const prevCutContext = prevCut
       ? `${getCutSubtitleLines(prevCut).join(' ')} ${prevCut.dialogue || ''} ${prevCut.actionDesc || ''}`.toLowerCase()
       : '';
-    const directBeatMatchesSafe = (list: CharacterBibleItem[], txt: string) => !list.some((ch) => matchesCharInText(ch, txt));
     const directBeatMatches = characters.filter((ch) => matchesCharInText(ch, beatOnly));
     const contextCutMatches = characters.filter((ch) => matchesCharInText(ch, cutFullContext));
     const prevCutMatches = prevCutContext ? characters.filter((ch) => matchesCharInText(ch, prevCutContext)) : [];
@@ -4245,6 +4244,12 @@ export function StoryboardPanel({
                               className="relative aspect-[9/5.3] w-full cursor-pointer overflow-hidden bg-slate-950"
                             >
                               {slotImgSrc ? (
+                                <>
+                                {slotStatus === 'GENERATING' && (
+                                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-950/65 text-[11px] font-bold text-emerald-300 backdrop-blur-[1px]">
+                                    새 구도 생성 중…
+                                  </div>
+                                )}
                                 <img
                                   src={slotImgSrc}
                                   alt={`컷 ${cut.index} - ${slotIdx + 1}/3 장면`}
@@ -4264,6 +4269,7 @@ export function StoryboardPanel({
                                   }}
                                   className="h-full w-full object-cover object-top"
                                 />
+                                </>
                               ) : (
                                 <div className="flex h-full flex-col items-center justify-center gap-1 border border-dashed border-slate-800 p-2 text-center">
                                   <span className="text-[10px] font-semibold text-slate-400">
