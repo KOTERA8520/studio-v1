@@ -2710,6 +2710,7 @@ export function StoryboardPanel({
         slotHashRef.current[slotUniqueKey] = data.imageHash;
       }
       if (data?.slotSpec && typeof data.slotSpec === 'object') {
+        const nextSpec = data.slotSpec as unknown as NonNullable<StoryboardCut['slotSpecs']>[number];
         setScenarios((prev) =>
           prev.map((s, sI) =>
             sI !== scenarioIdx
@@ -2718,10 +2719,10 @@ export function StoryboardPanel({
                   ...s,
                   cuts: s.cuts.map((c, cI) => {
                     if (cI !== cutIdx) return c;
-                    const curSpecs = Array.isArray((c as StoryboardCut & { slotSpecs?: Array<unknown> }).slotSpecs)
-                      ? [...((c as StoryboardCut & { slotSpecs?: Array<unknown> }).slotSpecs || [])]
+                    const curSpecs: Array<NonNullable<StoryboardCut['slotSpecs']>[number]> = Array.isArray(c.slotSpecs)
+                      ? [...c.slotSpecs]
                       : [null, null, null];
-                    curSpecs[slotIdx] = data.slotSpec;
+                    curSpecs[slotIdx] = nextSpec;
                     return { ...c, slotSpecs: curSpecs } as StoryboardCut;
                   }),
                 },
