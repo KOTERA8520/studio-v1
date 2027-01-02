@@ -2410,12 +2410,13 @@ export function StoryboardPanel({
       }
       return false;
     };
-    const hasPersonCueInBeat = ['남자', '여자', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물', '고개', '얼굴', '미소', '마주', '시선', '눈빛', '손끝', '가슴', '흉골', '숨', '걸음', '목소리', '거물', '수트', '정장'].some((k) => beatOnly.includes(k));
-    const isMacroObjectOnlyBeat = ['구두', '신발', '하수구', '고인 빗물', '물웅덩이', '시계', '전화기', '보도블록'].some((k) => beatOnly.includes(k)) && !hasPersonCueInBeat;
+    const hasPersonCueInBeat = ['남자', '여자', '여성', '남성', '사내', '여인', '회장', '실장', '팀장', '부장', '과장', '형사', '노인', '청년', '소녀', '아내', '딸', '아들', '그는', '그의', '그녀', '그가', '인물', '고개', '얼굴', '미소', '마주', '시선', '눈빛', '손끝', '가슴', '흉골', '숨결', '숨을', '걸음', '목소리', '거물', '수트', '정장'].some((k) => beatOnly.includes(k)) || /\b(woman|female|man|male|she|her|he|his)\b/i.test(beatOnly);
+    const isMacroObjectOnlyBeat = ['센서', '경보장치', '경보기', '경보', '알람', '사이렌', '시스템', '모니터', '화면', '해독기', '자물쇠', '잠금장치', '잠금', '버튼', '패널', '제어판', '붉은 빛', '불빛', '경고등', '회로', '배선', '도어락', '보안장치', '음성 암호', '구두', '신발', '하수구', '고인 빗물', '물웅덩이', '시계', '전화기', '보도블록'].some((k) => beatOnly.includes(k)) && !hasPersonCueInBeat && directBeatMatchesSafe(characters, beatOnly);
     const prevCut = cutIdx > 0 ? sc.cuts[cutIdx - 1] : null;
     const prevCutContext = prevCut
       ? `${getCutSubtitleLines(prevCut).join(' ')} ${prevCut.dialogue || ''} ${prevCut.actionDesc || ''}`.toLowerCase()
       : '';
+    const directBeatMatchesSafe = (list: CharacterBibleItem[], txt: string) => !list.some((ch) => matchesCharInText(ch, txt));
     const directBeatMatches = characters.filter((ch) => matchesCharInText(ch, beatOnly));
     const contextCutMatches = characters.filter((ch) => matchesCharInText(ch, cutFullContext));
     const prevCutMatches = prevCutContext ? characters.filter((ch) => matchesCharInText(ch, prevCutContext)) : [];
@@ -2434,14 +2435,33 @@ export function StoryboardPanel({
       const counterpart = characters.find((ch) => ch.id !== matchedChars[0].id);
       if (counterpart) matchedChars = [matchedChars[0], counterpart];
     }
-    const activeCharsForBeat = matchedChars.slice(0, 2);
+    const femalePronounInBeat = ['그녀', '여인', '여자', '여성', '숙녀', '미녀', '아내', '딸'].some((k) => beatOnly.includes(k)) || /\b(she|her|woman|female)\b/i.test(beatOnly);
+    const malePronounInBeat = ['그는', '그가', '그의', '남자', '남성', '사내', '남편', '아들'].some((k) => beatOnly.includes(k)) || /\b(he|his|man|male)\b/i.test(beatOnly);
+    const isCharFemale = (ch: CharacterBibleItem) => /(여|여성|여자|woman|female|lady)/i.test(`${ch.character_dna_ko?.genderAge || ''} ${ch.character_dna_en?.genderAge || ''} ${ch.role} ${ch.identityPrompt}`);
+    const isCharMale = (ch: CharacterBibleItem) => !isCharFemale(ch) && /(남|남성|남자|man|male)/i.test(`${ch.character_dna_ko?.genderAge || ''} ${ch.character_dna_en?.genderAge || ''} ${ch.role} ${ch.identityPrompt}`);
+    if (isMacroObjectOnlyBeat) {
+      matchedChars = [];
+    } else if (directBeatMatches.length === 0 && !hasTwoPersonInteraction) {
+      if (femalePronounInBeat && !malePronounInBeat) {
+        const females = characters.filter(isCharFemale);
+        if (females.length > 0) matchedChars = females.slice(0, 1);
+      } else if (malePronounInBeat && !femalePronounInBeat) {
+        const males = characters.filter(isCharMale);
+        if (males.length > 0) matchedChars = males.slice(0, 1);
+      }
+    }
+    const activeCharsForBeat = isMacroObjectOnlyBeat ? [] : matchedChars.slice(0, 2);
     const characterDnaEn = activeCharsForBeat
       .filter((ch) => hasAnyDnaValue(ch.character_dna_en))
       .map((ch) => {
         const outfitOverride = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || '';
-        const mergedEn: CharacterDnaFields = outfitOverride
-          ? { ...normalizeDnaFields(ch.character_dna_en), topOuterOutfit: outfitOverride }
-          : normalizeDnaFields(ch.character_dna_en);
+        const hasKoOverride = /[가-힣]/.test(outfitOverride);
+        const baseEn = normalizeDnaFields(ch.character_dna_en);
+        const mergedEn: CharacterDnaFields = {
+          ...baseEn,
+          topOuterOutfit: outfitOverride && !hasKoOverride ? outfitOverride : baseEn.topOuterOutfit,
+          artStyle: '',
+        };
         return serializeDnaEnForPrompt(ch.name, mergedEn);
       })
       .join('; ');
@@ -2450,7 +2470,7 @@ export function StoryboardPanel({
       activeCharsForBeat
         .map((ch) => {
           const outfit = chapterWardrobeMap[selectedChapterNum]?.[ch.id] || ch.defaultWardrobe || '';
-          const koDnaFallback = serializeDnaKoForSpec(ch.character_dna_ko);
+          const koDnaFallback = serializeDnaKoForSpec({ ...normalizeDnaFields(ch.character_dna_ko), artStyle: '' });
           const idDesc = koDnaFallback || ch.identityPrompt.trim() || 'distinct character, consistent facial structure';
           return `${ch.name} (${idDesc})${outfit ? ` wearing ${outfit.trim()}` : ''}`;
         })
@@ -2524,8 +2544,8 @@ export function StoryboardPanel({
           prompt: slotPrompt,
           visualPrompt: slotPrompt,
           beatText: slotLine,
-          dialogue: direction.dialogue,
-          actionDesc: direction.actionDesc,
+          dialogue: isMacroObjectOnlyBeat ? '' : direction.dialogue,
+          actionDesc: isMacroObjectOnlyBeat ? '' : direction.actionDesc,
           expressionDesc: direction.expressionDesc,
           cameraAngle: direction.cameraAngle,
           sfx: direction.sfx,
@@ -2638,26 +2658,43 @@ export function StoryboardPanel({
         next[slotIdx] = url;
         return { ...prev, [slotKey]: next };
       });
-
-      // 백그라운드에서 스냅샷(data URL) 캐싱
-      void (async () => {
-        try {
-          const snap = await fetchUrlToDataUrl(url);
-          if (!snap) return;
-          setSlotSnapshotsMap((prev) => {
-            const cur = prev[slotKey] ?? ['', '', ''];
-            const next: [string, string, string] = [...cur] as [
-              string,
-              string,
-              string,
-            ];
-            next[slotIdx] = snap;
-            return { ...prev, [slotKey]: next };
-          });
-        } catch {
-          // ignore snapshot cache error
-        }
-      })();
+      setBrokenSlotMap((prev) => {
+        const cur = prev[slotKey] ?? [false, false, false];
+        const next: [boolean, boolean, boolean] = [...cur] as [boolean, boolean, boolean];
+        next[slotIdx] = false;
+        return { ...prev, [slotKey]: next };
+      });
+      setSlotSnapshotsMap((prev) => {
+        const cur = prev[slotKey] ?? ['', '', ''];
+        const next: [string, string, string] = [...cur] as [string, string, string];
+        next[slotIdx] = url.startsWith('data:') ? url : '';
+        return { ...prev, [slotKey]: next };
+      });
+      if (isRegen) {
+        const regenConfKey = makeCutKey(projectTitle, currentChapter.chapterNumber, sc.id, cut.index);
+        setConfirmedSlotsMap((prev) => {
+          if (!prev[regenConfKey]) return prev;
+          const next: [boolean, boolean, boolean] = [...prev[regenConfKey]] as [boolean, boolean, boolean];
+          next[slotIdx] = false;
+          return { ...prev, [regenConfKey]: next };
+        });
+      }
+      if (!url.startsWith('data:')) {
+        void (async () => {
+          try {
+            const snap = await fetchUrlToDataUrl(url);
+            if (!snap) return;
+            setSlotSnapshotsMap((prev) => {
+              const cur = prev[slotKey] ?? ['', '', ''];
+              const next: [string, string, string] = [...cur] as [string, string, string];
+              next[slotIdx] = snap;
+              return { ...prev, [slotKey]: next };
+            });
+          } catch {
+            // ignore snapshot cache error
+          }
+        })();
+      }
 
       setSlotStatusMap((prev) => {
         const cur = prev[slotKey] ?? ['IDLE', 'IDLE', 'IDLE'];
@@ -2750,14 +2787,15 @@ export function StoryboardPanel({
       slotImagesMap[slotKey]?.[slotIdx] ||
       (slotIdx === 0 ? cut.imageUrl : '') ||
       '';
-    const snapUrl =
-      slotSnapshotsMap[slotKey]?.[slotIdx] ||
+    const freshSnap = slotSnapshotsMap[slotKey]?.[slotIdx] || '';
+    const fallbackSnap =
+      freshSnap ||
       confirmedRecord?.slotSnapshots?.[slotIdx] ||
       confirmedRecord?.compositeDataUrl ||
       '';
     const isBroken = Boolean(brokenSlotMap[slotKey]?.[slotIdx]);
-    if (isBroken) return snapUrl || '';
-    return snapUrl || liveUrl;
+    if (isBroken) return fallbackSnap;
+    return liveUrl || fallbackSnap;
   };
 
   const updateActiveCutSubtitle = (
@@ -4172,7 +4210,7 @@ export function StoryboardPanel({
                                   }}
                                   className="rounded border border-slate-600 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-100 hover:bg-slate-700 disabled:opacity-50"
                                 >
-                                  재생성
+                                  {slotStatus === 'GENERATING' ? '재생성중…' : '재생성'}
                                 </button>
                                 <button
                                   type="button"
