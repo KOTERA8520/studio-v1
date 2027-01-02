@@ -873,8 +873,10 @@ async function runCfAiWithAccount2Fallback(
   const accountId2 = getCfFallbackSecret(req, 'CF_ACCOUNT_ID_2');
   const apiToken2 = getCfFallbackSecret(req, 'CF_API_TOKEN_2');
   if (!accountId2 || !apiToken2) {
-    console.warn('[CF_AI_FALLBACK] account_2 secrets missing -> returning primary error', { model, label });
-    throw primaryErr;
+    const diag = `(2번 계정 시크릿 상태: ID=${accountId2 ? 'OK' : 'MISSING'}, TOKEN=${apiToken2 ? 'OK' : 'MISSING'})`;
+    console.warn('[CF_AI_FALLBACK] account_2 secrets missing -> returning primary error', { model, label, hasId: Boolean(accountId2), hasToken: Boolean(apiToken2) });
+    const baseMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+    throw new Error(`${baseMsg} ${diag}`);
   }
 
   let fbRes: { utcDate: string; cost: number; store: CfNeuronStore } | null = null;
