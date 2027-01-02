@@ -811,13 +811,14 @@ async function runWorkersAiAccount2Rest(
     return { ok: true, data: bytes };
   }
   const text = await res.text().catch(() => '');
-  let parsed: {
+  type CfRestEnvelope = {
     success?: boolean;
     result?: { image?: string; response?: string };
     errors?: Array<{ code?: number; message?: string }>;
-  } | null = null;
+  };
+  let parsed: CfRestEnvelope | null = null;
   try {
-    parsed = JSON.parse(text) as typeof parsed;
+    parsed = JSON.parse(text) as CfRestEnvelope;
   } catch {
     parsed = null;
   }
